@@ -5,19 +5,19 @@
 --
 --   cost_velocity_rate_threshold_usd_per_min REAL
 --     The $/minute burn-rate at or above which the rate detector
---     fires. Default 5.00 ($/min) — $300/hr — clearly anomalous for
+--     fires. Default 5.00 ($/min), $300/hr, clearly anomalous for
 --     real production workloads without flooding on routine bursts.
 --
 --   cost_velocity_rate_window_minutes INTEGER
 --     The rolling lookback window over which spend is summed and
---     divided to compute the rate. Default 5 minutes — short enough
+--     divided to compute the rate. Default 5 minutes, short enough
 --     to catch sustained spikes within a deploy cycle, long enough
 --     that a single outlier execution doesn't dominate the average.
 --
 -- Closes cost_velocity.G2 from the audit (marketing-vs-implementation
 -- gap: marketing promised $/minute rate-based detection; only
 -- per-execution absolute magnitude existed). Pairs with the absolute
--- threshold added in migration 043 — both detectors can fire on the
+-- threshold added in migration 043, both detectors can fire on the
 -- same execution because they answer different questions
 -- (magnitude vs sustained rate).
 --
@@ -30,7 +30,7 @@
 --                                    scans pathological)
 --
 -- NOT tier-capped: same reasoning as cost_velocity absolute and
--- provider_incident_min_tenants — alarm sensitivity is the customer's
+-- provider_incident_min_tenants, alarm sensitivity is the customer's
 -- choice, not a Mesedi-side cost vector. See tier_caps.go for the
 -- principle.
 

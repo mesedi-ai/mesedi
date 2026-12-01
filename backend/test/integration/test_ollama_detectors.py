@@ -1,5 +1,5 @@
 """
-test_ollama_detectors.py — — Ollama integration tests.
+test_ollama_detectors.py: Ollama integration tests.
 
 Exercises the Ollama pipeline end-to-end without requiring a real
 Ollama server. Uses dependency-injection via instrument_ollama's
@@ -13,7 +13,7 @@ Coverage:
   - data_leakage fires on Ollama prompt containing an AWS key
   - detector_status returns skip-reason chips for Ollama-only project
 
-We do NOT test every detector here — provider-agnostic detectors
+We do NOT test every detector here, provider-agnostic detectors
 (semantic_loop, validator_failures, etc.) are already covered by
 the canonical tests in test_detectors.py; the data they consume is
 the same shape regardless of provider. This file focuses on the
@@ -198,7 +198,7 @@ def test_ollama_only_project_gets_skip_reason_chips(
     """After a successful Ollama chat call (and no commercial-
     provider calls in this session), GET /v1/detector-status should
     return non-empty skip_reason for provider_incident,
-    infrastructure_throttled, and cost_velocity — the three
+    infrastructure_throttled, and cost_velocity, the three
     architectural-N/A detectors for local runtimes."""
     mesedi = configured_sdk
     _patch_with_fake(mesedi, _FakeOllamaClient)
@@ -214,7 +214,7 @@ def test_ollama_only_project_gets_skip_reason_chips(
     ollama_only_agent()
     mesedi.flush(timeout=5.0)
 
-    # Poll — backend aggregation queries are not instantaneous after
+    # Poll, backend aggregation queries are not instantaneous after
     # the event lands.
     deadline = time.time() + 10.0
     got_skip = False

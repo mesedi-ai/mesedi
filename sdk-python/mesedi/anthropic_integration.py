@@ -316,7 +316,7 @@ def _instrument_async_anthropic(async_messages_class: Optional[Type[Any]]) -> bo
         if ctx is None:
             return await original_acreate(self, *args, **kwargs)
 
-        # Halt-safe boundary — same posture as sync wrapper.
+        # Halt-safe boundary, same posture as sync wrapper.
         ctx.check_budget()
 
         client = get_client()
@@ -454,7 +454,7 @@ def _patch_anthropic_sync_stream(messages_class: Optional[Type[Any]]) -> bool:
         try:
             manager = original_stream(self, *args, **kwargs)
         except BaseException as exc:
-            # Request-time failure — no manager to wrap, no chunks
+            # Request-time failure, no manager to wrap, no chunks
             # to aggregate. Emit failed event + throttling event +
             # re-raise, same as the non-streaming .create() failure
             # path.
@@ -632,7 +632,7 @@ class _AnthropicStreamManagerWrapper:
         self._emitted = True
         duration_ms = int((time.perf_counter() - self._start) * 1000)
         if exc_val is not None:
-            # Mid-stream failure — use same canonical error classifier
+            # Mid-stream failure, use same canonical error classifier
             # + throttling auto-emit as the .create() failure path.
             _emit_anthropic_stream_failure(
                 client=self._client,
@@ -648,7 +648,7 @@ class _AnthropicStreamManagerWrapper:
                 endpoint=endpoint,
             )
             return
-        # Success path — try to extract final message. Failure here
+        # Success path, try to extract final message. Failure here
         # is defensive: customer may have dropped the stream early
         # leaving no final message available. Log + emit a partial
         # event with empty response_text + 0 tokens rather than

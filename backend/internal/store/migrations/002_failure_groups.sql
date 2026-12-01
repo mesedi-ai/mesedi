@@ -1,6 +1,6 @@
 -- 002_failure_groups.sql
 --
--- Phase 3a: crash detection — group identical crashes into failure_groups.
+-- Phase 3a: crash detection, group identical crashes into failure_groups.
 --
 -- A `failure_group` is a deduplicated cluster of failures sharing the
 -- same signature (e.g., "every execution that hits this NullPointerException
@@ -10,7 +10,7 @@
 -- Group identity is deterministic: SHA-256 of (project_id, failure_class,
 -- signature), truncated to 16 hex chars and prefixed with "grp-". This
 -- means the same crash signature on the same project ALWAYS maps to the
--- same group across runs and across restarts — no UUID coordination
+-- same group across runs and across restarts, no UUID coordination
 -- needed. The unique index on (project_id, failure_class, signature) is
 -- redundant with the deterministic group_id but kept for query
 -- performance and as an integrity belt-and-suspenders.
@@ -38,7 +38,7 @@ CREATE INDEX idx_failure_groups_project_recency
 CREATE UNIQUE INDEX idx_failure_groups_signature
     ON failure_groups (project_id, failure_class, signature);
 
--- Reverse-join: "list all executions in this failure_group" — needed by
+-- Reverse-join: "list all executions in this failure_group", needed by
 -- the dashboard's group-detail view to show sample executions.
 ALTER TABLE executions ADD COLUMN failure_group_id TEXT;
 

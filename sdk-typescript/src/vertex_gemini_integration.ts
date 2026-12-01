@@ -66,7 +66,7 @@ export async function instrumentVertexGemini(
   if (!cls) {
     try {
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore — package may not be installed; by design.
+      // @ts-ignore, package may not be installed; by design.
       const mod = (await import("@google-cloud/vertexai")) as unknown as {
         GenerativeModel?: VertexGenerativeModelClassLike;
       };

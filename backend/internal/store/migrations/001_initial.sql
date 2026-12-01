@@ -1,4 +1,4 @@
--- Mesedi schema v1 — Phase 1.5 persistence.
+-- Mesedi schema v1, Phase 1.5 persistence.
 --
 -- Tables defined here match §6 of the detailed concept document
 -- (mesedi/concept idea/DETAILED_CONCEPT.md §6 Data model).
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 
 -- API keys authenticate SDK clients against a specific project. The raw
--- key is shown once at mint time and never stored — only the SHA-256 hash
+-- key is shown once at mint time and never stored, only the SHA-256 hash
 -- is persisted. key_prefix is a non-secret display string (first ~12
 -- characters) for the developer to identify keys without revealing them.
 CREATE TABLE IF NOT EXISTS api_keys (

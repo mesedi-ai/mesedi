@@ -127,7 +127,7 @@ def main() -> int:
         return 4
 
     print(
-        f"sandbox: PASS — backend accepted {len(batch)} events "
+        f"sandbox: PASS: backend accepted {len(batch)} events "
         f"(compressed {len(serialized)}→{len(compressed)} bytes, "
         f"ratio {ratio:.2f}, response {events_resp.status_code})"
     )

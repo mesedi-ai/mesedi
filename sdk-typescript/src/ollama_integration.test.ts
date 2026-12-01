@@ -1,5 +1,5 @@
 /**
- * Unit tests for — instrument_ollama TS twin.
+ * Unit tests for, instrument_ollama TS twin.
  *
  * Mirrors the Python test_ollama_integration.py file: field
  * extraction + idempotent patching. End-to-end "wrap() + chat()
@@ -69,9 +69,9 @@ describe("extractResponseFields", () => {
   test("coerces string token counts (defensive)", () => {
     const response = {
       message: { content: "ok" },
-      // @ts-expect-error — runtime test of unexpected wire shape
+      // @ts-expect-error, runtime test of unexpected wire shape
       prompt_eval_count: "12",
-      // @ts-expect-error — garbage shouldn't crash the wrapped call
+      // @ts-expect-error, garbage shouldn't crash the wrapped call
       eval_count: "garbage",
     };
     const { inputTokens, outputTokens } = extractResponseFields(response);
@@ -192,7 +192,7 @@ describe("instrumentOllama", () => {
     expect(FakeOllama.prototype.chat).not.toBe(originalChat);
   });
 
-  test("is idempotent per class — second call is a no-op", async () => {
+  test("is idempotent per class: second call is a no-op", async () => {
     class FakeOllama {
       async chat(_args: unknown): Promise<unknown> {
         return null;
@@ -206,7 +206,7 @@ describe("instrumentOllama", () => {
 });
 
 // ──────────────────────────────────────────────────────────────────────
-// — streaming no-op + one-time console.info contract
+// streaming no-op + one-time console.info contract
 // ──────────────────────────────────────────────────────────────────────
 
 import { vi } from "vitest";

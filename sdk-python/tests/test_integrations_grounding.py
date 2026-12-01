@@ -8,7 +8,7 @@ metric_type, threshold, and pass/fail verdict.
 
 If a future refactor changes the evaluator_id strings, drops a
 parameter, or flips a higher_is_better flag, the grounding_failure
-detector will silently misroute scores into the wrong clusters —
+detector will silently misroute scores into the wrong clusters,
 these tests catch that BEFORE the SDK ships.
 """
 
@@ -141,7 +141,7 @@ def test_promptfoo_llm_rubric_uses_metric_name(
 
 def test_promptfoo_llm_rubric_requires_metric_name() -> None:
     """Empty metric_name is the bug class this helper is designed to
-    prevent — without it the grounding_failure clustering collapses
+    prevent, without it the grounding_failure clustering collapses
     every rubric into one signal."""
     with pytest.raises(ValueError, match="metric_name is required"):
         promptfoo.report_llm_rubric(metric_name="", score=0.8, passed=True)

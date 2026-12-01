@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mesedi — Local Dev</title>
+  <title>Mesedi, Local Dev</title>
   <style>
     :root {
       --bg:           #0f172a;
@@ -83,7 +83,7 @@
       color: var(--accent);
     }
 
-    /* /app/admin landing — tiles */
+    /* /app/admin landing, tiles */
     .admin-tiles {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -126,7 +126,7 @@
       color: var(--text-dim);
     }
 
-    /* /app/admin/api-keys — scope picker + DANGER ZONE for admin revoke */
+    /* /app/admin/api-keys, scope picker + DANGER ZONE for admin revoke */
     .scope-picker {
       display: flex;
       gap: 18px;
@@ -289,7 +289,7 @@
     }
     .revoke-btn:hover { background: var(--danger-bg); }
 
-    /* Secret-reveal action row — copy + dismiss buttons. Used by both
+    /* Secret-reveal action row, copy + dismiss buttons. Used by both
      * the webhook register-reveal and (eventually) the API-key mint
      * reveal. */
     .reveal-actions {
@@ -865,7 +865,7 @@
     // ── helpers ────────────────────────────────────────────────────────
     function fmtNum(n) { return new Intl.NumberFormat("en-US").format(n); }
     function fmtDate(s) {
-      if (!s) return "—";
+      if (!s) return "n/a";
       const d = new Date(s);
       const diffMs = new Date() - d;
       const diffMin = Math.round(diffMs / 60000);
@@ -877,11 +877,11 @@
       return diffDays + "d ago";
     }
     function fmtDateExact(s) {
-      if (!s) return "—";
+      if (!s) return "n/a";
       return new Date(s).toLocaleString();
     }
     function fmtDuration(ms) {
-      if (ms === null || ms === undefined || ms === 0) return "—";
+      if (ms === null || ms === undefined || ms === 0) return "n/a";
       if (ms < 1000) return ms + "ms";
       return (ms / 1000).toFixed(1) + "s";
     }
@@ -926,10 +926,10 @@
           <button class="reload-btn" onclick="showOverview()">↻ Reload</button>
         </div>
         <div class="stats-row">
-          <div class="stat-card"><div class="stat-label">Total executions</div><div class="stat-value" id="stat-total">—</div><div class="stat-sub">all time</div></div>
-          <div class="stat-card"><div class="stat-label">Completed</div><div class="stat-value" id="stat-completed">—</div><div class="stat-sub">all time</div></div>
-          <div class="stat-card"><div class="stat-label">Crashed · 24h</div><div class="stat-value" id="stat-crashed">—</div><div class="stat-sub" id="stat-crashed-sub">last 24 hours</div></div>
-          <div class="stat-card"><div class="stat-label">Open failure groups</div><div class="stat-value" id="stat-groups">—</div><div class="stat-sub">grouped signatures</div></div>
+          <div class="stat-card"><div class="stat-label">Total executions</div><div class="stat-value" id="stat-total">...</div><div class="stat-sub">all time</div></div>
+          <div class="stat-card"><div class="stat-label">Completed</div><div class="stat-value" id="stat-completed">...</div><div class="stat-sub">all time</div></div>
+          <div class="stat-card"><div class="stat-label">Crashed · 24h</div><div class="stat-value" id="stat-crashed">...</div><div class="stat-sub" id="stat-crashed-sub">last 24 hours</div></div>
+          <div class="stat-card"><div class="stat-label">Open failure groups</div><div class="stat-value" id="stat-groups">...</div><div class="stat-sub">grouped signatures</div></div>
         </div>
         <div class="section">
           <div class="section-head"><div class="section-title">Failure groups<span class="count" id="groups-count"></span></div></div>
@@ -1016,7 +1016,7 @@
 
     function savePrefs(prefs) {
       try { localStorage.setItem("mesedi.dashboard.prefs", JSON.stringify(prefs)); }
-      catch (e) { /* private browsing or quota — silently degrade */ }
+      catch (e) { /* private browsing or quota, silently degrade */ }
     }
 
     let _prefs = loadPrefs();
@@ -1145,7 +1145,7 @@
             '<td class="mono">' + escapeHtml(g.signature) + '</td>' +
             '<td class="num">' + fmtNum(g.event_count) + '</td>' +
             '<td class="num">' + fmtNum(g.affected_executions) + '</td>' +
-            '<td class="num">' + (g.cost_wasted_usd ? '$' + g.cost_wasted_usd.toFixed(4) : '—') + '</td>' +
+            '<td class="num">' + (g.cost_wasted_usd ? '$' + g.cost_wasted_usd.toFixed(4) : 'n/a') + '</td>' +
             '<td>' + fmtDate(g.first_seen) + '</td>' +
             '<td>' + fmtDate(g.last_seen) + '</td>' +
           '</tr>').join('');
@@ -1191,8 +1191,8 @@
           '<td class="mono">' + escapeHtml(e.execution_id) + '</td>' +
           '<td><span class="badge ' + badgeForStatus(e.status) + '">' + escapeHtml(e.status) + '</span></td>' +
           '<td class="num">' + fmtDuration(e.duration_ms) + '</td>' +
-          '<td>' + escapeHtml(e.sdk_language || "—") + '</td>' +
-          '<td class="mono">' + escapeHtml(e.crash_signature || "—") + '</td>' +
+          '<td>' + escapeHtml(e.sdk_language || "n/a") + '</td>' +
+          '<td class="mono">' + escapeHtml(e.crash_signature || "n/a") + '</td>' +
           '<td>' + fmtDate(e.started_at) + '</td>' +
         '</tr>').join("");
       c.innerHTML = '<table><thead><tr>' +
@@ -1229,7 +1229,7 @@
     function renderExecutionDetail(exec, events) {
       const c = document.getElementById("detail-content");
 
-      // Operator Halt action — only visible while the execution is
+      // Operator Halt action, only visible while the execution is
       // still running. POSTs to /executions/{id}/halt which pushes a
       // halt event over the SSE channel the SDK is subscribed to.
       // The agent halts at the next safe boundary (tool entry, LLM
@@ -1257,11 +1257,11 @@
           </div>
           <div class="meta-cell">
             <div class="meta-label">SDK</div>
-            <div class="meta-value">${escapeHtml(exec.sdk_language || "—")} ${escapeHtml(exec.sdk_version || "")}</div>
+            <div class="meta-value">${escapeHtml(exec.sdk_language || "n/a")} ${escapeHtml(exec.sdk_version || "")}</div>
           </div>
           <div class="meta-cell">
             <div class="meta-label">Crash signature</div>
-            <div class="meta-value mono">${escapeHtml(exec.crash_signature || "—")}</div>
+            <div class="meta-value mono">${escapeHtml(exec.crash_signature || "n/a")}</div>
           </div>
           <div class="meta-cell">
             <div class="meta-label">Started</div>
@@ -1277,7 +1277,7 @@
           </div>
           <div class="meta-cell">
             <div class="meta-label">Estimated cost</div>
-            <div class="meta-value">${exec.estimated_cost_usd ? '$' + exec.estimated_cost_usd.toFixed(4) : "—"}</div>
+            <div class="meta-value">${exec.estimated_cost_usd ? '$' + exec.estimated_cost_usd.toFixed(4) : "n/a"}</div>
           </div>
         </div>
       `;
@@ -1323,7 +1323,7 @@
       </tr></thead><tbody>${rows}</tbody></table>`;
     }
 
-    // Operator-triggered halt — POST /executions/{id}/halt to the
+    // Operator-triggered halt, POST /executions/{id}/halt to the
     // backend, which fans the halt event out over SSE to whatever
     // SDK process is subscribed for this execution. The agent stops
     // at the next safe boundary; the dashboard reloads the execution
@@ -1331,16 +1331,16 @@
     // state.
     //
     // Three response paths to handle:
-    //   200 + {notified: N}   — N>=1 SDK subscriber received the halt.
+    //   200 + {notified: N}, N>=1 SDK subscriber received the halt.
     //                           Tell the operator, reload the detail.
     //   404 + {error: "no active halt-stream subscribers..."}
-    //                         — execution has no live SDK listener
+    //                         execution has no live SDK listener
     //                           (probably already terminal, or the
     //                           agent wasn't budgeted so it never
-    //                           subscribed). Tell the operator —
+    //                           subscribed). Tell the operator,
     //                           still a useful failure mode to know
     //                           about, not a bug.
-    //   other                 — surface raw HTTP status + body for
+    //   other, surface raw HTTP status + body for
     //                           debugging.
     async function haltExecution(executionID, btn) {
       if (!confirm(
@@ -1415,7 +1415,7 @@
         case "exception":
           return p.exception_type || "?";
         default:
-          return p.name || "—";
+          return p.name || "n/a";
       }
     }
 
@@ -1483,11 +1483,11 @@
           </div>
           <div class="meta-cell">
             <div class="meta-label">Sample execution</div>
-            <div class="meta-value mono">${escapeHtml(g.sample_execution_id || "—")}</div>
+            <div class="meta-value mono">${escapeHtml(g.sample_execution_id || "n/a")}</div>
           </div>
           <div class="meta-cell">
             <div class="meta-label">Cost wasted</div>
-            <div class="meta-value">${g.cost_wasted_usd ? '$' + g.cost_wasted_usd.toFixed(4) : "—"}</div>
+            <div class="meta-value">${g.cost_wasted_usd ? '$' + g.cost_wasted_usd.toFixed(4) : "n/a"}</div>
           </div>
         </div>
       `;
@@ -1505,10 +1505,10 @@
 
       c.innerHTML = meta + playbookPlaceholder + execsSection;
 
-      // Tier 1 Playbook — fire-and-forget fetch. If a playbook exists
+      // Tier 1 Playbook, fire-and-forget fetch. If a playbook exists
       // for this (failure_class, signature) pair, it renders into the
       // #playbook-slot placeholder. If not, the placeholder stays
-      // empty (no error UI — a missing playbook is normal for many
+      // empty (no error UI, a missing playbook is normal for many
       // signatures, especially crash hashes).
       loadPlaybook(g.failure_class, g.signature);
     }
@@ -1517,7 +1517,7 @@
     // and renders the markdown into the #playbook-slot div. Silent
     // failure for 404 (no playbook for this signature is the
     // expected case for the majority of failure-group views right
-    // now — only a handful of signatures have content authored).
+    // now, only a handful of signatures have content authored).
     async function loadPlaybook(failureClass, signature) {
       const slot = document.getElementById("playbook-slot");
       if (!slot) return;
@@ -1526,7 +1526,7 @@
           encodeURIComponent(failureClass) +
           "&signature=" + encodeURIComponent(signature);
         const r = await fetch(url, { headers: HEADERS });
-        if (r.status === 404) return;       // expected — no content authored yet
+        if (r.status === 404) return;       // expected, no content authored yet
         if (!r.ok) {
           console.warn("playbook fetch failed", r.status);
           return;
@@ -1562,14 +1562,14 @@
       s = s.replace(/^## (.+)$/gm, "<h2>$1</h2>");
 
       // 3. Inline: bold (**x**), code (`x`), links ([text](url)).
-      // Order matters — process code BEFORE bold so backtick
+      // Order matters, process code BEFORE bold so backtick
       // contents don't get re-interpreted.
       s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
       s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
       s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
-      // 4. Lists — handled by splitting into blocks and detecting
+      // 4. Lists, handled by splitting into blocks and detecting
       // groups of lines that start with `- ` or `1. `. Bulleted
       // and numbered are both rendered as <ul> for visual
       // consistency in this dashboard; numbered semantics aren't
@@ -1615,7 +1615,7 @@
           '<td class="mono">' + escapeHtml(e.execution_id) + '</td>' +
           '<td><span class="badge ' + badgeForStatus(e.status) + '">' + escapeHtml(e.status) + '</span></td>' +
           '<td class="num">' + fmtDuration(e.duration_ms) + '</td>' +
-          '<td>' + escapeHtml(e.sdk_language || "—") + '</td>' +
+          '<td>' + escapeHtml(e.sdk_language || "n/a") + '</td>' +
           '<td>' + fmtDate(e.started_at) + '</td>' +
         '</tr>').join("");
       return '<table><thead><tr>' +
@@ -1640,7 +1640,7 @@
         </div>
         <div id="mint-revealed"></div>
         <div class="mint-form">
-          <input type="text" id="mint-name" placeholder="Label (optional) — e.g. 'production', 'staging', 'ci'" />
+          <input type="text" id="mint-name" placeholder="Label (optional), e.g. 'production', 'staging', 'ci'" />
           <button onclick="mintApiKey()">+ Mint new key</button>
         </div>
         <div id="keys-content"><div class="empty">Loading…</div></div>
@@ -1660,7 +1660,7 @@
         const rows = keys.map(k =>
           '<tr>' +
             '<td class="mono">' + escapeHtml(k.key_prefix) + '…</td>' +
-            '<td>' + escapeHtml(k.name || "—") + '</td>' +
+            '<td>' + escapeHtml(k.name || "n/a") + '</td>' +
             '<td>' + fmtDate(k.created_at) + '</td>' +
             '<td>' + (k.last_used_at ? fmtDate(k.last_used_at) : "never") + '</td>' +
             '<td><button class="revoke-btn" onclick="revokeKey(\'' + escapeHtml(k.key_id) + '\', \'' + escapeHtml(k.key_prefix) + '\')">Revoke</button></td>' +
@@ -1693,9 +1693,9 @@
         const data = await r.json();
         document.getElementById("mint-revealed").innerHTML = `
           <div class="key-revealed">
-            <div class="label">New key minted — copy this NOW</div>
+            <div class="label">New key minted, copy this NOW</div>
             <div class="value">${escapeHtml(data.raw_key)}</div>
-            <div class="warn">⚠ ${escapeHtml(data.warning || "Store this raw_key now — it will never be shown again.")}</div>
+            <div class="warn">⚠ ${escapeHtml(data.warning || "Store this raw_key now, it will never be shown again.")}</div>
           </div>
         `;
         nameEl.value = "";
@@ -1729,7 +1729,7 @@
     // Lists registered webhooks, lets the operator create new ones with a
     // class filter, run an on-demand test delivery, view recent deliveries
     // inline, and delete. Reveals each newly-created webhook's secret ONCE
-    // — same pattern as the API-key mint page.
+    // same pattern as the API-key mint page.
 
     const FAILURE_CLASSES_FOR_FILTER = [
       "crashes", "loops", "tool_failures", "validator_failures",
@@ -1748,7 +1748,7 @@
         </div>
         <div id="webhook-revealed"></div>
         <div class="webhook-form">
-          <input type="text" id="wh-name" placeholder="Label (optional) — e.g. 'slack-oncall'" />
+          <input type="text" id="wh-name" placeholder="Label (optional), e.g. 'slack-oncall'" />
           <input type="url" id="wh-url" placeholder="https://hooks.slack.com/services/..." />
           <button onclick="createWebhook()">+ Register</button>
           <div class="webhook-form-classes" id="wh-classes">
@@ -1780,7 +1780,7 @@
             ? '<span class="status-badge status-delivered">enabled</span>'
             : '<span class="status-badge status-pending">disabled</span>';
           return `<tr>
-            <td>${escapeHtml(h.name || "—")}</td>
+            <td>${escapeHtml(h.name || "n/a")}</td>
             <td class="mono" style="word-break: break-all;">${escapeHtml(h.url)}</td>
             <td>${classes}</td>
             <td>${enabledChip}</td>
@@ -1915,7 +1915,7 @@
         if (data.ok) {
           alert(`Test delivered ✓\nattempts: ${data.attempts}\nhttp: ${data.http_status}\ntook ${data.duration_ms}ms`);
         } else {
-          alert(`Test FAILED\nattempts: ${data.attempts}\nerror: ${data.error || "—"}\nhttp: ${data.http_status || "—"}`);
+          alert(`Test FAILED\nattempts: ${data.attempts}\nerror: ${data.error || "n/a"}\nhttp: ${data.http_status || "n/a"}`);
         }
         // Refresh deliveries panel if currently open for this webhook.
         const row = document.getElementById("del-row-" + webhookID);
@@ -1955,11 +1955,11 @@
           else if (d.status === "failed") statusCls = "status-failed";
           return `<tr>
             <td>${fmtDate(d.created_at)}</td>
-            <td>${escapeHtml(d.failure_class || "—")}</td>
-            <td class="mono">${escapeHtml(d.signature || "—")}</td>
+            <td>${escapeHtml(d.failure_class || "n/a")}</td>
+            <td class="mono">${escapeHtml(d.signature || "n/a")}</td>
             <td class="num">${d.attempt}</td>
             <td><span class="status-badge ${statusCls}">${escapeHtml(d.status)}</span></td>
-            <td class="num">${d.http_status ?? "—"}</td>
+            <td class="num">${d.http_status ?? "n/a"}</td>
             <td class="num">${d.duration_ms}ms</td>
             <td>${escapeHtml(d.error || "")}</td>
           </tr>`;
@@ -2062,7 +2062,7 @@
         : "Admin-scope API key";
       const keyDisplay = who.key_id
         ? escapeHtml(who.name || "(unnamed)") + ' · <span class="ak-value">' + escapeHtml(who.key_id) + '</span>'
-        : "—";
+        : "n/a";
       const signOutLink = who.auth_method === "api_key"
         ? '<a class="nav-link" onclick="signOutAdmin()" style="margin-left: 10px;">Sign out</a>'
         : '';
@@ -2215,7 +2215,7 @@
           return '<tr>' +
             '<td>' + scopeBadge + selfTag + '</td>' +
             '<td class="mono">' + escapeHtml(k.key_prefix) + '…</td>' +
-            '<td>' + escapeHtml(k.name || "—") + '</td>' +
+            '<td>' + escapeHtml(k.name || "n/a") + '</td>' +
             '<td class="mono">' + escapeHtml(k.project_id) + '</td>' +
             '<td>' + fmtDate(k.created_at) + '</td>' +
             '<td>' + (k.last_used_at ? fmtDate(k.last_used_at) : "never") + '</td>' +
@@ -2279,7 +2279,7 @@
                 width: 24px; height: 24px; line-height: 18px;
                 font-size: 16px; cursor: pointer; padding: 0;
               ">×</button>
-            <div class="label">${escapeHtml(scope.toUpperCase())} key minted — copy this NOW</div>
+            <div class="label">${escapeHtml(scope.toUpperCase())} key minted, copy this NOW</div>
             <div class="value">${escapeHtml(data.secret)}</div>
             <div class="warn">⚠ ${escapeHtml(data.warning || "Store this secret now. It will never be shown again.")}</div>
           </div>
@@ -2340,7 +2340,7 @@
     // ── page-load init ─────────────────────────────────────────────────
     // Probe /admin/whoami on first paint so the Admin nav link surfaces
     // automatically when the loaded key has scope='admin'. Failures are
-    // silent — Overview rendering is independent of admin detection.
+    // silent, Overview rendering is independent of admin detection.
     document.addEventListener("DOMContentLoaded", () => {
       detectAdminScope();
     });

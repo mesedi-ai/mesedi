@@ -21,7 +21,7 @@
 --   - provider_incident_min_tenants → "2"
 --   - tool_return_value_max_bytes → "8192"
 -- Validators at the API layer enforce the same tier caps used at
--- the project-level — the store only sees values that already
+-- the project-level, the store only sees values that already
 -- passed validation.
 
 CREATE TABLE IF NOT EXISTS organization_defaults (

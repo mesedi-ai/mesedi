@@ -19,12 +19,12 @@
 --   * ON CONFLICT (version) DO NOTHING -> OR IGNORE
 --
 -- Columns:
---   enabled_classes — JSON-array string of failure_class names this
+--   enabled_classes, JSON-array string of failure_class names this
 --     webhook should fire on. NULL means "all classes" (default-on);
 --     the dispatcher reads + parses on each match.
---   enabled — soft-disable toggle so customers can park a webhook
+--   enabled, soft-disable toggle so customers can park a webhook
 --     without losing its config.
---   secret — HMAC signing secret for the X-Mesedi-Signature header
+--   secret, HMAC signing secret for the X-Mesedi-Signature header
 --     on every delivery POST. Per-webhook so a leaked secret only
 --     compromises one endpoint.
 

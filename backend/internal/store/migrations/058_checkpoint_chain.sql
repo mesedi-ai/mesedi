@@ -3,7 +3,7 @@
 -- The chain has to survive a restart. To extend itself it needs its own
 -- previous checkpoint hash AND the transparency-log entry that
 -- checkpoint was anchored in, because each checkpoint names its
--- predecessor's log entry — that is what stitches the chain to a log
+-- predecessor's log entry, that is what stitches the chain to a log
 -- Mesedi does not control, rather than only to itself.
 --
 -- TWO TABLES, AND ONE COLUMN THAT LOOKS REDUNDANT AND IS NOT
@@ -15,7 +15,7 @@
 -- `position`. That column is the one worth defending. The interval's
 -- Merkle root depends on the ORDER of its leaves, and a SELECT without
 -- an explicit ordering column returns rows in whatever order the engine
--- finds convenient — which can differ between SQLite and Postgres, and
+-- finds convenient, which can differ between SQLite and Postgres, and
 -- between two runs on the same engine after a vacuum. Reconstructing
 -- the tree from an unspecified order would compute a different root
 -- than the one anchored, and a verifier would report TAMPERING on data
@@ -25,7 +25,7 @@
 --
 -- Both hashes are stored, but nothing trusts them: the verifier
 -- recomputes and compares. They are stored so that a mismatch between
--- the stored value and the recomputed one is itself detectable — which
+-- the stored value and the recomputed one is itself detectable, which
 -- is how you find out that a row was edited underneath you, as opposed
 -- to finding out only that the chain no longer verifies.
 --

@@ -138,7 +138,7 @@ def maybe_truncate(
 
         # Stamp markers. Doing this after the loop keeps the marker
         # bytes themselves out of the shrink budget (which is fine,
-        # markers are tiny — ~80 bytes worst case).
+        # markers are tiny, ~80 bytes worst case).
         result[MARKER_TRUNCATED] = True
         result[MARKER_ORIGINAL_BYTES] = original_bytes
         result[MARKER_TRUNCATED_FIELDS] = truncated_fields

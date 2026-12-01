@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools/audit_detectors.py — pre-launch detector audit.
+"""tools/audit_detectors.py, pre-launch detector audit.
 
 Audits each of Mesedi's 20 canonical failure-class detectors against
 9 quality checkpoints. Outputs a per-detector report card in both
@@ -27,8 +27,8 @@ NEEDS_REVIEW with reasoning attached. Skipped with NEEDS_REVIEW
 status when ANTHROPIC_API_KEY is unset (no silent fallback).
 
 Output:
-  tools/audit-output/detectors.md   — human-readable matrix
-  tools/audit-output/detectors.json — CI-parseable per-detector status
+  tools/audit-output/detectors.md, human-readable matrix
+  tools/audit-output/detectors.json, CI-parseable per-detector status
 
 Exit code:
   0 = no blocking failures
@@ -74,7 +74,7 @@ NOT_APPLICABLE = "N/A"
 # ANTHROPIC_API_KEY (or missing anthropic package) cannot silently
 # turn the LLM-judge into a no-op. Default mode REQUIRES the
 # LLM-judge to actually run. To opt out deliberately, pass --no-llm
-# (which produces NEEDS_REVIEW, not FAIL — explicit skip with audit
+# (which produces NEEDS_REVIEW, not FAIL: explicit skip with audit
 # trail in CURRENT_TASK.md). Transient API errors during a real call
 # still produce NEEDS_REVIEW (can't punish for infra issues).
 BLOCKING_CHECKPOINTS = {
@@ -158,7 +158,7 @@ class DetectorMeta:
     # none                = correctness-only detector, no tunable config
     config_mechanism: str = "none"
     # Optional explicit endpoint name for `dedicated_endpoints` cases
-    # where the route is NOT /me/<detector-hyphenated>-config — e.g.
+    # where the route is NOT /me/<detector-hyphenated>-config, e.g.
     # tool_schema_drift's knob is `tool_return_value_max_bytes` so the
     # endpoint is /me/tool-return-value-config (named after the knob,
     # not the detector class). When set, check_project_config uses
@@ -265,7 +265,7 @@ DETECTOR_REGISTRY: Dict[str, DetectorMeta] = {
         backend_files=["tool_schema_drift.go"],
         config_mechanism="dedicated_endpoints",
         # Endpoint is named after the knob (`tool_return_value_max_bytes`),
-        # not the detector class — see handlers.go:272-273.
+        # not the detector class; see handlers.go:272-273.
         explicit_config_endpoint="/me/tool-return-value-config",
         docs_slug="observability/tool_schema_drift",
         signature_prefix="",
@@ -435,7 +435,7 @@ def check_backend_logic(detector: str, meta: DetectorMeta, root: Path) -> Checkp
     Accepts two implementation styles:
       - Dedicated source files under internal/detectors/ (+ neighbor _test.go)
       - Inline implementation in handlers.go (covered by handlers_*_test.go
-        and/or backend/test/integration/test_detectors.py — the
+        and/or backend/test/integration/test_detectors.py, the
         integration_test checkpoint already verifies the latter)."""
     if meta.backend_inline:
         # Verify the failure_class string appears in handlers.go (the
@@ -494,7 +494,7 @@ def check_backend_logic(detector: str, meta: DetectorMeta, root: Path) -> Checkp
 
 def check_project_config(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint:
     """Checkpoint 3: Per-project config exists via one of the
-    sanctioned mechanisms — unified validators registry, dedicated
+    sanctioned mechanisms, unified validators registry, dedicated
     REST endpoints, or patterns-only knob. Correctness-only detectors
     report N/A."""
     if meta.config_mechanism == "none":
@@ -660,7 +660,7 @@ def check_telemetry(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint
 
 
 def check_vocabulary_sot(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint:
-    """Checkpoint 5: Single-source-of-truth for shared vocabulary —
+    """Checkpoint 5: Single-source-of-truth for shared vocabulary,
     the failure-class string must come from a backend constant
     (`FailureClass*` in store.go), not hardcoded in handlers."""
     store_path = root / "backend" / "internal" / "store" / "store.go"
@@ -817,7 +817,7 @@ def check_dashboard(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint
         )
     return Checkpoint(
         "dashboard", FAIL,
-        f"failureClass helper does NOT register '{detector}' — dashboard falls back to default color/label.",
+        f"failureClass helper does NOT register '{detector}', dashboard falls back to default color/label.",
     )
 
 
@@ -857,7 +857,7 @@ def check_docs_page(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint
 def llm_judge_logic(detector: str, meta: DetectorMeta, root: Path) -> Checkpoint:
     """Compares the detector's Go source against its playbook MD +
     docs page MD via Claude. Returns NEEDS_REVIEW with the model's
-    structured reasoning attached (NOT a binary PASS/FAIL — humans
+    structured reasoning attached (NOT a binary PASS/FAIL: humans
     review the reasoning before treating it as authoritative).
 
     Default mode REQUIRES the LLM-judge to actually run; missing key
@@ -1057,11 +1057,11 @@ def write_markdown(reports: List[DetectorReport], out_path: Path) -> None:
         "",
         "## Status legend",
         "",
-        "- ✅ PASS — checkpoint verified",
-        "- ⚠️ WARN — non-blocking gap",
-        "- ❌ FAIL — blocking failure; release-gated",
-        "- 🔍 NEEDS_REVIEW — human judgment required (typically LLM-judge output)",
-        "- ➖ N/A — checkpoint does not apply to this detector",
+        "- ✅ PASS: checkpoint verified",
+        "- ⚠️ WARN: non-blocking gap",
+        "- ❌ FAIL: blocking failure; release-gated",
+        "- 🔍 NEEDS_REVIEW: human judgment required (typically LLM-judge output)",
+        "- ➖ N/A: checkpoint does not apply to this detector",
         "",
         "## Summary",
         "",
@@ -1070,7 +1070,7 @@ def write_markdown(reports: List[DetectorReport], out_path: Path) -> None:
     lines.append("| Detector | Blocking | Fails | Warns | Needs review |")
     lines.append("|---|---|---|---|---|")
     for r in reports:
-        blocking_str = ", ".join(r.blocking_failures and [c.name for c in r.blocking_failures] or ["—"])
+        blocking_str = ", ".join(r.blocking_failures and [c.name for c in r.blocking_failures] or ["n/a"])
         lines.append(
             f"| `{r.detector}` | {blocking_str} | {r.fail_count} | {r.warn_count} | {r.needs_review_count} |"
         )

@@ -9,7 +9,7 @@
 -- The one column that looks redundant and is not: `position`. The
 -- interval's Merkle root depends on leaf ORDER, and a SELECT without an
 -- explicit ordering column returns rows in whatever order the engine
--- finds convenient — which can differ between SQLite and Postgres, and
+-- finds convenient, which can differ between SQLite and Postgres, and
 -- between two runs on the same engine after a VACUUM. Reconstructing a
 -- tree from an unspecified order computes a different root than the one
 -- anchored, and a verifier reports TAMPERING on data nobody touched.

@@ -117,7 +117,7 @@ export async function instrumentOpenAI(
 
   // Auto-locate any class the caller didn't inject. Single dynamic
   // import so non-chat surfaces share the same fail-open
-  // posture as chat — package absent = no-op, no crash.
+  // posture as chat, package absent = no-op, no crash.
   if (
     !completions ||
     !responses ||
@@ -129,7 +129,7 @@ export async function instrumentOpenAI(
   ) {
     try {
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore — package may not be installed; this is by design.
+      // @ts-ignore, package may not be installed; this is by design.
       const mod = (await import("openai")) as unknown as {
         OpenAI?: {
           Chat?: { Completions?: CompletionsClassLike };

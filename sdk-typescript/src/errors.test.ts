@@ -52,7 +52,7 @@ describe("classifyAnthropicException", () => {
     ["ConflictError", ErrorClass.CLIENT_ERROR],
     ["RequestTooLargeError", ErrorClass.CLIENT_ERROR],
     ["UnprocessableEntityError", ErrorClass.CLIENT_ERROR],
-    // Base classes — UNKNOWN by design.
+    // Base classes, UNKNOWN by design.
     ["APIStatusError", ErrorClass.UNKNOWN],
     ["APIError", ErrorClass.UNKNOWN],
     ["AnthropicError", ErrorClass.UNKNOWN],

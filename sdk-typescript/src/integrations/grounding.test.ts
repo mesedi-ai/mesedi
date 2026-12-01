@@ -8,7 +8,7 @@
  * threshold, and pass/fail verdict. If a future refactor changes
  * the evaluator_id strings or flips a higher_is_better flag, the
  * grounding_failure detector will silently misroute scores into the
- * wrong clusters — these tests catch that BEFORE the SDK ships.
+ * wrong clusters, these tests catch that BEFORE the SDK ships.
  */
 
 import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";

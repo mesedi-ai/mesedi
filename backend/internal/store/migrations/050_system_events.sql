@@ -12,7 +12,7 @@
 --     an error and falls back to the hardcoded default)
 --
 -- Old config_fallback rows already in audit_events stay there as a
--- historical record — there is no backfill. The dashboard chip
+-- historical record, there is no backfill. The dashboard chip
 -- queries system_events going forward; the audit_events trail
 -- remains queryable for ops without leaking into the customer view.
 --

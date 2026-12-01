@@ -32,11 +32,11 @@
 --   received_at  UTC timestamp at request entry.
 --
 -- Indexes:
---   (api_key_id, received_at DESC) — the forensic query "what did
+--   (api_key_id, received_at DESC), the forensic query "what did
 --     key X do between time A and B" hits this directly.
---   (project_id, received_at DESC) — broader scope for the customer
+--   (project_id, received_at DESC), broader scope for the customer
 --     dashboard's "recent activity" surface (future).
---   (received_at) — supports the nightly retention purge.
+--   (received_at), supports the nightly retention purge.
 --
 -- Retention: 90 days, enforced by request_log_retention_scheduler in
 -- the Go service. The scheduler runs daily and deletes rows where

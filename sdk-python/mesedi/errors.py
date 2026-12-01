@@ -75,7 +75,7 @@ PROVIDER_SIDE_ERROR_CLASSES = _GEN_PROVIDER_SIDE
 
 # Mapping from Anthropic exception class names (string, not the
 # class object) to canonical ErrorClass values. Keyed by name to
-# avoid taking a hard runtime dependency on the anthropic package —
+# avoid taking a hard runtime dependency on the anthropic package,
 # the SDK works even if anthropic is not installed, and the mapping
 # stays correct because exception class names are stable across
 # anthropic SDK versions.
@@ -96,7 +96,7 @@ _ANTHROPIC_EXCEPTION_MAP = {
     "ConflictError": ErrorClass.CLIENT_ERROR,
     "RequestTooLargeError": ErrorClass.CLIENT_ERROR,
     "UnprocessableEntityError": ErrorClass.CLIENT_ERROR,
-    # Client construction / configuration errors — raised before
+    # Client construction / configuration errors, raised before
     # any network call. Customer code bug, not a provider incident.
     "MissingDependencyError": ErrorClass.CLIENT_ERROR,
     "MutuallyExclusiveAuthError": ErrorClass.CLIENT_ERROR,
@@ -116,7 +116,7 @@ _ANTHROPIC_EXCEPTION_MAP = {
     # otherwise. Do not remove it again without checking BOTH ends of
     # the supported version range.)
     "RetryableError": ErrorClass.SERVICE_UNAVAILABLE,
-    # Base classes — caught last, treated as unknown rather than
+    # Base classes, caught last, treated as unknown rather than
     # falsely attributed to a specific bucket.
     "APIStatusError": ErrorClass.UNKNOWN,
     "APIError": ErrorClass.UNKNOWN,
@@ -191,7 +191,7 @@ _OPENAI_EXCEPTION_MAP = {
     # draining fast enough, which is caller-side.
     "WebSocketConnectionClosedError": ErrorClass.SERVICE_UNAVAILABLE,
     "WebSocketQueueFullError": ErrorClass.CLIENT_ERROR,
-    # Client construction / usage errors — raised before or around the
+    # Client construction / usage errors, raised before or around the
     # network call, and always a caller-side bug rather than a provider
     # incident. MutuallyExclusiveAuthError and StreamAlreadyConsumed
     # mirror the Anthropic mappings of the same names.
@@ -205,7 +205,7 @@ _OPENAI_EXCEPTION_MAP = {
     # (prompt or config), not provider incidents.
     "ContentFilterFinishReasonError": ErrorClass.CLIENT_ERROR,
     "LengthFinishReasonError": ErrorClass.CLIENT_ERROR,
-    # Base classes — caught last, treated as unknown rather than
+    # Base classes, caught last, treated as unknown rather than
     # falsely attributed to a specific bucket.
     "APIStatusError": ErrorClass.UNKNOWN,
     "APIError": ErrorClass.UNKNOWN,
@@ -268,7 +268,7 @@ _COHERE_EXCEPTION_MAP = {
     "BadRequestError": ErrorClass.CLIENT_ERROR,
     "NotFoundError": ErrorClass.CLIENT_ERROR,
     "ClientClosedRequestError": ErrorClass.CLIENT_ERROR,
-    # Base classes — caught last, treated as unknown rather than
+    # Base classes, caught last, treated as unknown rather than
     # falsely attributed to a specific bucket.
     "ApiError": ErrorClass.UNKNOWN,
     "CohereError": ErrorClass.UNKNOWN,
@@ -331,7 +331,7 @@ _GEMINI_EXCEPTION_MAP = {
     "OutOfRange": ErrorClass.CLIENT_ERROR,
     "NotFound": ErrorClass.CLIENT_ERROR,
     "AlreadyExists": ErrorClass.CLIENT_ERROR,
-    # Base classes — caught last, UNKNOWN.
+    # Base classes, caught last, UNKNOWN.
     "GoogleAPICallError": ErrorClass.UNKNOWN,
     "GoogleAPIError": ErrorClass.UNKNOWN,
 }
@@ -366,8 +366,8 @@ def classify_gemini_exception(exc: BaseException) -> str:
 # even if neither `ollama` nor `httpx` is installed.
 #
 # Ollama's native exception surface:
-#   ollama.RequestError    — malformed request before send
-#   ollama.ResponseError   — HTTP error response (has .status_code).
+#   ollama.RequestError, malformed request before send
+#   ollama.ResponseError, HTTP error response (has .status_code).
 #                            Bucketed by HTTP-code range in
 #                            classify_ollama_exception below; NOT
 #                            mapped here directly because the class
@@ -376,14 +376,14 @@ def classify_gemini_exception(exc: BaseException) -> str:
 #
 # httpx transport errors (the layer ollama runs on top of):
 #   ConnectError, ConnectTimeout → SERVICE_UNAVAILABLE
-#     (Ollama server not running — the single most common
+#     (Ollama server not running, the single most common
 #     local-runtime failure)
 #   TimeoutException, ReadTimeout → TIMEOUT
 #     (model load took longer than the customer's HTTP timeout)
 #
 # Ollama is a local runtime: there is no API-key auth, no per-minute
 # rate limiting, no billing-cap. So INVALID_API_KEY, RATE_LIMITED,
-# and QUOTA_EXHAUSTED are absent from this map by design — those
+# and QUOTA_EXHAUSTED are absent from this map by design, those
 # buckets stay quiet for Ollama-only projects, which is the correct
 # empty-state for local inference.
 _OLLAMA_EXCEPTION_MAP = {
@@ -464,7 +464,7 @@ def _openai_indicates_insufficient_quota(exc: BaseException) -> bool:
         err = body.get("error")
         if isinstance(err, dict) and err.get("code") == "insufficient_quota":
             return True
-    # Older SDK: response.json() — call only if available, ignore
+    # Older SDK: response.json(), call only if available, ignore
     # parse failures so the SDK never crashes inside classification.
     response = getattr(exc, "response", None)
     if response is not None:
@@ -551,7 +551,7 @@ def _coerce_retry_after_value(raw: Any) -> Optional[int]:
     any parse failure."""
     if raw is None:
         return None
-    # int / float — return as int seconds (clamped at >= 0).
+    # int / float, return as int seconds (clamped at >= 0).
     if isinstance(raw, bool):
         # bool is a subclass of int in Python; reject explicitly.
         return None
@@ -559,7 +559,7 @@ def _coerce_retry_after_value(raw: Any) -> Optional[int]:
         return max(0, raw)
     if isinstance(raw, float):
         return max(0, int(raw))
-    # datetime — compute seconds-until-date in UTC.
+    # datetime, compute seconds-until-date in UTC.
     try:
         import datetime as _dt
         if isinstance(raw, _dt.datetime):
@@ -570,7 +570,7 @@ def _coerce_retry_after_value(raw: Any) -> Optional[int]:
         # Defensive: any exception in datetime path falls through to
         # string parsing below rather than crashing the SDK.
         pass
-    # string — try int, then HTTP-date.
+    # string, try int, then HTTP-date.
     if isinstance(raw, (str, bytes)):
         s = raw.decode("ascii", errors="ignore") if isinstance(raw, bytes) else raw
         s = s.strip()

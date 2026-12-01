@@ -1298,7 +1298,7 @@ def _patch_embed_async(cls: Type[Any]) -> None:
     _embed_patched_classes.add(cls)
 
 
-## ── sub-ship 2 — rerank surface ───────────────────────────────
+## ── sub-ship 2, rerank surface ───────────────────────────────
 
 
 _rerank_patched_classes: set = set()

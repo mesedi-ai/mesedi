@@ -67,7 +67,7 @@ def _fake(name: str) -> Exception:
         ("ConflictError", ErrorClass.CLIENT_ERROR),
         ("RequestTooLargeError", ErrorClass.CLIENT_ERROR),
         ("UnprocessableEntityError", ErrorClass.CLIENT_ERROR),
-        # base classes — UNKNOWN by design
+        # base classes, UNKNOWN by design
         ("APIStatusError", ErrorClass.UNKNOWN),
         ("APIError", ErrorClass.UNKNOWN),
         ("AnthropicError", ErrorClass.UNKNOWN),
@@ -124,7 +124,7 @@ def test_extract_http_status_from_status_code_attr() -> None:
 
 
 def test_extract_http_status_returns_none_when_attr_absent() -> None:
-    # APIConnectionError, APITimeoutError — no status_code attr.
+    # APIConnectionError, APITimeoutError, no status_code attr.
     assert extract_http_status(_fake("APIConnectionError")) is None
 
 
@@ -167,7 +167,7 @@ def test_retry_after_from_direct_datetime_attr() -> None:
 def test_retry_after_from_response_header_int_string() -> None:
     """Most common path: Retry-After header as integer-seconds string."""
     exc = _fake("RateLimitError")
-    # Dict mimics httpx.Headers — we probe with case-insensitive lookup.
+    # Dict mimics httpx.Headers, we probe with case-insensitive lookup.
     exc.response = type("R", (), {"headers": {"retry-after": "60"}})()
     assert extract_retry_after(exc) == 60
 
@@ -313,7 +313,7 @@ def test_openai_quota_probe_via_response_json_fallback() -> None:
 
 
 def test_openai_quota_probe_survives_response_json_exception() -> None:
-    """If response.json() raises, the classifier must not crash —
+    """If response.json() raises, the classifier must not crash,
     just fall through to default classification."""
     exc = _fake("RateLimitError")
     class _Resp:
@@ -332,7 +332,7 @@ def test_openai_extract_http_status_matches_anthropic_path() -> None:
 
 
 def test_openai_extract_retry_after_matches_anthropic_path() -> None:
-    """extract_retry_after is provider-agnostic — same code path for
+    """extract_retry_after is provider-agnostic, same code path for
     OpenAI as for Anthropic. Smoke-test the integration."""
     exc = _fake("RateLimitError")
     exc.response = type("R", (), {"headers": {"retry-after": "42"}})()
@@ -497,7 +497,7 @@ def test_classify_ollama_response_error_with_status_out_of_http_range() -> None:
     [
         # Ollama-native request layer
         ("RequestError", ErrorClass.CLIENT_ERROR),
-        # httpx transport layer — the two dominant failures for
+        # httpx transport layer, the two dominant failures for
         # local-runtime customers
         ("ConnectError", ErrorClass.SERVICE_UNAVAILABLE),
         ("ConnectTimeout", ErrorClass.SERVICE_UNAVAILABLE),
@@ -509,7 +509,7 @@ def test_classify_ollama_transport_layer_mapping(
     class_name: str, expected: str,
 ) -> None:
     """1B: the dominant local-runtime failure for Ollama
-    customers is 'I forgot to start ollama serve' — an httpx
+    customers is 'I forgot to start ollama serve', an httpx
     ConnectError. Mapping it means infrastructure_throttled and
     provider_incident get useful signal exactly when customers most
     need diagnostic help."""
@@ -526,7 +526,7 @@ def test_classify_ollama_unknown_exception_falls_back_to_unknown() -> None:
 def test_ollama_classification_does_NOT_map_to_rate_limited() -> None:
     """Ollama is a local runtime: no per-minute rate limiting, no
     quota. The classifier must NEVER return RATE_LIMITED or
-    QUOTA_EXHAUSTED for any Ollama exception — those buckets stay
+    QUOTA_EXHAUSTED for any Ollama exception, those buckets stay
     quiet for Ollama-only projects, which is the correct empty-state
     for local inference. This regression guard fails loudly if a
     future refactor accidentally adds those mappings."""

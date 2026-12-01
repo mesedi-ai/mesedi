@@ -62,7 +62,7 @@ export async function instrumentCohere(
   if (!c1 || !c2) {
     try {
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore — package may not be installed; by design.
+      // @ts-ignore, package may not be installed; by design.
       const mod = (await import("cohere-ai")) as unknown as {
         CohereClient?: CohereClientLike;
         CohereClientV2?: CohereClientLike;
@@ -364,7 +364,7 @@ function truncate(s: string, max: number): string {
   return s.slice(0, max - 3) + "...";
 }
 
-// ── non-chat surfaces — embed + rerank (TS twin) ──────────────
+// ── non-chat surfaces, embed + rerank (TS twin) ──────────────
 
 export interface CohereEmbedClassLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

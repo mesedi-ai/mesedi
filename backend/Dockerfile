@@ -1,4 +1,4 @@
-# Mesedi backend — multi-stage Docker build for Fly.io deploys.
+# Mesedi backend, multi-stage Docker build for Fly.io deploys.
 #
 # Stage 1: build a static Go binary against Go 1.25.
 # modernc.org/sqlite is pure-Go (no CGO), so we set CGO_ENABLED=0

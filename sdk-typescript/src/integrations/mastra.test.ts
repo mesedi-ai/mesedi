@@ -92,7 +92,7 @@ beforeEach(() => {
 // Root-span lifecycle (AGENT_RUN)
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediExporter — root span lifecycle", () => {
+describe("MesediExporter: root span lifecycle", () => {
   test("AGENT_RUN start opens execution + emits enter checkpoint", async () => {
     const exporter = new MesediExporter();
     const span = makeSpan({
@@ -178,7 +178,7 @@ describe("MesediExporter — root span lifecycle", () => {
 // Descendant span mapping
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediExporter — descendant spans", () => {
+describe("MesediExporter: descendant spans", () => {
   test("MODEL_GENERATION emits llm_call with tokens", async () => {
     const exporter = new MesediExporter();
     await exporter.exportTracingEvent(
@@ -372,7 +372,7 @@ describe("MesediExporter — descendant spans", () => {
 
     const evt = getCaps().events[0]!;
     // Pre-Mastra-1.x shape still recognized via attributes.prompt +
-    // attributes.output — the extractor falls back cleanly.
+    // attributes.output, the extractor falls back cleanly.
     expect(evt.payload["user_message"]).toBe("hi");
     expect(evt.payload["response_text"]).toBe("hey");
   });
@@ -518,7 +518,7 @@ describe("MesediExporter — descendant spans", () => {
 
     const evt = getCaps().events[0]!;
     expect(evt.payload["status"]).toBe("failed");
-    // Without a class name, we can't classify — falls to UNKNOWN.
+    // Without a class name, we can't classify, falls to UNKNOWN.
     expect(evt.payload["error_class"]).toBe("unknown");
     expect(evt.payload["exception_type"]).toBeUndefined();
     expect(evt.payload["exception_message"]).toBe("opaque error, no name field");
@@ -638,7 +638,7 @@ describe("MesediExporter — descendant spans", () => {
 
     const evt = getCaps().events[0]!;
     expect(evt.event_type).toBe("checkpoint");
-    // metadata carries the raw structured object — semantic_loop
+    // metadata carries the raw structured object, semantic_loop
     // canonical-hashes this for cluster grouping.
     expect(evt.payload["metadata"]).toEqual({
       phase: "researching",
@@ -674,7 +674,7 @@ describe("MesediExporter — descendant spans", () => {
     }
     // Names DIFFER (research_round_0/1/2) because the harness
     // uniquified step IDs to satisfy Mastra's ID-validation, but
-    // that's OK — semantic_loop groups by metadata hash, not name.
+    // that's OK, semantic_loop groups by metadata hash, not name.
     const names = events.map((e) => e.payload["name"]);
     expect(new Set(names).size).toBe(3);
   });
@@ -689,7 +689,7 @@ describe("MesediExporter — descendant spans", () => {
     const stepSpan = makeSpan({
       type: "workflow_step",
       attributes: { stepId: "noop" },
-      // No output field — nothing to feed metadata.
+      // No output field, nothing to feed metadata.
     });
     await exporter.exportTracingEvent(endedEvt(stepSpan));
 
@@ -736,7 +736,7 @@ describe("MesediExporter — descendant spans", () => {
 // Status mapping + tenant + fail-open
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediExporter — status + tenant + fail-open", () => {
+describe("MesediExporter: status + tenant + fail-open", () => {
   test("execution end status is COMPLETED when span has no error", async () => {
     const exporter = new MesediExporter();
     const span = makeSpan({ type: "agent_run" });
@@ -759,7 +759,7 @@ describe("MesediExporter — status + tenant + fail-open", () => {
     expect(getCaps().ends[0]?.status).toBe("crashed");
   });
 
-  //  mapStatus now reads span.errorInfo (top-level) first —
+  //  mapStatus now reads span.errorInfo (top-level) first,
   // real Mastra 1.x surfaces provider-level exceptions there, not in
   // attributes.error. Same class of bug fixed for the
   // llm_call / tool_call payload paths.
@@ -867,7 +867,7 @@ describe("MesediExporter — status + tenant + fail-open", () => {
 //  tool_failures + user_message cap
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediExporter —  tool_failures errorInfo", () => {
+describe("MesediExporter: tool_failures errorInfo", () => {
   test("TOOL_CALL with errorInfo emits status=failed + exception fields", async () => {
     const exporter = new MesediExporter();
     await exporter.exportTracingEvent(

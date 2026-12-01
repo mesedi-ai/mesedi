@@ -253,7 +253,7 @@ export function structuredReturnValue(result: unknown): unknown {
   try {
     walked = walkForShape(result, new WeakSet<object>());
   } catch {
-    // Circular ref or walker failure — omit the field cleanly.
+    // Circular ref or walker failure, omit the field cleanly.
     return undefined;
   }
   let encoded: string | undefined;
@@ -362,7 +362,7 @@ function walkForShape(value: unknown, visited: WeakSet<object>): unknown {
       for (const [k, v] of Object.entries(obj)) {
         out[k] = walkForShape(v, visited);
       }
-      // Tag the class name when it's not a plain Object — preserves
+      // Tag the class name when it's not a plain Object, preserves
       // "returns User vs returns AdminUser" drift even when both
       // have the same fields.
       const className = (value as object).constructor?.name;

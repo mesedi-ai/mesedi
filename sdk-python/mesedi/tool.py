@@ -74,7 +74,7 @@ _MAX_TOOL_DESCRIPTION = 2000
 # Raised from the v0.5.0 hardcoded 2048 to 16384 (16 KB) so the
 # SDK no longer aggressively truncates returns that the backend
 # would happily fingerprint. Larger returns still get the
-# "<truncated>" sentinel — the cap exists to bound bandwidth and
+# "<truncated>" sentinel, the cap exists to bound bandwidth and
 # memory, not to enforce policy. Customer-facing policy lives in
 # the backend per-project config.
 _MAX_RETURN_VALUE_JSON = 16384
@@ -165,7 +165,7 @@ def _walk_for_shape(value: Any, visited: set) -> Any:
     if isinstance(value, (list, tuple)):
         return _walk_sequence(value, visited)
 
-    # Well-known stdlib types — tag and stringify so the structural
+    # Well-known stdlib types, tag and stringify so the structural
     # fingerprint distinguishes them from plain strings.
     return _coerce_typed_sentinel(value)
 
@@ -262,7 +262,7 @@ def _coerce_typed_sentinel(value: Any) -> Dict[str, Any]:
                 key=lambda x: repr(x),
             ),
         }
-    # Pydantic / dataclass / custom class — tag with the class name
+    # Pydantic / dataclass / custom class, tag with the class name
     # so structural drift between "returns User" and "returns
     # AdminUser" gets caught even when both happen to share field
     # names. Best-effort string preview via repr (truncated to keep

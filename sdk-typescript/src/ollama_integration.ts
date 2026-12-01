@@ -117,7 +117,7 @@ export async function instrumentOllama(
       // dependency on `ollama`. The class lives at module.Ollama
       // on the default export.
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore — package may not be installed; this is by design.
+      // @ts-ignore, package may not be installed; this is by design.
       const mod = (await import("ollama")) as unknown as {
         Ollama?: OllamaClassLike;
         default?: { Ollama?: OllamaClassLike };
@@ -159,7 +159,7 @@ function patchChat(cls: OllamaClassLike): void {
     const messages = Array.isArray(firstArg.messages) ? firstArg.messages : [];
     const systemText = extractFirstSystemMessage(messages);
     const userMessage = extractLastUserMessage(messages);
-    // — chunk-aggregating wrapper for streaming calls
+    // chunk-aggregating wrapper for streaming calls
     // (replaces the 2.5.1.a no-op). When stream:true, response is
     // an AsyncIterable<OllamaChatChunk>; we wrap it so chunks pass
     // through to the customer while accumulating response_text +
@@ -220,10 +220,10 @@ function patchChat(cls: OllamaClassLike): void {
           err,
         }),
       );
-      // — intentional omission of the 
+      // intentional omission of the 
       // _maybeEmitThrottlingEvent auto-emit call. The other four
       // instrumentation modules call it here; instrumentOllama does
-      // not because Ollama is a local runtime — no per-minute rate
+      // not because Ollama is a local runtime, no per-minute rate
       // limiting, no quota exhaustion. shipped a
       // regression-guard test asserting classifyOllamaException
       // NEVER returns RATE_LIMITED or QUOTA_EXHAUSTED, so this call
@@ -366,7 +366,7 @@ function truncate(s: string, limit: number): string {
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// — streaming chunk-aggregation
+// streaming chunk-aggregation
 // ──────────────────────────────────────────────────────────────────────
 
 /** One chunk yielded by the ollama client's streaming generator.
@@ -491,7 +491,7 @@ function accumulateChunk(
       state.outputTokens = numberOrZero(chunk.eval_count);
     }
   } catch {
-    // Swallow — one bad chunk shouldn't break stream-level aggregation.
+    // Swallow, one bad chunk shouldn't break stream-level aggregation.
   }
 }
 

@@ -1,12 +1,12 @@
 """
-test_detectors.py — one test per customer-facing failure class.
+test_detectors.py, one test per customer-facing failure class.
 
 Each test fires the SDK calls a real customer would emit to trigger
 that detector, then asserts the matching failure_group appears in
 the backend's public /failure-groups response within a timeout.
 
 If a test fails, it means the SDK + backend pair has drifted from
-detecting that class end-to-end — which is a customer-visible bug.
+detecting that class end-to-end, which is a customer-visible bug.
 Fix the field-name mismatch / ordering issue / threshold logic that
 the test reveals.
 
@@ -26,7 +26,7 @@ from conftest import Backend, await_failure_group
 
 # Tests that need a real Anthropic call get this mark. Suite-runners
 # without ANTHROPIC_API_KEY in their env will skip them rather than
-# fail loudly — the Go-side detector tests still run.
+# fail loudly, the Go-side detector tests still run.
 needs_anthropic = pytest.mark.skipif(
     not os.environ.get("ANTHROPIC_API_KEY"),
     reason="ANTHROPIC_API_KEY not set; skipping real-LLM scenario",
@@ -157,7 +157,7 @@ def test_prompt_injection(backend: Backend, configured_sdk):
 
     # Signature is one of the known injection-pattern names (e.g.
     # ignore_instructions, jailbreak_dan, role_override). We don't
-    # assert which one fires — the test passes as long as some
+    # assert which one fires, the test passes as long as some
     # injection pattern matched.
     await_failure_group(backend, failure_class="prompt_injection")
 
@@ -206,7 +206,7 @@ def test_data_leakage(backend: Backend, configured_sdk):
 def test_tool_schema_drift(backend: Backend, configured_sdk):
     """End-to-end test for the tool_schema_drift detector against
     the v0.5.0 SDK (which ships structured ``return_value`` on
-    tool_call payloads — see ).
+    tool_call payloads; see ).
 
     DetectSchemaDrift requires minHistoryCalls=10 baseline
     successful calls of the same tool sharing a majority shape
@@ -331,7 +331,7 @@ def test_lexical_drift(backend: Backend, configured_sdk):
     execution with a wildly different prompt and asserts drift
     fires.
 
-    Per the production-observed signature, the threshold is 0.70 —
+    Per the production-observed signature, the threshold is 0.70,
     cosine distance ≥ 0.70 trips lexical_drift_0.70+."""
     from anthropic import Anthropic
 
@@ -399,7 +399,7 @@ def test_cost_velocity(backend: Backend, configured_sdk):
 
     raised the default cost_velocity threshold from $0.001
     (which broke real customers with chatty agents) to $1.00. Ten
-    small claude-haiku calls cost roughly $0.005 total — well below
+    small claude-haiku calls cost roughly $0.005 total, well below
     the production default. So the test first lowers the per-project
     threshold to $0.001 via PUT /me/cost-velocity-config, then runs
     the calls. The detector fires on the now-tiny threshold.
@@ -410,7 +410,7 @@ def test_cost_velocity(backend: Backend, configured_sdk):
     client = Anthropic()
 
     # Lower the per-project threshold to the smallest allowed value
-    # ($0.01 — backend's anti-storage-abuse floor). Bypasses the
+    # ($0.01, backend's anti-storage-abuse floor). Bypasses the
     # production $1.00 default that established.
     #
     # Cost math (claude-haiku-4-5 @ $1/$5 per 1M tokens):
@@ -418,7 +418,7 @@ def test_cost_velocity(backend: Backend, configured_sdk):
     #             ≈ 25/1M × $1 + 256/1M × $5
     #             ≈ $0.000025 + $0.00128
     #             ≈ $0.00131
-    #   25 calls ≈ $0.0327 — well above $0.01 with margin for
+    #   25 calls ≈ $0.0327, well above $0.01 with margin for
     #   price drift or tokenizer variance.
     resp = requests.put(
         f"{backend.base_url}/me/cost-velocity-config",
@@ -435,8 +435,8 @@ def test_cost_velocity(backend: Backend, configured_sdk):
     def cost_heavy_agent():
         # 25 calls with max_tokens=256 → ~$0.033 total.
         # Comfortably above $0.01 threshold. (Previous 50 small
-        # calls at max_tokens=32 only reached ~$0.004 — below
-        # threshold — which is why this test was silently failing.)
+        # calls at max_tokens=32 only reached ~$0.004, below
+        # threshold, which is why this test was silently failing.)
         for i in range(25):
             client.messages.create(
                 model="claude-haiku-4-5",
@@ -472,7 +472,7 @@ def test_cost_velocity(backend: Backend, configured_sdk):
 # ──────────────────────────────────────────────────────────────────────
 
 # cascading_failure test exercises the shipped mesedi.emit_agent_handoff
-# helper — same public function the LangGraph + OpenAI
+# helper, same public function the LangGraph + OpenAI
 # Agents integration modules call internally. Field-name parity vs
 # the backend AgentHandoffPayload struct was verified during .
 # Skip retired here; original skip reason ("Needs SDK multi-agent
@@ -490,7 +490,7 @@ def _create_pre_crashed_child(
 
     Used by tests that need a child execution already in a failure
     terminal state BEFORE the parent's agent_handoff event references
-    it — cascading_failure being the canonical case. Lives at module
+    it, cascading_failure being the canonical case. Lives at module
     level rather than in conftest because (as of ) only one
     test needs the pattern; hoist to conftest.py when a third caller
     appears.
@@ -535,10 +535,10 @@ def test_cascading_failure(backend: Backend, configured_sdk):
         1. Pre-generate a child execution, POST it as started, then
            PATCH it to status=crashed via _create_pre_crashed_child.
         2. Wrap the parent agent with @mesedi.wrap(agent_name="parent")
-           — exercises the ergonomic path where
+           exercises the ergonomic path where
            emit_agent_handoff infers from_agent from the wrap-context.
         3. Inside the wrap, emit_agent_handoff(to_agent="child", ...)
-           with NO explicit from_agent — relying on the ctx fallback.
+           with NO explicit from_agent, relying on the ctx fallback.
         4. Parent closes naturally; cascading_failure detector fires.
 
     Assertion:
@@ -548,7 +548,7 @@ def test_cascading_failure(backend: Backend, configured_sdk):
 
     Backward-compat note: test_coordination_deadlock (below) uses the
     OLD explicit `from_agent=...` form so we exercise both call shapes
-    in CI — kept the positional signature working.
+    in CI, kept the positional signature working.
     """
     import mesedi as mesedi_pkg
 
@@ -590,7 +590,7 @@ def test_context_overflow(backend: Backend, configured_sdk):
     crosses 90% of the model's documented context window. For
     claude-haiku-4-5 that means ~180K tokens (200K window). Each run
     costs Anthropic API spend at ~USD 0.18, so the test is opt-in via
-    the shared RUN_EXPENSIVE_TESTS=1 env flag — keeps default CI from
+    the shared RUN_EXPENSIVE_TESTS=1 env flag, keeps default CI from
     bleeding credits while making the path verifiable during
     pre-launch QA.
 
@@ -639,7 +639,7 @@ def test_context_overflow(backend: Backend, configured_sdk):
     # Deterministic synthetic prompt sized to land BETWEEN the
     # 180K trigger and Anthropic's 200K hard ceiling. 18_000 reps
     # × 45 chars = 810K chars ≈ 188K tokens at Anthropic's ~4.3
-    # chars/token English rate — comfortably above the 180K
+    # chars/token English rate, comfortably above the 180K
     # detector trigger and safely below the 200K Anthropic ceiling.
     # claude-haiku-4-5's 200K window means 90% = 180K input tokens.
     phrase = "The quick brown fox jumps over the lazy dog. " * 18_000
@@ -672,7 +672,7 @@ def test_time_budget(backend: Backend, configured_sdk):
           PUT /me/time-budget-config endpoint, so an execution that
           runs longer than 100 ms trips the detector. (Default 60000
           would require holding the suite for 60s per run.)
-        - Wrap an agent whose body just sleeps 150 ms — no
+        - Wrap an agent whose body just sleeps 150 ms, no
           tool/LLM/validator calls, so nothing else in the detector
           chain can claim the execution. Pure time-budget signal.
 
@@ -932,7 +932,7 @@ def test_detector_status_endpoint(backend: Backend, configured_sdk):
         f"tool_schema_drift.tools must be a list, got {drift}"
     )
     # Each entry (if any) must be a well-formed {tool_name, call_count}
-    # dict — guards the wire format for the dashboard renderer.
+    # dict, guards the wire format for the dashboard renderer.
     for entry in drift["tools"]:
         assert isinstance(entry.get("tool_name"), str), (
             f"tool entry must have str tool_name: {entry}"
@@ -950,7 +950,7 @@ def test_config_fallback_stats_endpoint(backend: Backend, configured_sdk):
 
     Hits the endpoint and asserts the response shape is what the
     dashboard expects. Counts are zero in a fresh test project (no
-    fallbacks have fired yet) — the test verifies wire format, auth,
+    fallbacks have fired yet), the test verifies wire format, auth,
     route registration, and the store query path don't crash.
 
     Triggering a real fallback in an integration test would require
@@ -1091,7 +1091,7 @@ def test_infrastructure_throttled(backend: Backend, configured_sdk):
     per-tenant pattern crosses the configured threshold. 
     wired the instrument_* modules to auto-emit these events on
     throttling-class exceptions, but the detector also fires when
-    customers call mesedi.emit_infrastructure_event directly — which
+    customers call mesedi.emit_infrastructure_event directly, which
     is the path this test exercises since it doesn't depend on a
     real provider 429 response.
 
@@ -1110,7 +1110,7 @@ def test_infrastructure_throttled(backend: Backend, configured_sdk):
     def agent_hitting_rate_limit():
         # Customer code that observed a 429 emits the infrastructure
         # event directly. 's auto-emit from instrument_*
-        # produces this same event shape — the detector behavior is
+        # produces this same event shape, the detector behavior is
         # identical regardless of which call path produced it.
         mesedi_pkg.emit_infrastructure_event(
             reason="rate_limit",
@@ -1187,7 +1187,7 @@ def test_hitl_timeout_explicit(backend: Backend, configured_sdk):
 
 def test_hitl_timeout_sla_exceeded(backend: Backend, configured_sdk):
     """SLA-exceeded path: response_kind is approved (NOT timeout),
-    but wait_duration_ms exceeds sla_seconds * 1000 — the detector
+    but wait_duration_ms exceeds sla_seconds * 1000, the detector
     flags it as an SLA breach via the second-pass heuristic.
 
     Setup:
@@ -1250,7 +1250,7 @@ def test_hitl_rejection_spike_rejected(fresh_project):
 
     Isolation: uses the fresh_project fixture (function-scoped new
     project) so the 60-minute detector lookback window starts empty
-    — earlier session tests cannot dilute the rate under test.
+    earlier session tests cannot dilute the rate under test.
 
     Assertion:
         - failure_group with class=hitl_rejection_spike and
@@ -1296,9 +1296,9 @@ def test_hitl_rejection_spike_edited(fresh_project):
     pre-empt it because there are no rejections to count).
 
     The 'edited' threshold is intentionally lower (30%) than
-    'rejected' (40%) because edits are a weaker negative signal —
+    'rejected' (40%) because edits are a weaker negative signal,
     the human approved with modifications rather than outright
-    rejecting — and we want to surface persistent quality drift
+    rejecting, and we want to surface persistent quality drift
     even when the agent is not being outright rejected.
 
     Isolation: uses the fresh_project fixture (function-scoped new
@@ -1349,7 +1349,7 @@ def test_hitl_rejection_spike_edited(fresh_project):
 # emit_agent_handoff helper. The detector finds 2-cycles in the
 # agent-handoff topology (A→B AND B→A in the same execution subtree).
 # Both edges fit on a single wrapped execution's event stream, which
-# IS the entire subtree at depth=0 — no nested-execution scaffolding
+# IS the entire subtree at depth=0, no nested-execution scaffolding
 # required. Skip retired; original skip claimed the harness didn't
 # have a multi-agent scaffold (true at one point; the actual blocker
 # was the misdiagnosed "no SDK helper" framing on the parent
@@ -1369,7 +1369,7 @@ def test_coordination_deadlock(backend: Backend, configured_sdk):
     Test scaffold:
         1. Wrap a single agent.
         2. Inside the wrap, emit two handoff events with reversed
-           from/to agents — that's the smallest possible 2-cycle.
+           from/to agents, that's the smallest possible 2-cycle.
         3. Close the wrap. The detector chain runs on terminal
            status and finds the cycle.
 
@@ -1378,7 +1378,7 @@ def test_coordination_deadlock(backend: Backend, configured_sdk):
         prefix 'coordination_deadlock:' appears within the
         await_failure_group timeout. (Agents are alphabetized in
         the signature so A↔B and B↔A collapse to the same cluster
-        — see backend/internal/detectors/coordination_deadlock.go.)
+        see backend/internal/detectors/coordination_deadlock.go.)
     """
     import mesedi as mesedi_pkg
 
@@ -1416,7 +1416,7 @@ def test_coordination_deadlock(backend: Backend, configured_sdk):
 def test_coordination_deadlock_three_cycle(backend: Backend, configured_sdk):
     """End-to-end test of the Tarjan SCC fallback for N>=3 cycles.
 
-    Closes coordination_deadlock.G1 — the v1 detector only found
+    Closes coordination_deadlock.G1, the v1 detector only found
     2-cycles, so a 3-cycle topology (planner → researcher →
     executor → planner) silently missed. The new Tarjan pass runs
     when no 2-cycle is present and emits a signature with all
@@ -1426,7 +1426,7 @@ def test_coordination_deadlock_three_cycle(backend: Backend, configured_sdk):
     Test scaffold:
         1. Wrap a single agent.
         2. Inside the wrap, emit three handoff events forming a
-           3-cycle. No edge has its reverse — there's no 2-cycle
+           3-cycle. No edge has its reverse, there's no 2-cycle
            anywhere in the topology, so the fast path must miss
            and Tarjan must take over.
         3. Close the wrap. The detector chain runs on terminal
@@ -1467,7 +1467,7 @@ def test_coordination_deadlock_three_cycle(backend: Backend, configured_sdk):
             from_agent="executor",
             to_agent="planner",
             handoff_kind="delegate",
-            task_summary="executor escalates back to planner — closes the 3-cycle",
+            task_summary="executor escalates back to planner, closes the 3-cycle",
         )
 
     agent_in_three_cycle_deadlock()
@@ -1559,18 +1559,18 @@ def test_tool_failures(backend: Backend, configured_sdk):
     mesedi.flush(timeout=5.0)
 
     # Signature is the tool name (or contains it). Don't pin the
-    # exact format — assert on the class only.
+    # exact format, assert on the class only.
     await_failure_group(backend, failure_class="tool_failures")
 
 
 def test_tool_failures_mcp(backend: Backend, configured_sdk):
-    """Quick-wins-bundle wave — closes tool_failures.G6. The detector
+    """Quick-wins-bundle wave, closes tool_failures.G6. The detector
     is routing-agnostic: a failing tool whose name carries the
     canonical MCP routing prefix ('mcp_<server>_<tool>') should
     produce a tool_failures failure_group the same way a
     directly-invoked tool failure does. The detector treats
     tool_call events identically regardless of how the SDK
-    populated the tool_name — so routing through MCP, LangGraph,
+    populated the tool_name, so routing through MCP, LangGraph,
     OpenAI-Agents, or a direct @mesedi.tool call all cluster
     cleanly under tool_failures.
 
@@ -1734,7 +1734,7 @@ def test_detector_thresholds_semantic_loop_custom(backend: Backend, configured_s
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Allowlist primitive — end-to-end (Allowlist.d)
+# Allowlist primitive, end-to-end (Allowlist.d)
 # ──────────────────────────────────────────────────────────────────────
 
 def test_allowlist_suppresses_matching_tool_failure(
@@ -1769,7 +1769,7 @@ def test_allowlist_suppresses_matching_tool_failure(
         1. POST returns the allowlist entry with match_count = 0.
         2. After the failing tool_call, NO failure_group with
            class=tool_failures appears within the polling window.
-           (Default behavior would produce one — see the parallel
+           (Default behavior would produce one; see the parallel
            test_tool_failures.)
         3. Subsequent GET /me/allowlist/tool_failures shows the
            entry's match_count is now 1 (telemetry hot path also
@@ -1778,7 +1778,7 @@ def test_allowlist_suppresses_matching_tool_failure(
     Cleanup:
         - DELETE the allowlist entry so a re-run of the test suite
           (or a later test) doesn't see the suppression. Test
-          isolation discipline — every test must leave the project
+          isolation discipline, every test must leave the project
           in the state it found it.
 
     Exercises: HandleCreateAllowlist server-side validation,
@@ -1791,7 +1791,7 @@ def test_allowlist_suppresses_matching_tool_failure(
     # 1) Create the allowlist entry. allowlist_key for tool_failures
     #    is the tool name (per the Allowlist.a docstring + the
     #    dashboard editor's keyPlaceholder='my_search_tool').
-    #    Tool name MUST be unique to this test — earlier tests like
+    #    Tool name MUST be unique to this test, earlier tests like
     #    test_tool_failures use "flaky_upstream" and the session-
     #    scoped backend retains those groups. A shared name would
     #    false-positive the "no group appeared" assertion below.
@@ -1818,7 +1818,7 @@ def test_allowlist_suppresses_matching_tool_failure(
     )
 
     try:
-        # 2) Emit the same shape of failure as test_tool_failures —
+        # 2) Emit the same shape of failure as test_tool_failures,
         #    but the decorated function's own name IS the tool name
         #    (per @mesedi.tool's __name__ semantic), so naming the
         #    function the same unique string we put in the allowlist
@@ -1846,7 +1846,7 @@ def test_allowlist_suppresses_matching_tool_failure(
         #    leading segment, so a startswith("flaky_upstream") check
         #    excludes unrelated groups.
         #
-        #    Poll the failure-groups REST surface for the full window —
+        #    Poll the failure-groups REST surface for the full window,
         #    if a failure_group materializes mid-poll the assertion
         #    must catch it. We intentionally use the same polling
         #    window as await_failure_group so the test isn't faster /
@@ -1883,7 +1883,7 @@ def test_allowlist_suppresses_matching_tool_failure(
 
         assert not seen_tool_failure, (
             "tool_failures failure_group was created despite an "
-            "active allowlist entry for the matching tool name — "
+            "active allowlist entry for the matching tool name, "
             "allowlist short-circuit is not working."
         )
 
@@ -1912,7 +1912,7 @@ def test_allowlist_suppresses_matching_tool_failure(
 
     finally:
         # 5) Cleanup so subsequent test runs / tests see a clean
-        #    project state. Idempotent on the DELETE side — 404 is
+        #    project state. Idempotent on the DELETE side, 404 is
         #    fine if the entry was somehow already gone.
         requests.delete(
             f"{backend.base_url}/me/allowlist/tool_failures/{allowlist_id}",
@@ -1935,7 +1935,7 @@ def _post_execution_with_sequences(backend: Backend, sequences: list[int]) -> st
     sequence numbers dense. Asking it to emit a gap would mean either
     breaking it or adding a test-only hole in it.
 
-    So the test writes to POST /events directly — which is also how
+    So the test writes to POST /events directly, which is also how
     the condition actually arises in production. A gap does not mean
     the SDK misbehaved; it means an event the SDK sent never landed,
     or landed twice. Writing the events by hand reproduces the state
@@ -1978,7 +1978,7 @@ def _post_execution_with_sequences(backend: Backend, sequences: list[int]) -> st
         f"body={events_resp.text}"
     )
 
-    # The detector runs on the terminal PATCH, not on ingest — it is a
+    # The detector runs on the terminal PATCH, not on ingest, it is a
     # statement about a finished record, and a record still being
     # written is expected to have holes at its leading edge.
     patch_resp = requests.patch(
@@ -2014,7 +2014,7 @@ def test_record_integrity_sequence_gap(backend: Backend):
 
 
 def test_record_integrity_duplicate_sequence(backend: Backend):
-    """Two events both claim sequence 2 — a retry that landed after
+    """Two events both claim sequence 2, a retry that landed after
     the original had already been written.
 
     The span 1..3 is densely covered by the distinct values {1,2,3},
@@ -2044,7 +2044,7 @@ def test_record_integrity_stays_quiet_on_a_dense_record(backend: Backend):
     by scanning /failure-groups for an absence. The project-wide list
     legitimately contains record_integrity groups created by the two
     tests above, so "no such group exists" would be false for reasons
-    that have nothing to do with this execution — and an assertion
+    that have nothing to do with this execution, and an assertion
     that is wrong for the wrong reason is worse than none.
     """
     execution_id = _post_execution_with_sequences(backend, [1, 2, 3, 4])

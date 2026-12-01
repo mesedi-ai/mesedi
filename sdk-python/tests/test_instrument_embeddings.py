@@ -121,7 +121,7 @@ def test_openai_embeddings_ctx_none_passthrough(monkeypatch):
     _setup_capture(monkeypatch)
     cls = type("E", (_FakeOpenAIEmbeddings,), {})
     openai_integration._patch_embeddings(cls)
-    # No wrap context active — patched create should pass through.
+    # No wrap context active, patched create should pass through.
     result = cls().create(model="text-embedding-3-small", input="hello")
     assert result is not None
 
@@ -178,7 +178,7 @@ def test_openai_embeddings_failure_emits_event_with_surface(monkeypatch):
 
 def test_openai_async_embeddings_patcher_runs() -> None:
     """_patch_async_embeddings replaces cls.create with an async patched
-    fn. (Behavior coverage of the async path matches the sync test —
+    fn. (Behavior coverage of the async path matches the sync test,
     the async code is a near-identical mirror with `await` added; the
     SDK's existing async chat tests cover the runtime wiring through
     integration tests. Here we only assert the patcher mutated the
@@ -351,7 +351,7 @@ def test_gemini_embed_content_failure(monkeypatch):
     assert failures[0]["provider"] == "gemini"
 
 
-# ── sub-ship 2 — OpenAI image + audio + Cohere rerank ─────────
+# ── sub-ship 2, OpenAI image + audio + Cohere rerank ─────────
 
 
 class _FakeOpenAIImages:

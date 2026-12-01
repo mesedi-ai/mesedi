@@ -68,10 +68,10 @@ beforeEach(() => {
 });
 
 // ──────────────────────────────────────────────────────────────────────
-// LLM lifecycle — plain (non-chat) model
+// LLM lifecycle, plain (non-chat) model
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediLangChainCallbackHandler — LLM (plain)", () => {
+describe("MesediLangChainCallbackHandler: LLM (plain)", () => {
   test("handleLLMStart → handleLLMEnd emits ok llm_call with tokens", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -134,10 +134,10 @@ describe("MesediLangChainCallbackHandler — LLM (plain)", () => {
 });
 
 // ──────────────────────────────────────────────────────────────────────
-// LLM lifecycle — chat model
+// LLM lifecycle, chat model
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediLangChainCallbackHandler — chat model", () => {
+describe("MesediLangChainCallbackHandler: chat model", () => {
   test("handleChatModelStart extracts user + system messages", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -230,7 +230,7 @@ describe("MesediLangChainCallbackHandler — chat model", () => {
 // Tool lifecycle
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediLangChainCallbackHandler — tools", () => {
+describe("MesediLangChainCallbackHandler: tools", () => {
   test("handleToolStart → handleToolEnd emits ok tool_call", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -292,7 +292,7 @@ describe("MesediLangChainCallbackHandler — tools", () => {
 // Context / fail-open / truncation
 // ──────────────────────────────────────────────────────────────────────
 
-describe("MesediLangChainCallbackHandler — context + fail-open", () => {
+describe("MesediLangChainCallbackHandler: context + fail-open", () => {
   test("outside a wrap execution context, all emits are no-ops", () => {
     const h = new MesediLangChainCallbackHandler();
     h.handleLLMStart({ kwargs: { model: "x" } }, ["p"], "no-ctx");
@@ -336,7 +336,7 @@ describe("MesediLangChainCallbackHandler — context + fail-open", () => {
   test(" user_message truncates at MAX_USER_MSG=8192 for oversized prompts", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
-      // 10000-char prompt exceeds the 8192 cap — must truncate.
+      // 10000-char prompt exceeds the 8192 cap, must truncate.
       const oversizedPrompt = "z".repeat(10000);
       h.handleLLMStart(
         { kwargs: { model: "gpt-4o" } },
@@ -392,7 +392,7 @@ describe("MesediLangChainCallbackHandler — context + fail-open", () => {
 
       const events = getCaps().events;
       expect(events).toHaveLength(2);
-      // First end was for run-B — payload should carry model B.
+      // First end was for run-B, payload should carry model B.
       expect(events[0]?.payload["model"]).toBe("B");
       expect(events[0]?.payload["response_text"]).toBe("resp-B");
       // Second end was for run-A.
@@ -434,7 +434,7 @@ describe("MesediLangChainCallbackHandler — context + fail-open", () => {
 //
 // These tests lock in each field's presence and content shape.
 
-describe("MesediLangChainCallbackHandler — provider extraction", () => {
+describe("MesediLangChainCallbackHandler: provider extraction", () => {
   test("Anthropic serialized.id → provider=anthropic on ok llm_call", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -526,7 +526,7 @@ describe("MesediLangChainCallbackHandler — provider extraction", () => {
   });
 });
 
-describe("MesediLangChainCallbackHandler — error_class classification", () => {
+describe("MesediLangChainCallbackHandler: error_class classification", () => {
   test("Anthropic RateLimitError → error_class=rate_limited", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -668,7 +668,7 @@ describe("MesediLangChainCallbackHandler — error_class classification", () => 
   });
 });
 
-describe("MesediLangChainCallbackHandler — structured tool_call return_value", () => {
+describe("MesediLangChainCallbackHandler: structured tool_call return_value", () => {
   test("object return emits structured return_value alongside result_summary", async () => {
     await inCtx(async () => {
       const h = new MesediLangChainCallbackHandler();
@@ -758,7 +758,7 @@ describe("MesediLangChainCallbackHandler — structured tool_call return_value",
 
       const p = getCaps().events[0]!.payload;
       const args = p["arguments"] as { args: string[]; kwargs: unknown };
-      // Non-JSON input stays a string in args[0] — schema stability
+      // Non-JSON input stays a string in args[0], schema stability
       // for plain-text tools.
       expect(args.args[0]).toBe("cats");
     });

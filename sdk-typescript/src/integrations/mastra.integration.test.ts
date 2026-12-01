@@ -1,5 +1,5 @@
 /**
- * End-to-end integration tests for the Mastra adapter (.B) —
+ * End-to-end integration tests for the Mastra adapter (.B),
  * one test per shipped failure-class detector.
  *
  * Mirrors backend/test/integration/test_detectors.py structurally.
@@ -178,7 +178,7 @@ async function newMastraApp(config: {
   // Mastra 1.x Observability shape: `configs: {<name>: {exporters:
   // [...], sampling: {type: "always"}}}`. The pre-1.x shape
   // `Observability({exporters: {mesedi: ...}})` is silently ignored
-  // — the exporter registry stays empty and no spans get routed.
+  // the exporter registry stays empty and no spans get routed.
   const observability = new Observability({
     configs: {
       mesedi: {
@@ -198,7 +198,7 @@ async function newMastraApp(config: {
 
 // ── Detector tests ──────────────────────────────────────────────────
 
-describe("Mastra × 20 detectors — end-to-end", () => {
+describe("Mastra × 20 detectors: end-to-end", () => {
   // 1. crashes (hybrid)
   //
   // reframe (mirrors LangChain crashes): 's mapStatus
@@ -209,7 +209,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
   // showed span_ended reaching the exporter without errorInfo), so
   // the harness test uses the same wrap()+throw pattern LangChain
   // ships. Customers wrapping their entry point in mesedi.wrap()
-  // catch this via the SDK regardless of adapter — same coverage
+  // catch this via the SDK regardless of adapter, same coverage
   // semantics as LangChain's crashes.
   test("crashes: thrown error inside wrap marks execution CRASHED", async () => {
     if (!INTEGRATION_ENABLED) {
@@ -228,7 +228,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "crashes" });
   }, 45000);
 
-  // 2. loops — identical_call
+  // 2. loops, identical_call
   //
   //  identical_call fires PER-EXECUTION (backend
   // scanForIdenticalCalls scans within one execution and hashes
@@ -286,7 +286,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     });
   }, 60000);
 
-  // 3. loops — similar_call_loop (near-duplicate user_messages)
+  // 3. loops, similar_call_loop (near-duplicate user_messages)
   test("loops (similar_call): 3 near-duplicate prompts via Mastra", async () => {
     if (!INTEGRATION_ENABLED || !NEEDS_ANTHROPIC) {
       skipReason("needs RUN_INTEGRATION_TESTS=1 + ANTHROPIC_API_KEY");
@@ -316,7 +316,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     }
     await flush();
     //  near-duplicate content is a valid product signal in
-    // TWO backend clustering shapes — `loops/similar_call_*` (loops
+    // TWO backend clustering shapes, `loops/similar_call_*` (loops
     // detector's near-dup path) and `drift/lexical_drift_*` (drift
     // detector's low-similarity path). Both correctly identify the
     // same phenomenon; which one fires depends on detector
@@ -330,7 +330,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     });
   }, 60000);
 
-  // 4. loops — step_count
+  // 4. loops, step_count
   test("loops (step_count): 11+ events in a single Mastra workflow", async () => {
     if (!INTEGRATION_ENABLED) {
       skipReason("RUN_INTEGRATION_TESTS != 1");
@@ -358,10 +358,10 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     });
   }, 45000);
 
-  // 5. tool_failures —  uses real `createTool` from
+  // 5. tool_failures, uses real `createTool` from
   // @mastra/core/tools + real anthropic so the LLM decides to call
   // the throwing tool. Mastra tools don't fire via a direct
-  // `agent.callTool` API — they fire during `agent.generate()` when
+  // `agent.callTool` API, they fire during `agent.generate()` when
   // the model returns a tool_use content block. The system prompt
   // makes the tool call inevitable so the throw path runs.
   test("tool_failures: Mastra tool that throws marks tool_call status=failed", async () => {
@@ -369,7 +369,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
       skipReason("needs RUN_INTEGRATION_TESTS=1 + ANTHROPIC_API_KEY");
       return;
     }
-    // No inputSchema — the tool takes zero args. Dropping the
+    // No inputSchema, the tool takes zero args. Dropping the
     // zod schema avoids a transitive-dep on zod that isn't in
     // our devDependencies (zod ships with @mastra/core today but
     // may not tomorrow).
@@ -402,7 +402,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "tool_failures" });
   }, 60000);
 
-  // 6. validator_failures — hybrid: Mastra adapter doesn't emit
+  // 6. validator_failures, hybrid: Mastra adapter doesn't emit
   // validator_result. Customer wraps their Mastra call with mesedi.wrap()
   // and calls mesedi.validatorResult() inside; detector fires end-to-end.
   test("validator_failures (hybrid): wrap + mesedi.validatorResult() fires the detector", async () => {
@@ -420,7 +420,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "validator_failures" });
   }, 45000);
 
-  // 7. drift (lexical) — needs 20+ baseline messages + one divergent
+  // 7. drift (lexical), needs 20+ baseline messages + one divergent
   test("drift (lexical): baseline history + divergent prompt", async () => {
     if (!INTEGRATION_ENABLED || !NEEDS_ANTHROPIC) {
       skipReason("needs RUN_INTEGRATION_TESTS=1 + ANTHROPIC_API_KEY");
@@ -511,7 +511,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
               /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
               run: async (ctx: any) => {
                 const agent = ctx.mastra.getAgent("spender");
-                // TPM pacing carried forward — 1.5s
+                // TPM pacing carried forward, 1.5s
                 // spacing keeps us under Anthropic's per-minute
                 // token window even at 25 sequential calls.
                 for (let i = 0; i < 25; i++) {
@@ -563,7 +563,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "prompt_injection" });
   }, 60000);
 
-  // 10. infrastructure_throttled — hybrid: customer emits directly
+  // 10. infrastructure_throttled, hybrid: customer emits directly
   // when observing a 429 (or uses instrument_* modules to auto-emit).
   // Detector fires end-to-end via the SDK helper.
   test("infrastructure_throttled (hybrid): wrap + emitInfrastructureEvent fires the detector", async () => {
@@ -646,11 +646,11 @@ describe("Mastra × 20 detectors — end-to-end", () => {
   // 13. tool_schema_drift (hybrid)
   //
   // reframe: real Anthropic sends consistent tool arg shapes
-  // despite prompt instructions — LLMs are trained for API consistency,
+  // despite prompt instructions, LLMs are trained for API consistency,
   // which defeats the drift signal in an LLM-driven test. Real customers
   // testing this detector instrument tool wrappers that return
   // structured values and invoke them directly (same pattern LangChain
-  // shipped natively). Hybrid path uses mesedi's `tool()` helper — the
+  // shipped natively). Hybrid path uses mesedi's `tool()` helper, the
   // wire-format tool_call event includes structured return_value that
   // backend fingerprints for schema drift. 10 shape-A + 1 shape-B calls
   // land in 2 executions (matches LangChain's passing pattern).
@@ -779,7 +779,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "sandbox_escape" });
   }, 45000);
 
-  // 17. grounding_failure — hybrid: customer emits eval_score. Detector
+  // 17. grounding_failure, hybrid: customer emits eval_score. Detector
   // needs several low scores below threshold to fire the grounding_failure
   // cluster. Emit 3 below-threshold eval scores in one execution.
   test("grounding_failure (hybrid): wrap + emitEvalScore fires the detector", async () => {
@@ -800,7 +800,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "grounding_failure" });
   }, 45000);
 
-  // 18. cascading_failure — hybrid: parent emits agent_handoff to a
+  // 18. cascading_failure, hybrid: parent emits agent_handoff to a
   // pre-crashed child. Detector fires when handoff resolves to a child
   // in a failure terminal state.
   test("cascading_failure (hybrid): wrap + emitAgentHandoff to pre-crashed child", async () => {
@@ -824,7 +824,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     });
   }, 45000);
 
-  // 19. coordination_deadlock — hybrid: single execution emits two
+  // 19. coordination_deadlock, hybrid: single execution emits two
   // handoffs forming a 2-cycle (planner→reviewer, reviewer→planner).
   test("coordination_deadlock (hybrid): wrap + 2-cycle emitAgentHandoff fires the detector", async () => {
     if (!INTEGRATION_ENABLED) {
@@ -891,7 +891,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "provider_incident", timeoutSec: 30 });
   }, 45000);
 
-  // hitl_timeout — hybrid: request human intervention, complete with
+  // hitl_timeout, hybrid: request human intervention, complete with
   // response_kind='timeout'. Detector fires on the explicit timeout
   // signature regardless of wait duration.
   test("hitl_timeout (hybrid): wrap + requestHumanIntervention + complete(timeout)", async () => {
@@ -916,7 +916,7 @@ describe("Mastra × 20 detectors — end-to-end", () => {
     });
   }, 45000);
 
-  // hitl_rejection_spike — hybrid: 5 sequential HITL executions,
+  // hitl_rejection_spike, hybrid: 5 sequential HITL executions,
   // 2 rejected + 3 approved = 40% rejection rate → detector fires.
   // Uses a fresh project to avoid dilution from other tests in the session.
   test("hitl_rejection_spike (hybrid): 5 executions with 40% rejection rate", async () => {

@@ -1,9 +1,9 @@
-# Mesedi backend — Fly.io app configuration.
+# Mesedi backend, Fly.io app configuration.
 #
 # v0.1 production posture (matches current local-only architecture):
 #   - SQLite on a 1GB persistent volume at /data.
 #     Single-writer; sufficient for early-stage traffic. Postgres
-#     migration is a v0.2 concern — the store interface already
+#     migration is a v0.2 concern, the store interface already
 #     abstracts the underlying engine.
 #   - Plaintext webhook secrets in DB. The volume is only readable
 #     by the app's own container, so this is acceptable for v0.1.
@@ -32,7 +32,7 @@ primary_region = "iad"
   MESEDI_DASHBOARD_URL = "https://app.mesedi.ai"
 
 # Persistent volume for SQLite database + WAL/SHM files. 1GB is
-# generous for v0.1 telemetry volume — at ~1KB per event, that's
+# generous for v0.1 telemetry volume, at ~1KB per event, that's
 # room for ~1M events before we need to grow the volume.
 [[mounts]]
   source = "mesedi_data"
@@ -54,7 +54,7 @@ primary_region = "iad"
 # Why it is safe to revert now:
 #   - The Neon project is on the LAUNCH plan, which is fully
 #     usage-based ($0.106/CU-hr). There is no monthly allowance to
-#     exhaust and therefore no suspension risk — the original cap
+#     exhaust and therefore no suspension risk, the original cap
 #     concern does not apply.
 #   - Measured burn over Aug 1-24 was 153 CU-hrs (~6.4/day) WITH
 #     scale-to-zero already enabled, i.e. roughly what an always-on
@@ -67,7 +67,7 @@ primary_region = "iad"
 # arrives from Hacker News.
 #
 # If cost ever needs revisiting, reduce the compute size or pause the
-# synthetic-customer worker — do NOT reintroduce scale-to-zero while
+# synthetic-customer worker, do NOT reintroduce scale-to-zero while
 # real customers are using the API.
 [http_service]
   internal_port = 8080

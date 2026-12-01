@@ -209,7 +209,7 @@ def instrument_openai(
         _patch_async_responses(async_responses_class)
         patched_any = True
 
-    # : embeddings surface — non-chat but provider_incident-
+    # : embeddings surface, non-chat but provider_incident-
     # relevant. Sync + async classes auto-located.
     if embeddings_class is None:
         try:
@@ -242,7 +242,7 @@ def instrument_openai(
         patched_any = True
 
     # sub-ship 2: image + audio surfaces. Each one is fail-open
-    # on auto-locate — older openai versions that don't ship a given
+    # on auto-locate, older openai versions that don't ship a given
     # endpoint just don't get that surface patched.
     if images_class is None:
         try:
@@ -341,7 +341,7 @@ def _patch_chat_completions(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -461,7 +461,7 @@ def _patch_responses(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -577,7 +577,7 @@ def _patch_async_chat_completions(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -683,7 +683,7 @@ def _patch_async_responses(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -906,7 +906,7 @@ def _extract_responses_input(
         user_message = _extract_last_user_message(input_field)
         system_text = _extract_first_system_message(input_field)
         return user_message, system_text
-    # Unexpected shape — fall back to repr so SOMETHING gets recorded.
+    # Unexpected shape, fall back to repr so SOMETHING gets recorded.
     return repr(input_field), ""
 
 
@@ -1078,7 +1078,7 @@ class _OpenAIStreamIteratorWrapper:
         # If the customer used the with-block AND iterated to
         # completion, _emit_success already fired on StopIteration.
         # If they broke out early, no emission happens (matches
-        # documented behavior — partial consumption = no aggregated
+        # documented behavior, partial consumption = no aggregated
         # event). If exc_val is set, emit the failure event now.
         if exc_val is not None and not self._emitted:
             self._emit_failure(exc_val)
@@ -1282,7 +1282,7 @@ def _patch_embeddings(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -1368,7 +1368,7 @@ def _patch_async_embeddings(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .create — test
+    # safely no-op when the class does not expose .create, test
     # fakes / customer subclasses that don't use this surface
     # shouldn't crash instrument_openai. Same posture as the Cohere
     # stream patchers.
@@ -1448,7 +1448,7 @@ def _patch_async_embeddings(cls: Type[Any]) -> None:
     _patched_classes.add(cls)
 
 
-## ── sub-ship 2 — image + audio surfaces ────────────────────────
+## ── sub-ship 2, image + audio surfaces ────────────────────────
 
 
 def _make_non_chat_sync_patcher(
@@ -1469,7 +1469,7 @@ def _make_non_chat_sync_patcher(
     def _patcher(cls: Type[Any]) -> None:
         if cls in _patched_classes:
             return
-        # hasattr guard — see module-level patchers for rationale.
+        # hasattr guard; see module-level patchers for rationale.
         original_create = getattr(cls, "create", None)
         if original_create is None:
             return
@@ -1558,7 +1558,7 @@ def _make_non_chat_async_patcher(
     def _patcher(cls: Type[Any]) -> None:
         if cls in _patched_classes:
             return
-        # hasattr guard — see module-level patchers for rationale.
+        # hasattr guard; see module-level patchers for rationale.
         original_create = getattr(cls, "create", None)
         if original_create is None:
             return

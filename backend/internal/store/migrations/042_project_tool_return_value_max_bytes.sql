@@ -7,7 +7,7 @@
 --
 -- Architecture note: the SDK ships up to ~16 KB (its generous
 -- default, raised from the original 2 KB in v0.5.0). The backend
--- applies the per-project cap at FINGERPRINTING time — return
+-- applies the per-project cap at FINGERPRINTING time, return
 -- values larger than this threshold are excluded from the
 -- detector's comparison (treated as inconclusive, same as the
 -- SDK's "<truncated>" sentinel). The full event payload is still

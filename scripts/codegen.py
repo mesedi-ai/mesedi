@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-# Parse YAML without taking a hard PyYAML dep — the spec is small
+# Parse YAML without taking a hard PyYAML dep, the spec is small
 # and we control its format. A minimal parser keeps the codegen
 # zero-dependency so it can run on any Python install.
 try:

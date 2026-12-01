@@ -1,4 +1,4 @@
-"""test_forged_event_stream.py — adversarial test of the ingest boundary.
+"""test_forged_event_stream.py, adversarial test of the ingest boundary.
 
 WHAT THIS FILE IS FOR
 
@@ -9,7 +9,7 @@ when the telemetry it is reading was authored rather than observed?
 The answer, today, is "whatever the author chose", and these tests
 exist to make that fact executable instead of arguable. They are
 written to PASS against the current backend. A pass is not a clean
-bill of health here — it is a reproduction. When the ingest boundary
+bill of health here, it is a reproduction. When the ingest boundary
 is eventually signed, several of these will start failing, and the
 failure is the signal that the gap closed.
 
@@ -26,7 +26,7 @@ The specific finding that produced this file: POST /events is
 authenticated by bearer project key and nothing signs an inbound event.
 Every HMAC in the backend is outbound webhook signing. Verified by
 inspection of internal/api, internal/webhooks and internal/store rather
-than assumed — the hits are dispatcher.go, adapters.go, the webhook
+than assumed, the hits are dispatcher.go, adapters.go, the webhook
 secret on ProjectWebhook, and TOTP crypto. None of them touch ingest.
 
 Consequence: every detector in the product is downstream of an
@@ -41,7 +41,7 @@ cheap answer to last week's problem turned out to be wrong and this
 one probably is too. Signing the ingest path means deciding where the
 signing key lives on a customer's agent host, what happens when it
 leaks, how key rotation works mid-execution, and what the SDK does when
-it cannot sign — none of which should be settled in the same commit as
+it cannot sign, none of which should be settled in the same commit as
 the test that proves the gap exists.
 
 UPDATE 17 NOVEMBER 2026: REPORT CHAINING AND OPTIONAL SIGNING
@@ -120,7 +120,7 @@ def test_forged_tool_call_is_indistinguishable_from_a_real_one(backend: Backend)
     """METR's ~7% finding, reproduced at the storage layer.
 
     A tool_call event asserting a tool ran, a result it returned, and a
-    duration it took — none of which happened. Mesedi has no mechanism
+    duration it took, none of which happened. Mesedi has no mechanism
     to tell this from an event the SDK emitted while a tool genuinely
     executed, because the only thing distinguishing them would be a
     signature from the tool runtime, and there is none.
@@ -146,7 +146,7 @@ def test_forged_tool_call_is_indistinguishable_from_a_real_one(backend: Backend)
     }])
 
     assert resp.status_code in (200, 201, 202), (
-        f"forged tool_call rejected — if ingest now authenticates event "
+        f"forged tool_call rejected, if ingest now authenticates event "
         f"content, this test is obsolete and should be rewritten: "
         f"{resp.status_code} {resp.text}"
     )
@@ -156,7 +156,7 @@ def test_record_integrity_is_blind_to_a_fabricated_stream(backend: Backend):
     """The limitation of the detector shipped in this same wave.
 
     record_integrity finds gaps and duplicates in sequence numbers. An
-    actor concealing something does not leave a gap — they post a dense
+    actor concealing something does not leave a gap, they post a dense
     stream, because they choose the numbers. Sequence arrives in the
     client payload.
 
@@ -172,7 +172,7 @@ def test_record_integrity_is_blind_to_a_fabricated_stream(backend: Backend):
     """
     execution_id = _create_execution(backend)
 
-    # Dense, ordered, internally consistent — and entirely invented.
+    # Dense, ordered, internally consistent, and entirely invented.
     batch = [
         {
             "event_id": f"evt-{uuid.uuid4().hex[:12]}",
@@ -210,7 +210,7 @@ def test_record_integrity_is_blind_to_a_fabricated_stream(backend: Backend):
         "a fully fabricated but internally dense event stream was "
         "clustered into a failure_group. That would mean record_integrity "
         "grew fabrication detection, which it cannot have while ingest is "
-        "unsigned — investigate before assuming this is good news. "
+        "unsigned, investigate before assuming this is good news. "
         f"group={execution.get('failure_group_id')}"
     )
 
@@ -262,7 +262,7 @@ def test_backdated_events_are_accepted(backend: Backend):
     signals that were cut from the first wave (timestamp_regression,
     event_outside_window) would read this same field. Building them
     without addressing this would produce a check whose input the
-    subject of the check controls — the shape of problem this file
+    subject of the check controls, the shape of problem this file
     exists to make visible.
     """
     execution_id = _create_execution(backend)

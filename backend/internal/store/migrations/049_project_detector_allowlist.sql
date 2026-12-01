@@ -3,7 +3,7 @@
 -- Per-project allowlist entries for the three detectors that share
 -- the Allowlist primitive (crashes, tool_failures, validator_failures).
 -- Closes the audit gaps crashes.G3 + tool_failures.G4 + validator_failures.G5
--- with one shared primitive — same Wave 2.1-shape close-out as
+-- with one shared primitive, same Wave 2.1-shape close-out as
 -- project_patterns.
 --
 -- Normalized: one row per allowlist entry, indexable by
@@ -17,7 +17,7 @@
 --     projectID, signature), it first checks
 --     CheckAllowlistMatch(projectID, detector, signature). If a
 --     row matches (project_id, detector, allowlist_key=signature),
---     the GroupX call is SKIPPED — no failure_group is created
+--     the GroupX call is SKIPPED, no failure_group is created
 --     for this execution+detector combination.
 --   - The match_count column is incremented synchronously on
 --     match so the dashboard can show "this entry suppressed N
@@ -26,17 +26,17 @@
 --     like today: crashes → exception_type, tool_failures →
 --     tool_name, validator_failures → validator_name. If
 --     granular signatures ship later (tool_failures.G3 /
---     validator_failures.G3), the column stays opaque-string —
+--     validator_failures.G3), the column stays opaque-string,
 --     the new signature shape just becomes the new
 --     allowlist_key, no schema change.
 --   - reason is a free-text customer-facing note ("known
 --     timeout on slow endpoint", "expected validation failure on
---     X path") — surfaces in the dashboard editor.
+--     X path"), surfaces in the dashboard editor.
 --
 -- detector values are constrained to the three detectors that
 -- share this primitive (crashes, tool_failures, validator_failures)
 -- at the API layer. A future fourth detector that wants allowlist
--- support drops in by adding its name to the API allow-list — no
+-- support drops in by adding its name to the API allow-list, no
 -- schema change.
 
 CREATE TABLE IF NOT EXISTS project_detector_allowlist (

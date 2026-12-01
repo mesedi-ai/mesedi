@@ -45,8 +45,8 @@
 --   resolution_note     human-written explanation.
 --
 -- Indexes:
---   (project_id, received_at DESC) — list one project's events newest first
---   (received_at) WHERE resolved_at IS NULL — unresolved-only admin scan
+--   (project_id, received_at DESC), list one project's events newest first
+--   (received_at) WHERE resolved_at IS NULL, unresolved-only admin scan
 --     (SQLite supports partial indexes; the Postgres mirror copies
 --     the WHERE clause verbatim).
 

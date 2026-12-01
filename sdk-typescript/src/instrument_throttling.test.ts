@@ -1,5 +1,5 @@
 /**
- * Unit tests for — TS twin of the Python
+ * Unit tests for, TS twin of the Python
  * test_instrument_throttling.py suite.
  *
  * Pins (a) the throttling-class filter, (b) the reason-string
@@ -138,7 +138,7 @@ describe("instrument_* wiring", () => {
 });
 
 // ──────────────────────────────────────────────────────────────────────
-// — Ollama intentional omission guard
+// Ollama intentional omission guard
 //
 // instrument_ollama must NOT import _maybeEmitThrottlingEvent. Ollama
 // is a local runtime: no per-minute rate limiting, no quota exhaustion.
@@ -164,7 +164,7 @@ describe("Ollama no-throttling guard", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const sourcePath = join(here, "ollama_integration.ts");
     const source = readFileSync(sourcePath, "utf8");
-    // Strip comments before scanning — the source contains a
+    // Strip comments before scanning, the source contains a
     // documented intentional reference to _maybeEmitThrottlingEvent
     // in the comment block explaining the omission. We assert the
     // import / call site itself is not present.

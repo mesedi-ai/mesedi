@@ -1,5 +1,5 @@
 """
-conftest.py — pytest fixtures that boot the real mesedi-api binary
+conftest.py, pytest fixtures that boot the real mesedi-api binary
 and mint a test project + API key for the suite to drive.
 
 The whole suite shares one binary instance (scope="session") to keep
@@ -61,25 +61,25 @@ BACKEND_DIR = HERE.parent.parent
 REPO_ROOT = BACKEND_DIR.parent
 
 
-def pytest_sessionstart(session):  # noqa: ARG001 — pytest hook signature requires `session` even when unused
+def pytest_sessionstart(session):  # noqa: ARG001, pytest hook signature requires `session` even when unused
     """semantic_loop.G3 release-gate: enforce that every detector
     in Mesedi's canonical 20-detector list has at least one
     non-skipped real-SDK integration test in this directory.
 
-    Runs once at the start of the integration-test session — fails
+    Runs once at the start of the integration-test session, fails
     fast before any binary boot if the detector ↔ test mapping is
     broken. Adding a new detector to Mesedi without a matching test
     now fails the build.
 
     Lives here (and not in the script's own __main__) so the gate
     runs automatically as part of `pytest backend/test/integration`
-    — devs don't have to remember to invoke it separately. The
+    devs don't have to remember to invoke it separately. The
     underlying check is implemented in tools/check_detector_test_
     coverage.py; this hook just dispatches to it.
     """
     script = REPO_ROOT / "tools" / "check_detector_test_coverage.py"
     if not script.exists():
-        # Skip-rather-than-fail when the script is missing — devs
+        # Skip-rather-than-fail when the script is missing, devs
         # running tests against an old branch shouldn't get blocked
         # by a script that doesn't exist yet on their side.
         return
@@ -92,7 +92,7 @@ def pytest_sessionstart(session):  # noqa: ARG001 — pytest hook signature requ
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         pytest.exit(
-            "Detector test coverage gate failed — see stderr above. "
+            "Detector test coverage gate failed; see stderr above. "
             "Resolution lives in the script's failure output.",
             returncode=result.returncode,
         )
@@ -121,7 +121,7 @@ def _build_binary() -> Path:
     """Compile mesedi-api once per session into a known location.
 
     We pin the output path so subsequent sessions reuse the existing
-    binary unless its mtime is older than the source — `go build` does
+    binary unless its mtime is older than the source, `go build` does
     this caching internally, so we just always call it.
     """
     BUILT_BINARY.parent.mkdir(exist_ok=True)
@@ -136,7 +136,7 @@ def _build_binary() -> Path:
 def _pick_free_port() -> int:
     """Bind a socket to port 0 to let the OS allocate a free
     ephemeral port, then close it. The binary will reopen the same
-    port a few milliseconds later — a benign race in practice."""
+    port a few milliseconds later, a benign race in practice."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -194,7 +194,7 @@ def backend() -> Iterator[Backend]:
         - Allocate an ephemeral localhost port.
         - Spawn the binary with an in-memory SQLite DB and the env
           vars it needs to come up cleanly. We deliberately leave
-          MESEDI_TOTP_ENCRYPTION_KEY unset — none of the integration
+          MESEDI_TOTP_ENCRYPTION_KEY unset, none of the integration
           tests touch 2FA, and the unset key just logs "2fa
           disabled" without blocking boot.
         - Wait for /health.

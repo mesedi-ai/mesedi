@@ -1,6 +1,6 @@
 -- Migration 008: add expiration timestamps for admin tier flips and credit grants.
 --
--- Both columns are nullable; NULL means "never expires" — the
+-- Both columns are nullable; NULL means "never expires", the
 -- backwards-compatible default for projects created before this
 -- migration and for grants/tier-flips made without an expiration.
 --

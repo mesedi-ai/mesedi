@@ -7,7 +7,7 @@
 --
 -- The obvious candidates both fail:
 --
---   started_at — an execution beginning at 12:59 would land in the
+--   started_at, an execution beginning at 12:59 would land in the
 --     12:00-13:00 checkpoint while it is still running. We would
 --     anchor a digest over a PARTIAL event record; the remaining
 --     events then arrive, the root changes, and a verifier comparing
@@ -15,7 +15,7 @@
 --     is worse than no alarm: an auditor who watches the chain cry
 --     wolf stops believing it when it is right.
 --
---   ended_at — better, but it is a MUTABLE column, updated by three
+--   ended_at, better, but it is a MUTABLE column, updated by three
 --     separate paths in this codebase. If interval membership were
 --     computed from it, a later correction to ended_at would silently
 --     move an already-anchored execution into a different interval

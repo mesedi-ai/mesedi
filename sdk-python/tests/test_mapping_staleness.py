@@ -3,7 +3,7 @@ CI-side mapping-staleness tests (/ closeout).
 
 When a provider SDK adds a new exception type, the canonical-class
 mapping in :mod:`mesedi.errors` silently falls through to ``UNKNOWN``
-— which means the backend's ``provider_incident`` detector can't
+which means the backend's ``provider_incident`` detector can't
 classify it. That's a data-quality regression no end-to-end test
 catches because the bad event still ships, just labeled wrong.
 
@@ -88,7 +88,7 @@ def test_anthropic_mapping_covers_every_installed_exception() -> None:
     # Cross-check against the SDK's own private map. Names only; we
     # don't validate the CHOICE of canonical class (a separate
     # design decision recorded in the mapping comments).
-    # Access the private map intentionally — this test exists
+    # Access the private map intentionally, this test exists
     # precisely to catch drift in that map.
     mapped = set(merrors._ANTHROPIC_EXCEPTION_MAP.keys())  # type: ignore[attr-defined]
     missing = _expected_unmapped(actual, mapped)
@@ -189,7 +189,7 @@ def test_gemini_mapping_covers_every_installed_exception() -> None:
         "Unmodified",
         # 4xx / 5xx that are HTTP-only (not gRPC), surfacing through
         # google.api_core but only on REST endpoints we don't drive
-        # via generate_content. Keep this set TIGHT — every entry is
+        # via generate_content. Keep this set TIGHT, every entry is
         # a documented exclusion.
         "MethodNotAllowed",
         "RequestRangeNotSatisfiable",
@@ -247,7 +247,7 @@ def test_gemini_mapping_covers_every_installed_exception() -> None:
 
 # Names permitted to be absent from the INSTALLED provider SDK.
 #
-# Why this exists. The Mesedi SDK does not pin its provider versions —
+# Why this exists. The Mesedi SDK does not pin its provider versions,
 # a customer installs whatever anthropic/openai they already use, and
 # our error map has to serve that whole range. So the map is
 # deliberately a SUPERSET of any single provider release, and the two
@@ -264,12 +264,12 @@ def test_gemini_mapping_covers_every_installed_exception() -> None:
 #
 # Keep it SHORT and justify every entry with the version boundary. An
 # entry here is a promise that the name is real in some supported
-# version — not a way to silence a typo.
+# version, not a way to silence a typo.
 _VERSION_TOLERANT_NAMES = {
     # Added to anthropic between 0.102.0 and 0.125.0. Present in CI
     # (0.125.0), absent on older local installs. Removing it from the
     # map because a local check didn't find it is a mistake that has
-    # already been made once — see the note in errors.py.
+    # already been made once; see the note in errors.py.
     "RetryableError",
 }
 

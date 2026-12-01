@@ -1,4 +1,4 @@
-"""Unit tests for — auto-emit infrastructure_event from
+"""Unit tests for, auto-emit infrastructure_event from
 instrument_* modules.
 
 Each of the four integration modules (anthropic, openai, cohere,
@@ -11,7 +11,7 @@ integration module.
 
 If a future refactor changes the throttling set, drops the wiring
 from one provider, or remaps reason strings, the infrastructure_throttled
-detector will silently misroute or miss events — these tests catch
+detector will silently misroute or miss events, these tests catch
 that BEFORE the SDK ships.
 """
 
@@ -124,7 +124,7 @@ def test_quota_exhausted_emits_with_quota_exhausted_reason(
     call = captured_infra_emits[0]
     assert call["reason"] == "quota_exhausted"
     assert call["status_code"] == 429
-    # retry_after defaults to 0 when not supplied — the wire-format
+    # retry_after defaults to 0 when not supplied, the wire-format
     # contract is omit-when-zero, which the emit helper handles.
     assert call["retry_after_ms"] == 0
 
@@ -194,7 +194,7 @@ def test_each_integration_module_imports_the_helper() -> None:
 
 
 def test_ollama_integration_does_NOT_import_throttling_helper() -> None:
-    """— instrument_ollama must NOT import
+    """, instrument_ollama must NOT import
     _maybe_emit_throttling_event. Ollama is a local runtime: no
     per-minute rate limiting, no quota exhaustion. 's
     regression-guard test asserts classify_ollama_exception NEVER
@@ -208,7 +208,7 @@ def test_ollama_integration_does_NOT_import_throttling_helper() -> None:
     import to instrument_ollama without engaging with the
     architectural decision. The right responses to a failing test:
 
-      (a) Remove the import (default — Ollama is local-runtime).
+      (a) Remove the import (default, Ollama is local-runtime).
       (b) If a future shared-tenant Ollama-Cloud-like service ever
           introduces rate limiting AND the classifier is updated to
           return RATE_LIMITED, delete this test as a conscious

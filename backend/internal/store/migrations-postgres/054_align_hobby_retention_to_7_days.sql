@@ -12,7 +12,7 @@
 -- written before this migration reflects the older 15-day cap.
 --
 -- Forward-going enforcement lives in
--- backend/internal/api/tier_change_cascade.go — every future tier
+-- backend/internal/api/tier_change_cascade.go, every future tier
 -- flip runs applyTierChangeCascade which re-clamps retention to the
 -- destination tier's cap. This migration is the one-shot fix for
 -- projects that already downgraded before that cascade was wired in.

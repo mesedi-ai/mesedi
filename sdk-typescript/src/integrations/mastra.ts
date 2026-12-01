@@ -82,7 +82,7 @@ import {
 // @mastra/observability's BaseExporter is a runtime dep of this
 // module. @mastra/core provides the TracingEvent shape and SpanType
 // discriminator strings. Both are declared as OPTIONAL peer
-// dependencies in package.json — customers who never import this
+// dependencies in package.json, customers who never import this
 // module never pay the install cost.
 
 import { BaseExporter } from "@mastra/observability";
@@ -252,7 +252,7 @@ export class MesediExporter extends BaseExporter {
         // Mesedi execution. Nested agent_runs (e.g. a workflow step
         // that calls `agent.generate()`) are legitimate customer
         // patterns for looping / cost-accumulating scenarios, and
-        // must NOT prematurely close the outer execution — the
+        // must NOT prematurely close the outer execution, the
         // identical_call / cost_velocity detectors group per-execution,
         // so an early close would split the signal across two
         // executions and silence the detector. We still emit the
@@ -291,7 +291,7 @@ export class MesediExporter extends BaseExporter {
         // checkpoints by canonical hash of `payload.metadata`
         // (semantic_loop.go extractState reads `metadata`, not
         // `state_repr`). Direct SDK's checkpoint() ships {name,
-        // metadata} too — matching that shape unblocks Mastra
+        // metadata} too, matching that shape unblocks Mastra
         // customers using workflows with 3+ identical-return steps.
         // state_repr stays for dashboard display but the detector-
         // relevant field is metadata (raw structured object).
@@ -518,7 +518,7 @@ function modelPayload(span: AnyExportedSpan): Record<string, unknown> {
       // token counts in `attributes.usage`. `attributes.internalUsage`
       // is only for INTERNAL descendant spans rolled up to their
       // exported ancestor (e.g. AGENT_RUN with hidden MODEL_GENERATION
-      // children) — it stays empty on the customer-facing
+      // children), it stays empty on the customer-facing
       // model_generation span. Read `usage` first, fall back to
       // `internalUsage` for the ancestor-rollup case.
       usage?: {
@@ -550,7 +550,7 @@ function modelPayload(span: AnyExportedSpan): Record<string, unknown> {
   // text, warnings}` where `text` is the response. Extracting the
   // last user message's text (not JSON-stringifying the whole
   // envelope) is what identical_call / drift lexical / token_waste
-  // need — the raw envelope's per-call timestamp noise defeats
+  // need, the raw envelope's per-call timestamp noise defeats
   // signature equality.
   const payload: Record<string, unknown> = {
     model,
@@ -561,7 +561,7 @@ function modelPayload(span: AnyExportedSpan): Record<string, unknown> {
   };
   if (!hasError) {
     //  prefer per-call `usage` over ancestor-rollup
-    // `internalUsage` — see attribute-shape comment above.
+    // `internalUsage`; see attribute-shape comment above.
     const tokensIn =
       s.attributes?.usage?.inputTokens ??
       s.attributes?.internalUsage?.inputTokens;
@@ -577,7 +577,7 @@ function modelPayload(span: AnyExportedSpan): Record<string, unknown> {
   // contract so the provider_incident detector's canonical
   // (provider, error_class) clustering works cross-adapter. Mastra
   // gives us SpanErrorInfo.name (exception class name as a bare
-  // string, not an Error object) — classifyByProviderName wraps it in
+  // string, not an Error object), classifyByProviderName wraps it in
   // a shim so the per-provider classifiers score it correctly.
   const excType = errorInfo?.name;
   const excMessage = errorInfo?.message;
@@ -636,7 +636,7 @@ function toolPayload(span: AnyExportedSpan): Record<string, unknown> {
     };
   };
   //  read span.errorInfo (Mastra 1.x's canonical error info
-  // container on failed spans) — same class of bug modelPayload had
+  // container on failed spans), same class of bug modelPayload had
   // pre-. Backend tool_failures detector groups on
   // `status: "failed"`; the pre-Sprint-A `status: "error"` on
   // attributes.error was never populated by real Mastra (only by

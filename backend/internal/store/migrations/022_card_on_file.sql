@@ -27,7 +27,7 @@
 -- file = TRUE the moment they attach a card, the same moment they
 -- get a stripe_customer_id. Until then the existing project-creation
 -- path (which inserts no stripe_customer_id) leaves the column at
--- the DEFAULT, which is wrong for the no-card initial state — so the
+-- the DEFAULT, which is wrong for the no-card initial state, so the
 -- project-creation path is updated to set card_on_file = FALSE
 -- explicitly until the first card-attach lands.
 

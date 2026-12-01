@@ -64,7 +64,7 @@ classes:
   - name: INVALID_API_KEY
     value: invalid_api_key
     description: |
-      Auth rejection — bad / expired / revoked API key, or
+      Auth rejection, bad / expired / revoked API key, or
       insufficient permissions. Customer-side issue but reported
       consistently so the dashboard can surface it.
 
@@ -73,7 +73,7 @@ classes:
     description: |
       4xx request validation failure (bad request, not-found,
       conflict, payload-too-large, unprocessable entity). Customer
-      bug — the backend's provider_incident detector filters this
+      bug, the backend's provider_incident detector filters this
       class out.
 
   - name: UNKNOWN

@@ -8,8 +8,8 @@
 -- agent execution tripped the detector and destroyed the signal.
 --
 -- This column lets each project tune the threshold. The default is
--- $1.00 (raised from the broken $0.001) — typical real-world LLM call
--- costs sit in the $0.001 – $0.10 range, so $1.00 captures "this
+-- $1.00 (raised from the broken $0.001), typical real-world LLM call
+-- costs sit in the $0.001, $0.10 range, so $1.00 captures "this
 -- single execution was unusually expensive" without flooding on
 -- every routine call.
 --
@@ -25,7 +25,7 @@
 --
 -- NOT tier-capped: cost_velocity threshold is the customer's alarm
 -- sensitivity, not a Mesedi-side cost vector. Same reasoning as
--- provider_incident_min_tenants — see tier_caps.go.
+-- provider_incident_min_tenants; see tier_caps.go.
 --
 -- Units are USD with 2-decimal precision (REAL in SQLite). Comparison
 -- site is the float64 cost computed by the SDK / future backend cost

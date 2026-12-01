@@ -141,7 +141,7 @@ def test_datetime_string_field_has_distinct_fingerprint_from_real_datetime() -> 
 
     # Direct shape inequality.
     assert typed != plain
-    # And their JSON encodings differ — the detector's structural
+    # And their JSON encodings differ, the detector's structural
     # hash will see distinct fingerprints.
     assert json.dumps(typed, sort_keys=True) != json.dumps(
         plain, sort_keys=True

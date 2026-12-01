@@ -107,7 +107,7 @@ _MAX_EXC_MSG = 500
 # idempotency check.
 _patched_classes: set = set()
 
-# — chunk-aggregating wrappers for streaming calls. Replaces
+# chunk-aggregating wrappers for streaming calls. Replaces
 # the 2.5.1.a no-op + one-time-warning behavior with real observation.
 # When the customer calls chat(stream=True), instrument_ollama returns
 # an iterator wrapper that drains the inner generator chunk-by-chunk
@@ -367,7 +367,7 @@ def _patch_chat(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .chat — uniform
+    # safely no-op when the class does not expose .chat, uniform
     # posture across all 4 provider integrations.
     original_chat = getattr(cls, "chat", None)
     if original_chat is None:
@@ -392,7 +392,7 @@ def _patch_chat(cls: Type[Any]) -> None:
 
         # Defer streaming support to a follow-up sub-wave (see module
         # docstring). When stream=True is requested, we let the
-        # original method return its iterator unwrapped — the event
+        # original method return its iterator unwrapped, the event
         # we emit reflects the call but won't include aggregated
         # response_text/tokens. Honest about the gap rather than
         # silently broken.
@@ -413,10 +413,10 @@ def _patch_chat(cls: Type[Any]) -> None:
                 user_message=user_message,
                 exc=exc,
             ))
-            # — intentional omission of the 
+            # intentional omission of the 
             # _maybe_emit_throttling_event auto-emit call. The other
             # four instrument_* modules call it here; instrument_ollama
-            # does not because Ollama is a local runtime — no per-
+            # does not because Ollama is a local runtime, no per-
             # minute rate limiting, no quota exhaustion. 
             # shipped a regression-guard test asserting
             # classify_ollama_exception NEVER returns RATE_LIMITED or
@@ -427,7 +427,7 @@ def _patch_chat(cls: Type[Any]) -> None:
             raise
 
         if is_stream:
-            # — chunk-aggregating wrapper replaces the
+            # chunk-aggregating wrapper replaces the
             # 2.5.1.a no-op. We pass each chunk through to the
             # customer unchanged while accumulating response_text +
             # token counts; the llm_call event ships at stream-end.
@@ -480,7 +480,7 @@ def _patch_async_chat(cls: Type[Any]) -> None:
         return
 
     # hasattr guard (failure-group-resolve-context wave triage):
-    # safely no-op when the class does not expose .chat — uniform
+    # safely no-op when the class does not expose .chat, uniform
     # posture across all 4 provider integrations.
     original_chat = getattr(cls, "chat", None)
     if original_chat is None:
@@ -519,10 +519,10 @@ def _patch_async_chat(cls: Type[Any]) -> None:
                 user_message=user_message,
                 exc=exc,
             ))
-            # — intentional omission of the 
+            # intentional omission of the 
             # _maybe_emit_throttling_event auto-emit call. The other
             # four instrument_* modules call it here; instrument_ollama
-            # does not because Ollama is a local runtime — no per-
+            # does not because Ollama is a local runtime, no per-
             # minute rate limiting, no quota exhaustion. 
             # shipped a regression-guard test asserting
             # classify_ollama_exception NEVER returns RATE_LIMITED or
@@ -533,7 +533,7 @@ def _patch_async_chat(cls: Type[Any]) -> None:
             raise
 
         if is_stream:
-            # — async chunk-aggregating wrapper. Same
+            # async chunk-aggregating wrapper. Same
             # accumulation logic as the sync path; only the iter
             # protocol differs (__aiter__ / __anext__).
             return _OllamaAsyncStreamIteratorWrapper(

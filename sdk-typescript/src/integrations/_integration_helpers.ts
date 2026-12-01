@@ -52,11 +52,11 @@ export const MESEDI_BASE_URL =
 
 // ── Anthropic-polite spacing ────────────────────────────────────────
 //
-//  sleepMs(ms) — insert small waits between real-LLM
+//  sleepMs(ms), insert small waits between real-LLM
 // calls in the tight-loop tests (drift, cost_velocity, near-dup
 // loops, token_waste). Without spacing the harness bursts >50
 // requests through Anthropic in a few seconds, trips its TPM cap,
-// and the SDK correctly emits `infrastructure_throttled` events —
+// and the SDK correctly emits `infrastructure_throttled` events,
 // which then pollute the failure_group list the OTHER tests poll for.
 //
 // The right product framing: real customers pace their LLM calls
@@ -64,7 +64,7 @@ export const MESEDI_BASE_URL =
 // runs). Modeling that pacing in the harness lets the DOWNSTREAM
 // detectors under test see the LLM responses they need. If Anthropic
 // still rate-limits us at this pace, infrastructure_throttled still
-// fires — we're being polite, not hiding the signal.
+// fires, we're being polite, not hiding the signal.
 export async function sleepMs(ms: number): Promise<void> {
   if (!Number.isFinite(ms) || ms <= 0) return;
   return new Promise((resolve) => setTimeout(resolve, ms));

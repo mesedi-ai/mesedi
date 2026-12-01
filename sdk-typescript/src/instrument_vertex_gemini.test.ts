@@ -1,5 +1,5 @@
 /**
- * Unit tests for — instrumentVertexGemini TS SDK.
+ * Unit tests for, instrumentVertexGemini TS SDK.
  * Uses dependency-injected fake classes so no real Vertex SDK or
  * GCP credentials are needed.
  */

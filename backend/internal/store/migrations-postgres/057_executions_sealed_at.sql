@@ -8,8 +8,8 @@
 -- must decide which hourly interval each execution belongs to, and
 -- that decision must never change afterwards. started_at would anchor
 -- digests over still-running executions, so the root would change
--- after anchoring and look like tampering. ended_at is mutable —
--- three separate paths update it — so a later correction would move an
+-- after anchoring and look like tampering. ended_at is mutable,
+-- three separate paths update it, so a later correction would move an
 -- already-anchored execution between intervals. sealed_at is written
 -- once by a background pass and never recomputed, which is the only
 -- kind of fact a chain can anchor.

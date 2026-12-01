@@ -112,7 +112,7 @@ if (eventsResp.status >= 400) {
 }
 
 console.log(
-  `sandbox: PASS — backend accepted ${batch.length} events ` +
+  `sandbox: PASS: backend accepted ${batch.length} events ` +
     `(compressed ${raw.byteLength}→${compressed.byteLength} bytes, ` +
     `ratio ${ratio.toFixed(2)}, response ${eventsResp.status})`,
 );

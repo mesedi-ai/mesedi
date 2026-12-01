@@ -9,7 +9,7 @@
 --   - inserts the email into verified_emails (method='email_link')
 --   - stamps used_at on the token row
 --
--- Tokens have a 24-hour TTL by default — long enough for a customer
+-- Tokens have a 24-hour TTL by default, long enough for a customer
 -- who signed up before bed to click the link the next morning, short
 -- enough that a stolen mailbox dump from a year ago can't be replayed.
 -- A separate "resend verification" endpoint (rate-limited) lets a user

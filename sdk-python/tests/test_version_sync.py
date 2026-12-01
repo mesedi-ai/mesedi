@@ -8,8 +8,8 @@
 
 The third one is the reason this test exists. It is a hardcoded default
 rather than an import (importing __init__ from events would be circular),
-so nothing structurally keeps it in step. It has drifted before — see the
-"sdks: align sdk_version constants" commit — and when it drifts the
+so nothing structurally keeps it in step. It has drifted before; see the
+"sdks: align sdk_version constants" commit, and when it drifts the
 symptom is silent: telemetry keeps flowing, it is just labelled with the
 wrong version, so every version-scoped question the backend asks ("which
 SDK release is producing these failures?") gets a wrong answer.
@@ -56,6 +56,6 @@ def test_wire_sdk_version_matches_dunder_version() -> None:
     assert wire_default == mesedi.__version__, (
         f"Execution.sdk_version default ({wire_default}) != "
         f"mesedi.__version__ ({mesedi.__version__}). The wire field in "
-        f"mesedi/events.py is a hardcoded copy — bump it too, or every "
+        f"mesedi/events.py is a hardcoded copy, bump it too, or every "
         f"execution ships a stale version label to the backend."
     )

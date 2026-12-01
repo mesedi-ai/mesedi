@@ -1,23 +1,23 @@
 -- 004_webhook_deliveries.sql
 --
--- Webhook escalation slice 2 (task ) — delivery log for every
+-- Webhook escalation slice 2 (task ), delivery log for every
 -- attempted webhook POST. One row per attempt (including retries).
 -- The dashboard's webhooks page reads this table to show "your last
 -- 50 delivery attempts" so customers can debug a misbehaving receiver
 -- without having to scrape the backend logs.
 --
 -- Status values:
---   pending   — row created, POST not yet attempted (rare; usually
+--   pending, row created, POST not yet attempted (rare; usually
 --               only visible during retry backoff window)
---   delivered — receiver returned 2xx
---   failed    — final attempt returned non-2xx or transport error,
+--   delivered, receiver returned 2xx
+--   failed, final attempt returned non-2xx or transport error,
 --               retries exhausted
 --
 -- attempt counts up from 1; a single (failure_group, webhook) pair
 -- may produce up to 3 attempt rows in the worst case (initial +
 -- 2 retries per the dispatcher's backoff policy).
 --
--- response_body is truncated to ~2KB on insert to bound storage —
+-- response_body is truncated to ~2KB on insert to bound storage,
 -- a misbehaving receiver returning 1MB of HTML on every error would
 -- otherwise balloon the log table.
 

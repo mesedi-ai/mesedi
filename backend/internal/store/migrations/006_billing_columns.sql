@@ -8,9 +8,9 @@
 --
 -- This slice () is plumbing + UI polish only. The counter is
 -- incremented on each POST /executions but no enforcement runs:
---   - Hobby silent-drop at 5K execs/month — deferred to a follow-up
+--   - Hobby silent-drop at 5K execs/month, deferred to a follow-up
 --     slice; until then Hobby usage is observed but not gated.
---   - Pro overage billing ($0.001 per execution past 100K) — also
+--   - Pro overage billing ($0.001 per execution past 100K), also
 --     deferred; will be implemented via Stripe metered-usage records
 --     posted on each execution past the included quota.
 --

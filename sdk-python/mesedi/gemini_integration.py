@@ -649,7 +649,7 @@ def _emit_gemini_stream_failure(
 ## ── non-chat surfaces (embed_content) ──────────────────────────
 
 
-# Module-level patching state — Gemini's embed_content lives on the
+# Module-level patching state, Gemini's embed_content lives on the
 # google.generativeai module directly (unlike chat which is a method
 # on GenerativeModel). Two booleans keep sync vs async re-patching
 # idempotent independent of each other.

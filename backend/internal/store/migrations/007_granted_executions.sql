@@ -7,9 +7,9 @@
 --   * Early-customer promo: grant 100,000 to Hobby signups to drive
 --     word-of-mouth before the first paid subscription.
 --   * Goodwill credit: a customer says "your detector misclassified
---     and burned my quota on retries" — grant N back without
+--     and burned my quota on retries", grant N back without
 --     touching their Stripe billing.
---   * Comped accounts: design partners, employees, friendly press —
+--   * Comped accounts: design partners, employees, friendly press,
 --     grant a large number so they never hit the quota.
 --
 -- Effective monthly quota = tier_base_limit + granted_executions.

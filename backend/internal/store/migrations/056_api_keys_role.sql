@@ -3,14 +3,14 @@
 -- Background: prior to this migration, every API key inherited its
 -- effective role from the org membership of the user who minted it
 -- (via api_keys.user_id → organization_members.role). That meant an
--- admin could only mint admin-grade keys — there was no way to
+-- admin could only mint admin-grade keys, there was no way to
 -- create a scoped "write-only" or "read-only" credential for a CI
 -- pipeline, a monitoring script, or a partner integration.
 --
 -- Adding `role` as an explicit per-key column decouples the key's
 -- authorization from the caller's identity. When set (admin/write/
 -- read), the resolver uses it verbatim. When NULL, the resolver
--- falls back to the existing user-role lookup — preserving behavior
+-- falls back to the existing user-role lookup, preserving behavior
 -- for every key minted before this migration.
 --
 -- Validation lives in the API layer, not the DB: HandleCreateAPIKey

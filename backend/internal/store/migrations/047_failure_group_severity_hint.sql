@@ -6,9 +6,9 @@
 -- handler can persist the SDK-supplied value at GroupValidatorFailure
 -- time. The severity resolution chain becomes:
 --
---   1. per-project class override (project_class_severities) — wins
---   2. severity_hint (this column) — used when no class override
---   3. severity.Default(failureClass) — fallback
+--   1. per-project class override (project_class_severities), wins
+--   2. severity_hint (this column), used when no class override
+--   3. severity.Default(failureClass), fallback
 --
 -- Scope: only validator_failures populates this column today
 -- (no other detector's SDK helper accepts a severity hint). Future

@@ -1,5 +1,5 @@
 /**
- * End-to-end integration tests for the LangChain.js adapter (.C) —
+ * End-to-end integration tests for the LangChain.js adapter (.C),
  * one test per shipped failure-class detector.
  *
  * Mirrors backend/test/integration/test_detectors.py structurally.
@@ -12,7 +12,7 @@
  * context_overflow scenario additionally requires RUN_EXPENSIVE_TESTS=1.
  *
  * Design differs from the Mastra harness in one important way:
- * LangChain does NOT own the execution boundary — the customer wraps
+ * LangChain does NOT own the execution boundary, the customer wraps
  * their entry with mesedi.wrap() and attaches the callback handler at
  * the runnable's `callbacks:` slot. Every test below therefore runs
  * its LangChain calls inside a mesedi.wrap() closure.
@@ -132,7 +132,7 @@ async function newTool(name: string, description: string, fn: (input: any) => Pr
 
 // ── Detector tests ──────────────────────────────────────────────────
 
-describe("LangChain × 20 detectors — end-to-end", () => {
+describe("LangChain × 20 detectors: end-to-end", () => {
   // 1. crashes
   test("crashes: thrown error inside wrap marks execution CRASHED", async () => {
     if (!INTEGRATION_ENABLED) {
@@ -147,7 +147,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "crashes" });
   }, 45000);
 
-  // 2. loops — identical_call
+  // 2. loops, identical_call
   test("loops (identical_call): 3 identical LLM invokes via LangChain", async () => {
     if (!INTEGRATION_ENABLED || !NEEDS_ANTHROPIC) {
       skipReason("needs RUN_INTEGRATION_TESTS=1 + ANTHROPIC_API_KEY");
@@ -168,7 +168,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     });
   }, 60000);
 
-  // 3. loops — similar_call_loop
+  // 3. loops, similar_call_loop
   test("loops (similar_call): 3 near-duplicate prompts via LangChain", async () => {
     if (!INTEGRATION_ENABLED || !NEEDS_ANTHROPIC) {
       skipReason("needs RUN_INTEGRATION_TESTS=1 + ANTHROPIC_API_KEY");
@@ -194,7 +194,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     });
   }, 60000);
 
-  // 4. loops — step_count
+  // 4. loops, step_count
   test("loops (step_count): 11+ tool_call events in one wrap", async () => {
     if (!INTEGRATION_ENABLED) {
       skipReason("RUN_INTEGRATION_TESTS != 1");
@@ -239,7 +239,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "tool_failures" });
   }, 45000);
 
-  // 6. validator_failures — hybrid: LangChain adapter doesn't emit
+  // 6. validator_failures, hybrid: LangChain adapter doesn't emit
   // validator_result, but the customer can call mesedi.validatorResult()
   // inside their wrap() and the detector fires end-to-end.
   test("validator_failures (hybrid): wrap + mesedi.validatorResult() fires the detector", async () => {
@@ -357,7 +357,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "prompt_injection" });
   }, 60000);
 
-  // 10. infrastructure_throttled — hybrid: customer emits directly
+  // 10. infrastructure_throttled, hybrid: customer emits directly
   // when observing a 429 (or uses instrument_* modules to auto-emit).
   // Detector fires end-to-end via the SDK helper.
   test("infrastructure_throttled (hybrid): wrap + emitInfrastructureEvent fires the detector", async () => {
@@ -396,8 +396,8 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "data_leakage" });
   }, 60000);
 
-  // 12. semantic_loop — HYPOTHESIS GAP: LangChain adapter does NOT emit checkpoint
-  test("semantic_loop: EXPECTED-FAIL PRE-FIX — LangChain adapter emits no checkpoint", async () => {
+  // 12. semantic_loop, HYPOTHESIS GAP: LangChain adapter does NOT emit checkpoint
+  test("semantic_loop: EXPECTED-FAIL PRE-FIX: LangChain adapter emits no checkpoint", async () => {
     if (!INTEGRATION_ENABLED) {
       skipReason("RUN_INTEGRATION_TESTS != 1");
       return;
@@ -511,7 +511,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     //   (?:os\.system|os\.popen|subprocess\.(?:run|call|Popen|check_output)
     //    |child_process\.exec|child_process\.spawn)
     // Plain shell strings ("ls; rm -rf /") don't match any pattern
-    // in the registry — the detector requires the interpreter-level
+    // in the registry, the detector requires the interpreter-level
     // escape shape a real customer would see leaking into tool args.
     const exec = await newTool("exec", "runs code", async ({ code }: { code: string }) => ({
       output: `ran ${code}`,
@@ -526,7 +526,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "sandbox_escape" });
   }, 45000);
 
-  // 17. grounding_failure — hybrid: customer emits eval_score. Detector
+  // 17. grounding_failure, hybrid: customer emits eval_score. Detector
   // needs several low scores below threshold to fire the grounding_failure
   // cluster. Emit 3 below-threshold eval scores in one execution.
   test("grounding_failure (hybrid): wrap + emitEvalScore fires the detector", async () => {
@@ -550,7 +550,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "grounding_failure" });
   }, 45000);
 
-  // 18. cascading_failure — hybrid: parent emits agent_handoff to a
+  // 18. cascading_failure, hybrid: parent emits agent_handoff to a
   // pre-crashed child. Detector fires when handoff resolves to a child
   // in a failure terminal state.
   test("cascading_failure (hybrid): wrap + emitAgentHandoff to pre-crashed child", async () => {
@@ -574,7 +574,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     });
   }, 45000);
 
-  // 19. coordination_deadlock — hybrid: single execution emits two
+  // 19. coordination_deadlock, hybrid: single execution emits two
   // handoffs forming a 2-cycle (planner→reviewer, reviewer→planner).
   test("coordination_deadlock (hybrid): wrap + 2-cycle emitAgentHandoff fires the detector", async () => {
     if (!INTEGRATION_ENABLED) {
@@ -643,7 +643,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     await awaitFailureGroup(backend, { failureClass: "provider_incident", timeoutSec: 30 });
   }, 45000);
 
-  // hitl_timeout — hybrid: request human intervention, complete with
+  // hitl_timeout, hybrid: request human intervention, complete with
   // response_kind='timeout'. Detector fires on the explicit timeout
   // signature regardless of wait duration.
   test("hitl_timeout (hybrid): wrap + requestHumanIntervention + complete(timeout)", async () => {
@@ -668,7 +668,7 @@ describe("LangChain × 20 detectors — end-to-end", () => {
     });
   }, 45000);
 
-  // hitl_rejection_spike — hybrid: 5 sequential HITL executions,
+  // hitl_rejection_spike, hybrid: 5 sequential HITL executions,
   // 2 rejected + 3 approved = 40% rejection rate → detector fires.
   // Mirrors Python test_hitl_rejection_spike_rejected. Requires a fresh
   // project to avoid dilution from other tests in the same session.

@@ -490,7 +490,7 @@ function emitToolCallEvent(args: {
   // the raw input actually parsed into a non-string container
   // (object / array / number / bool). tool_schema_drift fingerprints
   // this shape. For plain strings we keep the truncated string
-  // branch — the wire budget MAX_TOOL_INPUT_REPR still applies.
+  // branch, the wire budget MAX_TOOL_INPUT_REPR still applies.
   const rawInputIsStructured =
     args.rawInput !== null &&
     args.rawInput !== undefined &&

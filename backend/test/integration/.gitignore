@@ -1,4 +1,4 @@
-# Per-developer virtual environment — recreate locally, never commit.
+# Per-developer virtual environment, recreate locally, never commit.
 .venv/
 
 # Binary cache produced by conftest._build_binary(). go build is

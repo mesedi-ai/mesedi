@@ -15,7 +15,7 @@
 # script to find the dashboard file. The script only reads files;
 # it never edits them.
 #
-# Pre-this script pointed at mesedi/web-extract/ — a locally-
+# Pre-this script pointed at mesedi/web-extract/, a locally-
 # maintained stale snapshot of the mesedi-web repo. .F moved
 # it to the actual sibling repo path so the drift check runs against
 # the live customer-facing file, not a snapshot that had to be
@@ -166,7 +166,7 @@ assert_pattern "Hobby billing failure ceiling = 5 (TS)" \
   "$TS_CONSTANTS" "HOBBY_BILLING_FAILURE_CEILING[[:space:]]*=[[:space:]]*5" || true
 
 # Hobby retention default: 7 days (.F cut from 15, closes
-# — PostHog-free benchmark). Constant in billing.go used by
+# PostHog-free benchmark). Constant in billing.go used by
 # both signup default and tierRetentionCap in handlers.go.
 assert_pattern "Hobby retention default = 7 (Go)" \
   "$GO_BILLING" "HobbyDefaultRetentionDays[[:space:]]*=[[:space:]]*7" || true
@@ -201,7 +201,7 @@ assert_pattern "Hobby default cap = 200 (Go)" \
 #
 # Pre-this script only asserted pricing scalars. That let
 # hobby.sso=[] and hobby.auditLogs=false ship as customer-facing
-# lies for weeks — the backend had no tier gate on either, but
+# lies for weeks, the backend had no tier gate on either, but
 # the CI script had no way to notice the mismatch.
 #
 # Below asserts every per-feature claim in tier-constants.ts
@@ -215,13 +215,13 @@ assert_pattern "Hobby default cap = 200 (Go)" \
 # enforces the restriction. If no enforcement exists, the claim
 # MUST say the tier HAS the feature (matches production reality).
 
-# Hobby SSO — production allows Google + GitHub (no tier check
+# Hobby SSO, production allows Google + GitHub (no tier check
 # in signin.go). Claim MUST include both providers.
 assert_tier_field "Hobby SSO includes Google (TS)" \
   "$TS_CONSTANTS" "hobby" '"google"' || true
 assert_tier_field "Hobby SSO includes GitHub (TS)" \
   "$TS_CONSTANTS" "hobby" '"github"' || true
-# Backend side — signin.go must NOT gate SSO by tier. If a tier
+# Backend side, signin.go must NOT gate SSO by tier. If a tier
 # check appears here in the future, the Hobby claim above needs
 # to change to match. This grep looks for the ABSENCE of tier
 # discrimination in the SSO handler; if a tier check ships, the
@@ -235,13 +235,13 @@ else
   echo "OK: signin.go still has no tier gate on SSO (matches hobby.sso claim)"
 fi
 
-# Hobby audit logs — .F (decision) moved to Team-only.
+# Hobby audit logs, .F (decision) moved to Team-only.
 # Backend enforcement in audit.go:HandleListAuditEvents rejects
 # Hobby (via allowlist: only TierTeam / TierEnterprise pass).
 # Constants file MUST declare auditLogs: false to match reality.
 assert_tier_field "Hobby auditLogs = false (TS)" \
   "$TS_CONSTANTS" "hobby" 'auditLogs:[[:space:]]*false' || true
-# Backend side — HandleListAuditEvents MUST tier-gate. Looks for
+# Backend side, HandleListAuditEvents MUST tier-gate. Looks for
 # the allowlist pattern (`tier != TierTeam && tier != TierEnterprise`)
 # or the explicit TierTeam string in the handler. If both go
 # missing without flipping the claim, this assertion fails.
@@ -256,14 +256,14 @@ else
   drift=1
 fi
 
-# Team SSO — production ships Google + GitHub. Claim MUST include
+# Team SSO, production ships Google + GitHub. Claim MUST include
 # both providers. (Same OAuth callback code path as Hobby.)
 assert_tier_field "Team SSO includes Google (TS)" \
   "$TS_CONSTANTS" "team" '"google"' || true
 assert_tier_field "Team SSO includes GitHub (TS)" \
   "$TS_CONSTANTS" "team" '"github"' || true
 
-# Enterprise SSO — Google + GitHub ship; microsoft/saml/oidc/okta
+# Enterprise SSO, Google + GitHub ship; microsoft/saml/oidc/okta
 # are contract-negotiated build-on-request items. The pricing card
 # menu shows all six; contracts finalize the actual per-customer
 # list before onboarding. Claim MUST include google + github and
@@ -274,7 +274,7 @@ assert_tier_field "Enterprise SSO includes Google (TS)" \
 assert_tier_field "Enterprise SSO includes GitHub (TS)" \
   "$TS_CONSTANTS" "enterprise" '"github"' || true
 
-# Self-hosted SSO — only Google + GitHub ship in the MIT source.
+# Self-hosted SSO, only Google + GitHub ship in the MIT source.
 # Any additional provider would need customer-side code (fork
 # with new OAuth callback). Claim MUST match shipped source.
 assert_tier_field "Self-hosted SSO includes Google (TS)" \
@@ -282,7 +282,7 @@ assert_tier_field "Self-hosted SSO includes Google (TS)" \
 assert_tier_field "Self-hosted SSO includes GitHub (TS)" \
   "$TS_CONSTANTS" "self_hosted" '"github"' || true
 
-# Hobby admins cap — production refuses team invites on Hobby
+# Hobby admins cap, production refuses team invites on Hobby
 # (handlers_team.go:456). Claim MUST be 1.
 assert_tier_field "Hobby admins = 1 (TS)" \
   "$TS_CONSTANTS" "hobby" 'admins:[[:space:]]*1' || true
@@ -296,7 +296,7 @@ assert_pattern "Hobby team-invite refuses tier (Go)" \
 # of its 30 assertions covered the two self-serve tiers, and neither
 # hand-sold tier was checked at all. Production was added days before
 # launch, which made it simultaneously the newest tier and the least
-# guarded — and the newest is the one most likely to drift.
+# guarded, and the newest is the one most likely to drift.
 #
 # Found by reading the script's OUTPUT after wiring it into CI, not by
 # the script itself. A passing check says nothing about its coverage.
@@ -413,13 +413,13 @@ if [ "$pairing_drift" -ne 0 ]; then
   drift=1
 fi
 
-# #392 — tier-change cascade coverage check.
+# #392, tier-change cascade coverage check.
 #
 # Every site in backend/internal/api/ that flips a project's tier via
 # UpdateProjectTier or UpdateProjectBilling MUST call
 # applyTierChangeCascade within 20 lines of the tier flip. The
 # cascade is the ONLY thing that clamps per-project settings
-# (retention today, more later) to the destination tier's caps —
+# (retention today, more later) to the destination tier's caps,
 # without it, downgraded projects silently keep the old tier's
 # looser caps, which is both a marketing lie and a storage-cost hit.
 #
@@ -439,7 +439,7 @@ cascade_drift=0
 # audit is the right ordering), but tight enough that a truly orphan
 # tier flip trips the check.
 for fn in "UpdateProjectTier" "UpdateProjectBilling"; do
-  # Only enforce inside internal/api/ — the store package's own
+  # Only enforce inside internal/api/, the store package's own
   # method definitions and test stubs legitimately don't cascade.
   # -n prints line numbers so we can grep the following window.
   # Skip *_test.go: test-only handlers that flip tiers directly for
@@ -448,11 +448,11 @@ for fn in "UpdateProjectTier" "UpdateProjectBilling"; do
     if [[ "$file" == *_test.go ]]; then
       continue
     fi
-    # Read a 50-line window starting at the call site — enough for
+    # Read a 50-line window starting at the call site, enough for
     # error handling, audit writes, and the cascade call which
     # legitimately comes AFTER those.
     window=$(sed -n "${lineno},$((lineno + 50))p" "$file")
-    # Also read 5 lines above the call for the exempt marker check —
+    # Also read 5 lines above the call for the exempt marker check,
     # a leading comment block like "// tier-cascade-exempt: <reason>"
     # is the natural place to document a legitimately-skipped site,
     # so accept the marker either above or inside the window.

@@ -85,7 +85,7 @@ owner of the applicable component.
 ## 10. Relationship to the MIT-Licensed Core
 
 Everything in this repository outside of the `ee/` directory is licensed
-under the MIT license — see the top-level `LICENSE` file. This Enterprise
+under the MIT license; see the top-level `LICENSE` file. This Enterprise
 License applies only to the contents of the `ee/` directory. The rest of
 Mesedi remains fully open source and self-hostable at no cost, with no
 artificial usage caps.

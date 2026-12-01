@@ -74,7 +74,7 @@ const ANTHROPIC_EXCEPTION_MAP: Record<string, ErrorClassValue> = {
   ConflictError: ErrorClass.CLIENT_ERROR,
   RequestTooLargeError: ErrorClass.CLIENT_ERROR,
   UnprocessableEntityError: ErrorClass.CLIENT_ERROR,
-  // Client construction / configuration errors — raised before any
+  // Client construction / configuration errors, raised before any
   // network call. Customer code bug, not a provider incident.
   MissingDependencyError: ErrorClass.CLIENT_ERROR,
   MutuallyExclusiveAuthError: ErrorClass.CLIENT_ERROR,
@@ -84,7 +84,7 @@ const ANTHROPIC_EXCEPTION_MAP: Record<string, ErrorClassValue> = {
   // Internal SDK marker for transient failures the SDK's own retry
   // loop classifies as retryable. Safe default is SERVICE_UNAVAILABLE.
   RetryableError: ErrorClass.SERVICE_UNAVAILABLE,
-  // Base classes — caught last, treated as unknown rather than
+  // Base classes, caught last, treated as unknown rather than
   // falsely attributed to a specific bucket.
   APIStatusError: ErrorClass.UNKNOWN,
   APIError: ErrorClass.UNKNOWN,
@@ -137,7 +137,7 @@ const OPENAI_EXCEPTION_MAP: Record<string, ErrorClassValue> = {
   NotFoundError: ErrorClass.CLIENT_ERROR,
   ConflictError: ErrorClass.CLIENT_ERROR,
   UnprocessableEntityError: ErrorClass.CLIENT_ERROR,
-  // Base classes — caught last, treated as unknown rather than
+  // Base classes, caught last, treated as unknown rather than
   // falsely attributed to a specific bucket.
   APIStatusError: ErrorClass.UNKNOWN,
   APIError: ErrorClass.UNKNOWN,
@@ -265,7 +265,7 @@ export function classifyGeminiException(err: unknown): ErrorClassValue {
 const OLLAMA_EXCEPTION_MAP: Record<string, ErrorClassValue> = {
   // Ollama-native chat-request layer
   RequestError: ErrorClass.CLIENT_ERROR,
-  // httpx transport layer — Ollama runs on top of httpx; the two
+  // httpx transport layer, Ollama runs on top of httpx; the two
   // dominant local-runtime failures are 'server not running'
   // (ConnectError) and 'model load timed out' (TimeoutException).
   ConnectError: ErrorClass.SERVICE_UNAVAILABLE,
@@ -392,7 +392,7 @@ function openaiIndicatesInsufficientQuota(err: Error): boolean {
       return true;
     }
   }
-  // Probe 2: older SDK exposes response.json() — call only if
+  // Probe 2: older SDK exposes response.json(), call only if
   // available, swallow any parse exception.
   if (obj.response && typeof obj.response.json === "function") {
     try {
@@ -501,7 +501,7 @@ function readHeader(headers: unknown, name: string): unknown {
     }
     return undefined;
   }
-  // Plain object — walk keys for case-insensitive match.
+  // Plain object, walk keys for case-insensitive match.
   if (typeof headers === "object" && headers !== null) {
     for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
       if (k.toLowerCase() === lower) return v;

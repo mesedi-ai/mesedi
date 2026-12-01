@@ -2,7 +2,7 @@
 --
 -- Aggregate counts of failure-class occurrences per month, designed
 -- to survive account closure. The whole point of this table is that
--- a customer can close their account and the row stays — the
+-- a customer can close their account and the row stays, the
 -- underlying failure_groups + executions cascade-delete, but the
 -- counts captured here remain. That lets Mesedi publish monthly
 -- LinkedIn trend reports without retaining customer-identifying

@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   # Gate. Until 2026-08-20 this workflow deployed straight to production
-  # on every push to main with nothing verifying the build first — a
+  # on every push to main with nothing verifying the build first, a
   # broken commit reached prod and was only caught by a customer-facing
   # symptom. This job runs the backend suite and `deploy` needs it, so a
   # red test now blocks the rollout instead of following it.
@@ -111,7 +111,7 @@ jobs:
       # what it is and gives the right answer.
       #
       # Scope honestly: this catches a wrong or stale binary in production.
-      # It does NOT catch a correct binary making a wrong claim — the two
+      # It does NOT catch a correct binary making a wrong claim, the two
       # subtlest bugs that day were found by reading code, and no amount of
       # health polling would have surfaced either.
       - name: Verify production is serving THIS commit
@@ -142,6 +142,6 @@ jobs:
           elif [[ "${LIVE_SHA}" == "unknown" ]]; then
             echo "::error::Production reports git_sha 'unknown'. The binary built but the ldflags stamp did not apply. See backend/cmd/api/health_stamp_test.go."
           else
-            echo "::error::Production is serving ${LIVE_SHA}, not ${{ github.sha }}. The deploy reported success without replacing the running binary. Check whether FLY_API_TOKEN is still valid — an expired token has produced this exact green-but-did-nothing failure before."
+            echo "::error::Production is serving ${LIVE_SHA}, not ${{ github.sha }}. The deploy reported success without replacing the running binary. Check whether FLY_API_TOKEN is still valid, an expired token has produced this exact green-but-did-nothing failure before."
           fi
           exit 1

@@ -67,7 +67,7 @@ export async function instrumentGemini(
   if (!cls) {
     try {
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore — package may not be installed; by design.
+      // @ts-ignore, package may not be installed; by design.
       const mod = (await import("@google/generative-ai")) as unknown as {
         GenerativeModel?: GenerativeModelClassLike;
       };
@@ -269,7 +269,7 @@ function truncate(s: string, max: number): string {
   return s.slice(0, max - 3) + "...";
 }
 
-// ── non-chat surface — embedContent (TS twin) ─────────────────
+// ── non-chat surface, embedContent (TS twin) ─────────────────
 
 export interface GenerativeModelEmbedClassLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

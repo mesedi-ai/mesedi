@@ -29,6 +29,6 @@
 -- travelling with the proof it belongs to.
 --
 -- Default '' because for existing rows no true value exists. Empty
--- means "this checkpoint cannot be verified offline" — it can still be
--- verified online against log_entry_id — and never "not applicable".
+-- means "this checkpoint cannot be verified offline", it can still be
+-- verified online against log_entry_id, and never "not applicable".
 ALTER TABLE checkpoints ADD COLUMN anchor_proof_json TEXT NOT NULL DEFAULT '';

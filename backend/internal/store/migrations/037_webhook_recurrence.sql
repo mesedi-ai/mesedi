@@ -1,21 +1,21 @@
 -- 037_webhook_recurrence.sql
 --
 -- Per-webhook recurrence notification policy. Today's dispatcher fires
--- a webhook exactly once per (project, failure_class, signature) — the
+-- a webhook exactly once per (project, failure_class, signature), the
 -- first time a failure group is created. Subsequent occurrences of the
 -- same failure are silently absorbed. Some customers want more
 -- visibility into recurrences and some want less; this migration
 -- carries the per-webhook policy that lets them choose.
 --
 -- recurrence_mode values:
---   'off'          — only fire on new failure groups (current behavior,
+--   'off', only fire on new failure groups (current behavior,
 --                    and the default for every pre-existing webhook so
 --                    the migration is a no-op for live customers).
---   'every_event'  — fire on every recurrence with no throttling.
+--   'every_event', fire on every recurrence with no throttling.
 --                    Risky for high-volume failures; the dashboard
 --                    warns customers when they pick this. Eventual
 --                    burst-cap lives in (post-launch).
---   'throttled'    — fire on first recurrence in each rolling window,
+--   'throttled', fire on first recurrence in each rolling window,
 --                    suppress further recurrences until the window
 --                    elapses. recurrence_window_seconds picks the
 --                    window length.

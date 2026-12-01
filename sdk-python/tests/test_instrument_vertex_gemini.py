@@ -1,5 +1,5 @@
 """
-Unit tests for — instrument_vertex_gemini Python SDK.
+Unit tests for, instrument_vertex_gemini Python SDK.
 Uses dependency-injected fake classes so no real Vertex SDK or GCP
 credentials are needed.
 """

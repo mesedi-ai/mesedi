@@ -26,7 +26,7 @@
 -- did not change in this slice.
 --
 -- Forward-going enforcement lives in
--- backend/internal/api/tier_change_cascade.go — every future tier
+-- backend/internal/api/tier_change_cascade.go, every future tier
 -- flip (admin manual override, Stripe subscription updated, Stripe
 -- subscription deleted) runs applyTierChangeCascade which re-clamps
 -- retention to the destination tier's cap. This migration is the

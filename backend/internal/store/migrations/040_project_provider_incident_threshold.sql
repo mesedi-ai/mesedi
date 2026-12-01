@@ -4,7 +4,7 @@
 -- detector. Was hardcoded at 2 in detectors/provider_incident.go,
 -- which made the detector unreachable for 1-tenant customers no
 -- matter how many provider errors they hit. This column lets each
--- project tune the threshold to its workload — single-tenant
+-- project tune the threshold to its workload, single-tenant
 -- customers set it to 1 (any provider error triggers a group),
 -- multi-tenant customers keep the default 2.
 --

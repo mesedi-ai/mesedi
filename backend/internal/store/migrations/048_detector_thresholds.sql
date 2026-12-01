@@ -26,10 +26,10 @@
 -- registering a new spec without a schema change.
 --
 -- Theme B sequence:
---   B.a (this migration) — storage + REST API + validators registry
---   B.b — wire 6 detectors to read per-project values
---   B.c — dashboard editor
---   B.d — telemetry + integration tests + customer docs
+--   B.a (this migration), storage + REST API + validators registry
+--   B.b, wire 6 detectors to read per-project values
+--   B.c, dashboard editor
+--   B.d, telemetry + integration tests + customer docs
 
 CREATE TABLE IF NOT EXISTS detector_thresholds (
     project_id     TEXT NOT NULL,

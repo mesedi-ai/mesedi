@@ -1,4 +1,4 @@
-"""Unit tests for — instrument_ollama field extraction +
+"""Unit tests for, instrument_ollama field extraction +
 idempotent patching.
 
 End-to-end "patch fires event inside @wrap" coverage is integration-
@@ -95,7 +95,7 @@ def test_extract_response_fields_degrades_gracefully_on_missing_fields() -> None
 
 def test_extract_response_fields_handles_non_int_token_counts() -> None:
     """If Ollama returns string-typed token counts (some proxies
-    re-serialize), coerce or fall back to 0 — never raise into the
+    re-serialize), coerce or fall back to 0, never raise into the
     customer's hot path."""
     response = {
         "message": {"content": "ok"},
@@ -113,16 +113,16 @@ def test_extract_response_fields_handles_non_int_token_counts() -> None:
 
 
 def test_extract_messages_prefers_kwarg_form() -> None:
-    """Customers calling client.chat(model="x", messages=[...]) — the
-    documented form — must have their messages extracted correctly."""
+    """Customers calling client.chat(model="x", messages=[...]), the
+    documented form, must have their messages extracted correctly."""
     msgs = [{"role": "user", "content": "hi"}]
     out = _extract_messages((), {"model": "x", "messages": msgs})
     assert out == msgs
 
 
 def test_extract_messages_falls_back_to_positional_form() -> None:
-    """Customers calling client.chat("x", [...]) (positional) — less
-    common but documented — also work."""
+    """Customers calling client.chat("x", [...]) (positional), less
+    common but documented, also work."""
     msgs = [{"role": "user", "content": "hi"}]
     out = _extract_messages(("x", msgs), {})
     assert out == msgs
@@ -201,7 +201,7 @@ def test_extract_model_falls_back_to_positional() -> None:
 
 
 def test_extract_model_defaults_to_unknown() -> None:
-    """Defensive — never raise; the dashboard can show 'unknown' but
+    """Defensive, never raise; the dashboard can show 'unknown' but
     must not crash the wrapped call."""
     assert _extract_model((), {}) == "unknown"
 
@@ -230,7 +230,7 @@ def test_truncate_appends_marker_on_overflow() -> None:
 
 class _FakeSyncClient:
     """Stand-in for ollama.Client. instrument_ollama patches .chat;
-    we don't actually call it here — these tests are about the patch
+    we don't actually call it here, these tests are about the patch
     machinery, not the runtime path."""
 
     def chat(self, *args: Any, **kwargs: Any) -> Any:  # pragma: no cover
@@ -279,12 +279,12 @@ def test_instrument_ollama_is_idempotent_per_class() -> None:
 
 
 # ──────────────────────────────────────────────────────────────────────
-# — streaming no-op + one-time warning contract
+# streaming no-op + one-time warning contract
 # ──────────────────────────────────────────────────────────────────────
 
 
 def test_streaming_warning_helper_is_one_time(caplog) -> None:
-    """The streaming warning fires exactly once per process — multiple
+    """The streaming warning fires exactly once per process, multiple
     calls don't spam the log. Test the helper directly so we don't
     have to spin up a full @wrap context."""
     # Reset the module-level flag so the test is order-independent.
@@ -304,7 +304,7 @@ def test_streaming_warning_helper_is_one_time(caplog) -> None:
 
 
 # ──────────────────────────────────────────────────────────────────────
-# — streaming chunk-aggregation
+# streaming chunk-aggregation
 # ──────────────────────────────────────────────────────────────────────
 
 
@@ -342,7 +342,7 @@ def test_accumulate_chat_chunk_tolerates_malformed_chunks() -> None:
     ollama_mod._accumulate_chat_chunk("not a dict", state)
     ollama_mod._accumulate_chat_chunk({}, state)
     ollama_mod._accumulate_chat_chunk({"message": "not a dict"}, state)
-    # Good chunk after the malformed ones — aggregation still works.
+    # Good chunk after the malformed ones, aggregation still works.
     ollama_mod._accumulate_chat_chunk(
         {"message": {"content": "hi"}, "done": False}, state,
     )

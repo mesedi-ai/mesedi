@@ -121,7 +121,7 @@ describe("tool() return_value field", () => {
   });
 
   test("oversized return returns the <truncated> sentinel", async () => {
-    // SDK cap is now 16384 bytes (raised from 2048 in — the
+    // SDK cap is now 16384 bytes (raised from 2048 in, the
     // backend per-project cap is now the policy knob; the SDK cap
     // exists only to bound bandwidth and memory). Anything over the
     // cap returns the "<truncated>" sentinel.

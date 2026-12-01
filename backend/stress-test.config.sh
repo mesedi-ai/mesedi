@@ -49,7 +49,7 @@ API_AUTH_HEADER="Authorization"
 API_AUTH_ENV="MESEDI_API_KEY"
 
 # Mesedi does not have a customer-vs-admin SCOPE split inside its key
-# system — admin endpoints sit behind a separately-configured
+# system, admin endpoints sit behind a separately-configured
 # adminToken (a Fly secret), not a derived scope on the regular key.
 # Reusing MESEDI_API_KEY here verifies that a normal mesedi_sk_ token
 # cannot reach /admin/* (it should hit AdminAuth and 401).

@@ -304,14 +304,14 @@ def emit_llm_call(
 _INFRA_REASONS = frozenset({"rate_limit", "circuit_breaker", "quota_exhausted"})
 
 
-# Canonical error_class values that signal per-tenant throttling — used
+# Canonical error_class values that signal per-tenant throttling, used
 # by the instrument_* modules to decide whether to auto-emit an
 # infrastructure_event alongside their failed llm_call event so the
 # infrastructure_throttled detector picks up the pattern. Deliberately
 # narrow: RATE_LIMITED and QUOTA_EXHAUSTED are unambiguous throttling
 # signals. Anthropic's OverloadedError (HTTP 529) is NOT here because
 # the canonical error class set conflates it with SERVICE_UNAVAILABLE
-# (which also catches network outages and 5xx — provider_incident
+# (which also catches network outages and 5xx, provider_incident
 # territory, not throttling). A future wave that splits
 # SERVICE_UNAVAILABLE into separate classes (e.g. PROVIDER_OVERLOADED
 # vs PROVIDER_DOWN) can extend this set; for now we err toward

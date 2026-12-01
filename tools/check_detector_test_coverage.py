@@ -21,7 +21,7 @@ Coverage policy:
     `test_<D>_<variant>` count). Naming convention enforced.
   - Tests decorated with @pytest.mark.skipif (e.g. @needs_anthropic
     when ANTHROPIC_API_KEY is unset) DO count as covering their
-    detector — the skip is conditional on environment, and CI is
+    detector, the skip is conditional on environment, and CI is
     expected to provide the key.
   - Tests with unconditional pytest.skip() do NOT count. The one
     accepted unconditional-skip is context_overflow's RUN_EXPENSIVE_
@@ -29,7 +29,7 @@ Coverage policy:
     detector_test_exceptions.json with explicit approval metadata.
 
 Adding a new accepted exception requires editing
-detector_test_exceptions.json — visible in code review, paper trail
+detector_test_exceptions.json, visible in code review, paper trail
 in version control.
 
 Adding a new detector to Mesedi without a matching test now fails
@@ -56,7 +56,7 @@ from typing import Dict, List, Set
 
 # Canonical 20-detector list. Source of truth:
 # backend/internal/store/store.go FailureClass* constants.
-# Keep this in sync — adding a new detector to Mesedi means adding
+# Keep this in sync, adding a new detector to Mesedi means adding
 # its name here AND adding a matching `test_<name>` to
 # test_detectors.py (the whole point of this gate).
 def _store_failure_classes() -> List[str]:
@@ -130,7 +130,7 @@ def _load_exceptions(root: Path) -> Set[str]:
         return set()
     try:
         raw = json.loads(path.read_text())
-    except Exception as exc:  # noqa: BLE001 — fail-fast on any JSON parse problem; the script must not silently accept a corrupt exception allowlist
+    except Exception as exc:  # noqa: BLE001, fail-fast on any JSON parse problem; the script must not silently accept a corrupt exception allowlist
         print(
             f"[detector-coverage] FATAL: could not parse "
             f"detector_test_exceptions.json: {exc}",
@@ -153,7 +153,7 @@ def _load_exceptions(root: Path) -> Set[str]:
                 file=sys.stderr,
             )
             sys.exit(2)
-        # Explicit field checks (not a loop) — every accepted
+        # Explicit field checks (not a loop), every accepted
         # exception must carry a paper trail. Missing any of these
         # blocks the script so PRs adding exceptions can't sneak
         # past code review without the required metadata.

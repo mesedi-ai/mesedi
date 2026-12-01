@@ -12,7 +12,7 @@
 --   project_id      project the action targeted; cascade-delete
 --   actor_key_id    API key that performed the action (FK soft;
 --                    keys can be revoked but audit history must
---                    survive — so this is a string, not a FK)
+--                    survive, so this is a string, not a FK)
 --   actor_key_name  human-readable key name at the time of action
 --                    (captured to survive future key renames)
 --   actor_email     owner email of the API key at the time of
