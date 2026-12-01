@@ -346,5 +346,10 @@ func applyDetectorThresholdValue(
 				out.PromptInjection.ScanToolOutput = v
 			}
 		}
+		if key == "tool_output_precise" {
+			if v, ok := value.(bool); ok {
+				out.PromptInjection.ToolOutputPrecise = v
+			}
+		}
 	}
 }

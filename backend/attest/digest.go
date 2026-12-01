@@ -108,6 +108,27 @@ const AlgorithmIntervalV1 = "mesedi-interval-merkle-v1/rfc6962-sha256"
 // gets its own identifier rather than pretending to be a v1 tree.
 const AlgorithmNoEventsV1 = "mesedi-exec-no-events-v1/sha256"
 
+// AlgorithmV2 is AlgorithmV1 with each report's chain record in its leaf:
+// the fingerprint of the report before it, its own fingerprint, and the
+// key id and signature that sign it. From 2026-11-30 the hourly anchor
+// covers a run's signatures, so a file whose signatures were deleted no
+// longer rebuilds the anchored digest (the outside review's round 4,
+// finding N1). Hours anchored earlier keep AlgorithmV1 and verify as
+// before; a checker accepts a run whose reports rebuild the anchored
+// digest under either method, which cannot be abused, because a digest
+// built one way never equals one built the other way.
+const AlgorithmV2 = "mesedi-exec-merkle-v2/rfc6962-sha256"
+
+// ChainRecord is what the v2 leaf adds for one report: the chain record
+// the server stored for it at ingest. Empty fields for a report that
+// carried no chain or no signature.
+type ChainRecord struct {
+	Prev      string
+	Hash      string
+	KeyID     string
+	Signature string
+}
+
 // noEventsDomain separates the no-events construction from every other
 // hash in this package. Without it, a value computed here could collide
 // with some future construction over the same input.
@@ -236,6 +257,50 @@ func CanonicalLeaf(e *events.Event) []byte {
 // back in varying orders, and a digest that depended on retrieval order
 // would report tampering every time a query plan changed.
 func Compute(executionID string, evts []*events.Event) (Digest, error) {
+	return compute(executionID, evts, CanonicalLeaf, AlgorithmV1)
+}
+
+// ComputeV2 builds the AlgorithmV2 digest: the v1 leaf of each report
+// followed by its chain record from chain, keyed by event id. A report
+// with no entry is hashed with empty chain fields.
+func ComputeV2(executionID string, evts []*events.Event, chain map[string]ChainRecord) (Digest, error) {
+	leaf := func(e *events.Event) []byte { return CanonicalLeafV2(e, chain[e.EventID]) }
+	return compute(executionID, evts, leaf, AlgorithmV2)
+}
+
+// ComputeForChainV2 is ComputeForChain for the v2 digest: a run with no
+// events still gets the no-events digest, which has nothing to sign.
+func ComputeForChainV2(executionID string, evts []*events.Event, chain map[string]ChainRecord) (Digest, error) {
+	d, err := ComputeV2(executionID, evts, chain)
+	if err == nil {
+		return d, nil
+	}
+	if !errors.Is(err, ErrNoEvents) {
+		return Digest{}, err
+	}
+	return ComputeForChain(executionID, nil)
+}
+
+// CanonicalLeafV2 is CanonicalLeaf followed by the report's chain record,
+// in the same labelled, length-prefixed form, so the two leaf kinds can
+// never produce the same bytes for different contents.
+func CanonicalLeafV2(e *events.Event, c ChainRecord) []byte {
+	buf := CanonicalLeaf(e)
+	if buf == nil {
+		return nil
+	}
+	for _, f := range [][2]string{{"chain_prev", c.Prev}, {"chain_hash", c.Hash}, {"key_id", c.KeyID}, {"signature", c.Signature}} {
+		buf = append(buf, f[0]...)
+		buf = append(buf, ':')
+		buf = append(buf, fmt.Sprintf("%d", len(f[1]))...)
+		buf = append(buf, ':')
+		buf = append(buf, f[1]...)
+		buf = append(buf, '\n')
+	}
+	return buf
+}
+
+func compute(executionID string, evts []*events.Event, leaf func(*events.Event) []byte, algorithm string) (Digest, error) {
 	ordered := make([]*events.Event, 0, len(evts))
 	for _, e := range evts {
 		if e == nil {
@@ -263,7 +328,7 @@ func Compute(executionID string, evts []*events.Event) (Digest, error) {
 	leaves := make([][]byte, 0, len(ordered))
 	leafHex := make([]string, 0, len(ordered))
 	for _, e := range ordered {
-		lh := merkleLeafHash(CanonicalLeaf(e))
+		lh := merkleLeafHash(leaf(e))
 		leaves = append(leaves, lh)
 		leafHex = append(leafHex, hex.EncodeToString(lh))
 	}
@@ -273,7 +338,7 @@ func Compute(executionID string, evts []*events.Event) (Digest, error) {
 		Root:        hex.EncodeToString(rootFromLeafHashes(leaves)),
 		LeafCount:   len(leaves),
 		Leaves:      leafHex,
-		Algorithm:   AlgorithmV1,
+		Algorithm:   algorithm,
 	}, nil
 }
 
@@ -303,7 +368,7 @@ func Prove(d Digest, index int) (InclusionProof, error) {
 		TreeSize:  len(d.Leaves),
 		Root:      d.Root,
 		Path:      path,
-		Algorithm: AlgorithmV1,
+		Algorithm: proofAlgorithm(d),
 	}, nil
 }
 
@@ -477,4 +542,13 @@ func rootFromLeafHashes(level [][]byte) []byte {
 		level = next
 	}
 	return level[0]
+}
+
+// proofAlgorithm names the method of the digest a proof comes from; a
+// digest built before methods were recorded is the first method.
+func proofAlgorithm(d Digest) string {
+	if d.Algorithm == "" {
+		return AlgorithmV1
+	}
+	return d.Algorithm
 }

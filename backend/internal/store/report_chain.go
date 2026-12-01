@@ -10,6 +10,11 @@ const (
 	ReportChainChained   = "chained"
 	ReportChainSigned    = "signed"
 	ReportChainBroken    = "broken"
+	// ReportChainRefused: Mesedi refused every report of the run, for the
+	// reason in the detail (its signing key was revoked). Not "broken",
+	// which reads as tampering; the record is empty by Mesedi's own
+	// account (the outside review's round 4b, N11 and N12).
+	ReportChainRefused = "refused"
 )
 
 // ReportChainRow is one chained report as the server received it.

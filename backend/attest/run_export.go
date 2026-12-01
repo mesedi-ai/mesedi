@@ -125,6 +125,10 @@ func (v *RunVerification) check(name string, ok bool, format string, args ...any
 type RunKeys struct {
 	Keys       map[string]ed25519.PublicKey
 	FromReader bool
+	// RevokedAt is when the file says each key was revoked. Used only for
+	// the file's own keys: a reader who supplies a key has decided to
+	// trust it.
+	RevokedAt map[string]time.Time
 }
 
 // KeysFromRunExport reads the file's own copy of the keys.
@@ -136,6 +140,16 @@ func KeysFromRunExport(r RunExport) (RunKeys, error) {
 			return out, fmt.Errorf("key %q in the file is not a base64 Ed25519 public key", k.KeyID)
 		}
 		out.Keys[k.KeyID] = ed25519.PublicKey(raw)
+		if k.RevokedAt != "" {
+			at, parseErr := time.Parse(time.RFC3339, k.RevokedAt)
+			if parseErr != nil {
+				return out, fmt.Errorf("key %q in the file has an unreadable revocation time %q: %w", k.KeyID, k.RevokedAt, parseErr)
+			}
+			if out.RevokedAt == nil {
+				out.RevokedAt = map[string]time.Time{}
+			}
+			out.RevokedAt[k.KeyID] = at
+		}
 	}
 	return out, nil
 }
@@ -171,7 +185,18 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 		}
 	}
 
-	// 1. The anchored reports are the ones the hour anchored.
+	// Each report's chain record, as the v2 anchor covers it.
+	chainRecords := map[string]ChainRecord{}
+	for _, l := range r.ReportChain {
+		chainRecords[l.EventID] = ChainRecord{Prev: l.Prev, Hash: l.Hash, KeyID: l.KeyID, Signature: l.Signature}
+	}
+
+	// 1. The anchored reports are the ones the hour anchored. Hours from
+	// 30 November 2026 anchor each report with its chain record and
+	// signature (AlgorithmV2); earlier hours anchor the reports alone
+	// (AlgorithmV1). A digest built one way never equals one built the
+	// other way, so accepting either lets nothing through.
+	anchorMatched := false
 	switch {
 	case anchoredRoot == "":
 		v.Gaps = append(v.Gaps, "this run is not in the hourly file given, so its reports cannot be tied to an anchor")
@@ -181,7 +206,10 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 		v.check("reports match the anchor", false, "no anchored reports in the run file")
 	default:
 		d, err := Compute(r.ExecutionID, anchored)
-		if err != nil || !strings.EqualFold(d.Root, anchoredRoot) {
+		d2, err2 := ComputeV2(r.ExecutionID, anchored, chainRecords)
+		v1ok := err == nil && strings.EqualFold(d.Root, anchoredRoot)
+		v2ok := err2 == nil && strings.EqualFold(d2.Root, anchoredRoot)
+		if !v1ok && !v2ok {
 			v.Failures = append(v.Failures, "the run's anchored reports do not rebuild the digest the hour anchored, so they are not the reports that were anchored")
 			v.check("reports match the anchor", false, "rebuilt %s, anchored %s", shortHex(d.Root), shortHex(anchoredRoot))
 		} else {
@@ -195,18 +223,45 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 			if notes > 0 {
 				what += " and " + plural(notes, "note Mesedi wrote", "notes Mesedi wrote")
 			}
+			anchorMatched = true
+			if v2ok {
+				what += ", with their chain records and signatures,"
+			} else if len(r.ReportChain) > 0 {
+				v.Unverified = append(v.Unverified, "This hour was anchored before the anchor covered signatures (hours before 30 November 2026), so the anchor shows these reports but not whether they were signed.")
+			}
 			v.check("reports match the anchor", true, "%s rebuild the anchored digest %s", what, shortHex(anchoredRoot))
 		}
 	}
-	if late := len(r.Events) - len(anchored); late > 0 {
-		v.Unverified = append(v.Unverified, fmt.Sprintf("%s after this run was anchored; checked against the chain, but no anchor covers %s.", agree(late, "record arrived", "records arrived"), verb(late, "it", "them")))
+	// After-anchoring records: reports are checked against the chain;
+	// notes Mesedi wrote are outside the chain by design, so after
+	// anchoring nothing covers them (round 4, N6).
+	lateReports, lateNotes := 0, 0
+	for _, re := range r.Events {
+		if !re.AfterAnchoring {
+			continue
+		}
+		if events.IsBackendMinted(events.EventType(re.EventType)) {
+			lateNotes++
+		} else {
+			lateReports++
+		}
+	}
+	if lateReports > 0 {
+		v.Unverified = append(v.Unverified, fmt.Sprintf("%s after this run was anchored; checked against the chain, but no anchor covers %s.", agree(lateReports, "record arrived", "records arrived"), verb(lateReports, "it", "them")))
+	}
+	if lateNotes > 0 {
+		v.Unverified = append(v.Unverified, fmt.Sprintf("%s after this run was anchored; no chain or anchor covers %s, so %s Mesedi's word alone.", agree(lateNotes, "note Mesedi wrote arrived", "notes Mesedi wrote arrived"), verb(lateNotes, "it", "them"), verb(lateNotes, "it is", "they are")))
 	}
 
 	// 2 and 3. Each chain record matches its report, and each report's
 	// content matches what was sent.
 	var links []ReportChainLink
 	chained := map[string]bool{}
-	redacted, changed, unmatched, mismatched := 0, 0, 0, 0
+	changedBeforeAnchor, unvouched, unmatched, mismatched := 0, 0, 0, 0
+	afterAnchoring := map[string]bool{}
+	for _, re := range r.Events {
+		afterAnchoring[re.EventID] = re.AfterAnchoring
+	}
 	for _, l := range r.ReportChain {
 		e, ok := byID[l.EventID]
 		if !ok {
@@ -221,10 +276,14 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 		}
 		sum := sha256.Sum256(payloads[l.EventID])
 		if !strings.EqualFold(hex.EncodeToString(sum[:]), l.PayloadSHA256) {
-			if strings.Contains(string(payloads[l.EventID]), "[REDACTED:") {
-				redacted++
+			// What is stored differs from what was sent. Only the hour's
+			// anchor can say Mesedi made that change (a redaction) before
+			// the hour closed; no text in the report can, since anyone
+			// editing the file can write it (round 4, N2).
+			if anchorMatched && !afterAnchoring[l.EventID] {
+				changedBeforeAnchor++
 			} else {
-				changed++
+				unvouched++
 			}
 		}
 		links = append(links, ReportChainLink{EventID: l.EventID, Prev: l.Prev, Hash: l.Hash, Signed: l.Signature != ""})
@@ -235,13 +294,13 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 	if unmatched > 0 {
 		v.Gaps = append(v.Gaps, fmt.Sprintf("%s in the chain %s not in the run file", plural(unmatched, "report", "reports"), verb(unmatched, "is", "are")))
 	}
-	if changed > 0 {
-		v.Failures = append(v.Failures, fmt.Sprintf("%s from what was sent and %s no redaction mark", agree(changed, "report differs", "reports differ"), verb(changed, "carries", "carry")))
+	if unvouched > 0 {
+		v.Gaps = append(v.Gaps, fmt.Sprintf("the content of %s differs from what was sent, and no anchor covers %s, so it is not vouched for by the chain", plural(unvouched, "report", "reports"), verb(unvouched, "it", "them")))
 	}
-	if redacted > 0 {
-		v.Unverified = append(v.Unverified, fmt.Sprintf("%s changed by Mesedi on arrival to remove a secret ([REDACTED:...] marks); the chain covers what was sent, so the removed text cannot be shown, only that the rest matches its fingerprint.", agree(redacted, "report was", "reports were")))
+	if changedBeforeAnchor > 0 {
+		v.Unverified = append(v.Unverified, fmt.Sprintf("%s changed by Mesedi before this hour was anchored, as when a secret is redacted on arrival; the anchor covers the stored content and the chain covers what was sent, so the removed text cannot be shown.", agree(changedBeforeAnchor, "report was", "reports were")))
 	}
-	v.check("chain records match the reports", changed == 0 && mismatched == 0, "%s", plural(len(links), "chained report", "chained reports"))
+	v.check("chain records match the reports", unvouched == 0 && mismatched == 0, "%s", plural(len(links), "chained report", "chained reports"))
 
 	// 4. One unbroken path.
 	unchained := 0
@@ -275,24 +334,38 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 	// 5. Signatures.
 	signatureProblem := false
 	if cv.Signed {
-		bad, missingKey, unsigned := 0, map[string]bool{}, cv.Unsigned
+		bad, verified, signedTotal, revokedUse, missingKey, unsigned := 0, 0, 0, 0, map[string]bool{}, cv.Unsigned
 		for _, l := range r.ReportChain {
 			if l.Signature == "" || !chained[l.EventID] {
 				continue
 			}
+			signedTotal++
 			pub, ok := keys.Keys[l.KeyID]
 			if !ok {
 				missingKey[l.KeyID] = true
+				continue
+			}
+			// A key the file says was revoked before this report cannot
+			// sign it; the backend refuses such reports at ingest, so one
+			// here was added by editing the file (round 4, N7).
+			if at, revoked := keys.RevokedAt[l.KeyID]; revoked && !keys.FromReader && e0(byID[l.EventID]).Timestamp.After(at) {
+				revokedUse++
+				bad++
 				continue
 			}
 			sig, err := base64.StdEncoding.DecodeString(l.Signature)
 			msg, herr := hex.DecodeString(l.Hash)
 			if err != nil || herr != nil || !ed25519.Verify(pub, msg, sig) {
 				bad++
+			} else {
+				verified++
 			}
 		}
-		if bad > 0 {
-			v.Failures = append(v.Failures, fmt.Sprintf("%s a signature that does not verify", agree(bad, "report carries", "reports carry")))
+		if revokedUse > 0 {
+			v.Failures = append(v.Failures, fmt.Sprintf("%s signed with a key the file says was revoked before %s sent", agree(revokedUse, "report is", "reports are"), verb(revokedUse, "it was", "they were")))
+		}
+		if bad-revokedUse > 0 {
+			v.Failures = append(v.Failures, fmt.Sprintf("%s a signature that does not verify", agree(bad-revokedUse, "report carries", "reports carry")))
 		}
 		if len(missingKey) > 0 {
 			ids := make([]string, 0, len(missingKey))
@@ -329,9 +402,11 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 		}
 		ok := bad == 0 && len(missingKey) == 0 && unsigned == 0
 		signatureProblem = bad > 0 || unsigned > 0
-		if v.ChainStatus == "chained" && !signatureProblem {
-			// Signed throughout, even if a missing key left some
-			// signatures unchecked; that is a gap, reported above.
+		if v.ChainStatus == "chained" && !signatureProblem && verified > 0 {
+			// Signed throughout, and at least one signature checked. A
+			// missing key that left the rest unchecked is a gap, reported
+			// above. With none checked, nothing shows the run was signed,
+			// so it stays "chained" (round 4, N5).
 			v.ChainStatus = "signed"
 		}
 		source := "keys supplied by the reader"
@@ -339,8 +414,25 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 			source = "the keys in this file, as Mesedi holds them"
 			v.Unverified = append(v.Unverified, "Signatures were checked against the public keys in this file, which come from Mesedi. Check them against your own copy of the key with --report-key to make the check independent of Mesedi.")
 		}
-		v.check("signatures valid", ok, "checked against %s", source)
+		v.check("signatures valid", ok, "checked against %s: %d of %d verified", source, verified, signedTotal)
 		v.Unverified = append(v.Unverified, "A valid signature shows the holder of the signing key sent these reports. It does not show the reports are true: whoever holds every key can still invent reports.")
+	}
+
+	// A run that should be signed but carries no signatures. Deleting
+	// every signature leaves a well-formed chained run, so the reader's
+	// intent and Mesedi's own record must each be able to say "this run
+	// is signed" (round 4, N1).
+	if !cv.Signed && keys.FromReader && len(keys.Keys) > 0 {
+		v.Failures = append(v.Failures, "the reader supplied a signing key, but no report in this run is signed")
+	}
+
+	// Mesedi refused every report of this run, for the reason it gives
+	// (a revoked signing key, for example): the run's record is empty by
+	// Mesedi's own account, not intact.
+	if r.ReportChainStatus == "refused" {
+		v.Failures = append(v.Failures, "Mesedi refused this run's reports: "+orDefault(r.ReportChainDetail, "no reason recorded"))
+		v.Unverified = append(v.Unverified, "Nothing here judges whether the AI was right. An intact run means the record of what it did is intact, not that what it did was good.")
+		return v
 	}
 
 	// Mesedi's own verdict, compared with the checker's. A contradiction
@@ -352,7 +444,10 @@ func VerifyRunExport(r RunExport, anchoredRoot string, keys RunKeys) RunVerifica
 		ourBroken := v.ChainStatus == "broken" || signatureProblem
 		mesediChained := r.ReportChainStatus != "unchained"
 		ourChained := v.ChainStatus != "unchained"
-		if mesediBroken != ourBroken || mesediChained != ourChained {
+		mesediSigned := r.ReportChainStatus == "signed"
+		if mesediSigned && !cv.Signed {
+			v.Failures = append(v.Failures, "Mesedi recorded this run as signed, but the run file carries no signatures")
+		} else if mesediBroken != ourBroken || mesediChained != ourChained || (!mesediBroken && mesediSigned != cv.Signed) {
 			v.Failures = append(v.Failures, fmt.Sprintf("Mesedi recorded this run's chain as %q, but the run file shows %q%s",
 				r.ReportChainStatus, v.ChainStatus, map[bool]string{true: " with a signature problem", false: ""}[signatureProblem]))
 		}
@@ -381,4 +476,21 @@ func shortHex(h string) string {
 		return h
 	}
 	return h[:8] + "..." + h[len(h)-8:]
+}
+
+// e0 is the event or its zero value, so a missing report reads as having
+// no time rather than crashing the check.
+func e0(e *events.Event) events.Event {
+	if e == nil {
+		return events.Event{}
+	}
+	return *e
+}
+
+// orDefault is s, or d when s is empty.
+func orDefault(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }

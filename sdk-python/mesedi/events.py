@@ -118,7 +118,7 @@ class Execution:
     total_tokens_out: Optional[int] = None
     estimated_cost_usd: Optional[float] = None
     sdk_language: str = "python"
-    sdk_version: str = "0.10.0"
+    sdk_version: str = "0.11.0"
     crash_signature: Optional[str] = None
     #  optional per-execution tenant identifier from the
     # host SaaS application. When set, it surfaces in the

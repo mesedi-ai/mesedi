@@ -25,6 +25,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"time"
 
@@ -230,6 +231,11 @@ func (h *Handlers) applyDLPToBatch(
 				}
 				s = string(bs)
 			}
+			// Secrets the SDK already removed (from Python SDK 0.11.0 and
+			// TypeScript SDK 0.13.0, before signing) still raise the
+			// same alert: each built-in [REDACTED:rule] mark it left
+			// counts as a hit, though nothing is left to redact.
+			allHits = append(allHits, sdkRedactionHits(s)...)
 			redacted, hits := h.DLPScanner.ScanAndRedact(s)
 			if len(hits) > 0 {
 				allHits = append(allHits, hits...)
@@ -423,6 +429,29 @@ func customSeverityToDLP(s string) dlp.Severity {
 // data_leakage detector consumes. event_id is freshly generated;
 // execution_id + sequence + timestamp match the parent so the
 // dashboard can render them side-by-side in the timeline.
+// sdkRedactionMark is the mark the SDKs and this file leave where a
+// secret was: [REDACTED:<rule id>].
+var sdkRedactionMark = regexp.MustCompile(`\[REDACTED:([a-z0-9_]+)\]`)
+
+// sdkRedactionHits turns the built-in rule marks in a field into hits,
+// so a secret the SDK removed before sending is reported as if the
+// server had found it (spec/dlp_redaction_test_vectors.json). Marks naming
+// no built-in rule (a custom pattern's, or made-up text) are ignored.
+// The cost of a customer typing a mark by hand is one alert on their
+// own project; the cost of ignoring marks would be no alert at all for
+// every secret an SDK caught.
+func sdkRedactionHits(s string) []dlp.Hit {
+	var out []dlp.Hit
+	for _, m := range sdkRedactionMark.FindAllStringSubmatchIndex(s, -1) {
+		rule := dlp.RuleByID(s[m[2]:m[3]])
+		if rule == nil {
+			continue
+		}
+		out = append(out, dlp.Hit{RuleID: rule.ID, Label: rule.Label, Severity: rule.Severity, Start: m[0], End: m[1]})
+	}
+	return out
+}
+
 func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Severity) (events.Event, error) {
 	summaries := dlp.Summarize(hits)
 	payloadHits := make([]events.DLPScanResultHit, len(summaries))

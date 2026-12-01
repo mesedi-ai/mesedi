@@ -31,6 +31,8 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from mesedi._redact import redact_payload
+
 ALGORITHM = "mesedi-report-chain-v1"
 
 # Runs whose last fingerprint is remembered. A run older than this many
@@ -123,6 +125,9 @@ class ReportChainer:
         advance the run's chain. An event whose timestamp or payload
         cannot be encoded is left unchained; the backend accepts it and
         marks the run's chain as broken, which is the truth."""
+        # Secrets out first, so the fingerprint and signature cover what
+        # Mesedi stores (from 0.11.0; see _redact.py).
+        event.payload = redact_payload(event.event_type, event.payload)
         prev = self._last.get(event.execution_id) or genesis(event.execution_id)
         try:
             fp = fingerprint(

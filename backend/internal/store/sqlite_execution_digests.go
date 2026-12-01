@@ -10,6 +10,10 @@ import (
 
 func (s *SQLiteStore) digests() digestRepo { return digestRepo{db: s.db, pg: false} }
 
+func (s *SQLiteStore) ExecutionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
+	return s.digests().executionDigestAlgorithm(ctx, executionID)
+}
+
 func (s *SQLiteStore) ListExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {
 	return s.digests().listExecutionDigests(ctx, projectID, seq)
 }

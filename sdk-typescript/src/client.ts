@@ -67,7 +67,13 @@ export interface TelemetryStats {
   droppedQueueFull: number;
   /** Everything that did not reach the backend, for any reason. */
   lost: number;
-  /** True when nothing submitted so far has been lost. */
+  /**
+   * Reports Mesedi refused one by one inside an accepted submission (a
+   * signature by a revoked key, for example), counted as reports, from
+   * version 0.13.0 and a backend that names them.
+   */
+  refusedReports: number;
+  /** True when nothing submitted so far has been lost or refused. */
   complete: boolean;
 }
 
@@ -169,6 +175,7 @@ export class MesediClient {
   private deliveredCount = 0;
   private rejectedCount = 0;
   private exhaustedCount = 0;
+  private refusedReports = 0;
   private stopped = false;
   private timer: NodeJS.Timeout | null = null;
   private inflight: Promise<void> = Promise.resolve();
@@ -250,6 +257,24 @@ export class MesediClient {
    *     await mesedi.flush();
    *     if (!mesedi.stats().complete) { ...the record is incomplete }
    */
+  /**
+   * Count and warn about reports Mesedi refused in an accepted
+   * submission. Until 0.13.0 a 200 reply with refused reports was
+   * counted as delivered and nothing was said, so after a signing key
+   * was revoked every report vanished in silence (the outside review's
+   * round 4b). One warning per submission: the count and the first
+   * reason, which is what the process sending reports can act on.
+   */
+  private noteRefusedReports(body: string, description: string): void {
+    const refused = refusalsIn(body);
+    if (refused.length === 0) return;
+    this.refusedReports += refused.length;
+    const first = refused[0]!;
+    console.warn(
+      `mesedi: ${description}: Mesedi refused ${refused.length} report(s); first ${first.event_id ?? "?"}: ${first.reason ?? "no reason given"}`,
+    );
+  }
+
   stats(): TelemetryStats {
     const lost =
       this.rejectedCount + this.exhaustedCount + this.droppedCount;
@@ -259,7 +284,8 @@ export class MesediClient {
       retriesExhausted: this.exhaustedCount,
       droppedQueueFull: this.droppedCount,
       lost,
-      complete: lost === 0,
+      refusedReports: this.refusedReports,
+      complete: lost === 0 && this.refusedReports === 0,
     };
   }
 
@@ -492,6 +518,7 @@ export class MesediClient {
         });
         if (resp.status < 400) {
           this.deliveredCount++;
+          this.noteRefusedReports(resp.text, description);
           return; // success
         }
         if (resp.status === 429) {
@@ -588,4 +615,21 @@ export async function flush(timeoutMs = 5_000): Promise<boolean> {
  */
 export function stats(): TelemetryStats {
   return getClient().stats();
+}
+
+/**
+ * The reports Mesedi refused inside an accepted submission, as the
+ * backend names them. Empty for a reply without them, including every
+ * backend before batch 9, and for a body that is not JSON.
+ */
+export function refusalsIn(body: string): Array<{ event_id?: string; reason?: string }> {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== "object") return [];
+    const refused = (parsed as { refused?: unknown }).refused;
+    if (!Array.isArray(refused)) return [];
+    return refused.filter((x): x is { event_id?: string; reason?: string } => !!x && typeof x === "object");
+  } catch {
+    return [];
+  }
 }

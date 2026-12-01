@@ -239,7 +239,7 @@ func (h *Handlers) HandleGetExecutionDigest(w http.ResponseWriter, r *http.Reque
 	}
 	afterAnchoring := late[executionID]
 
-	digest, err := attest.Compute(executionID, evts)
+	digest, err := anchoredMethodDigest(r.Context(), h.Store, executionID, evts)
 	if err != nil {
 		if errors.Is(err, attest.ErrNoEvents) {
 			// 404 rather than an empty digest. An execution with no
@@ -249,6 +249,7 @@ func (h *Handlers) HandleGetExecutionDigest(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotFound, "execution has no events to digest")
 			return
 		}
+		h.Logger.Warn("execution digest failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "digest failed: "+err.Error())
 		return
 	}

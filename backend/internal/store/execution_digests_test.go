@@ -95,6 +95,28 @@ func TestInsertCheckpointWithDigestsRefusesAFoldThatDisagrees(t *testing.T) {
 	}
 }
 
+// A run's anchored digest method reads back exactly as stored, and a run
+// with no anchored digest says so, on both databases.
+func TestExecutionDigestAlgorithmReadsTheAnchoredMethod(t *testing.T) {
+	for _, c := range cascadeTargets(t) {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			cp, leaf, digests := digestChain(t, c)
+			if err := c.st.InsertCheckpointWithDigests(ctx, cp, []attest.TenantLeaf{leaf}, map[string][]ExecutionDigest{leaf.ProjectID: digests}); err != nil {
+				t.Fatal(err)
+			}
+			alg, found, err := c.st.ExecutionDigestAlgorithm(ctx, digests[1].ExecutionID)
+			if err != nil || !found || alg != attest.AlgorithmV1 {
+				t.Fatalf("anchored run: %q %v %v", alg, found, err)
+			}
+			alg, found, err = c.st.ExecutionDigestAlgorithm(ctx, "exec-never-anchored")
+			if err != nil || found || alg != "" {
+				t.Fatalf("unanchored run: %q %v %v", alg, found, err)
+			}
+		})
+	}
+}
+
 func TestStoreHistoricalDigestsRefusesAFoldThatDisagrees(t *testing.T) {
 	for _, c := range cascadeTargets(t) {
 		t.Run(c.name, func(t *testing.T) {

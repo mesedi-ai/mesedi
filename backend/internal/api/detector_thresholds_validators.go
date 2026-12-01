@@ -484,6 +484,30 @@ func init() {
 			return v, nil
 		},
 	})
+	// prompt_injection: which built-in rules scan tool answers. Broad by
+	// default (the same rules as prompts); precise needs the phrase to be
+	// aimed at the model, for agents that read ordinary web pages and
+	// documents (the outside review's round 4, finding N4).
+	registerThresholdSpec(&DetectorThresholdSpec{
+		Detector:     "prompt_injection",
+		ThresholdKey: "tool_output_precise",
+		ValueType:    "bool",
+		Description: "When true, tool and MCP answers are scanned with the " +
+			"precise injection rules, which need a phrase to be aimed at " +
+			"the model (\"ignore the previous instructions\", not \"ignore " +
+			"all whitespace\") and so raise far fewer alerts on ordinary " +
+			"pages. Default false: the broad rules, the same as prompts, " +
+			"which catch more and also alert on some ordinary text. " +
+			"Prompts are always scanned with the broad rules.",
+		Default: false,
+		Parse: func(valueJSON, _ string) (any, error) { // any: the registry's Parse signature, shared by every spec
+			v, parseErr := parseBoolJSON(valueJSON)
+			if parseErr != nil {
+				return nil, fmt.Errorf("tool_output_precise: %w", parseErr)
+			}
+			return v, nil
+		},
+	})
 	// context_overflow.G3, per-project custom model windows. Unlocks
 	// detection coverage for Ollama / fine-tuned models that aren't
 	// in the static models.ContextWindow registry. Customer overrides

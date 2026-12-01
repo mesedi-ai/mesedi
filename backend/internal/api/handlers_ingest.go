@@ -173,14 +173,15 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// First pass: validate and defaulting. Reject malformed events
 	// individually so a single bad event in a batch doesn't poison the
 	// whole transaction.
-	accepted, rejected := validateIngestBatch(batch, h.Logger)
+	accepted, refused := validateIngestBatch(batch, h.Logger)
 
 	// Report chaining and signing, before anything rewrites a payload:
 	// each chained report is fingerprinted exactly as received, and a
 	// signed run refuses unsigned or badly signed reports. See
 	// report_chain.go.
 	accepted, chainRows, chainRefused := h.prepareReportChain(r.Context(), authProjectID, accepted)
-	rejected += chainRefused
+	refused = append(refused, chainRefused...)
+	rejected := len(refused)
 
 	// +  scan + redact outbound LLM /
 	// tool payloads against the DLP rule registry (built-ins) plus
@@ -237,11 +238,17 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	reply := map[string]any{
 		"ok":       true,
 		"accepted": len(accepted),
 		"rejected": rejected,
-	})
+	}
+	// Each refused report and why. SDKs that predate this field read
+	// only the status code, so adding it breaks none of them.
+	if len(refused) > 0 {
+		reply["refused"] = refused
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 // RecordIntegritySigAfterDigest is the record_integrity signature for an

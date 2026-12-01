@@ -33,6 +33,16 @@ type stubDigestStore struct {
 	evtsErr error
 }
 
+// No run in these tests has an anchored digest or chain records yet, so
+// the endpoint builds the current method's digest.
+func (s *stubDigestStore) ExecutionDigestAlgorithm(_ context.Context, _ string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (s *stubDigestStore) ListReportChainRows(_ context.Context, _ string) ([]store.ReportChainRow, error) {
+	return nil, nil
+}
+
 func (s *stubDigestStore) GetExecution(_ context.Context, _ string) (*events.Execution, error) {
 	if s.execErr != nil {
 		return nil, s.execErr
@@ -113,9 +123,11 @@ func Test_HandleGetExecutionDigest_HappyPath(t *testing.T) {
 		t.Error("root must not be empty")
 	}
 	// The algorithm identifier is part of the published contract; a
-	// verifier reads it to know which rules to apply.
-	if body.Digest.Algorithm != attest.AlgorithmV1 {
-		t.Errorf("algorithm = %q, want %q", body.Digest.Algorithm, attest.AlgorithmV1)
+	// verifier reads it to know which rules to apply. A run whose hour
+	// is not anchored yet gets the current method, which covers each
+	// report's chain record and signature.
+	if body.Digest.Algorithm != attest.AlgorithmV2 {
+		t.Errorf("algorithm = %q, want %q", body.Digest.Algorithm, attest.AlgorithmV2)
 	}
 }
 

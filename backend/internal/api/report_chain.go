@@ -47,6 +47,7 @@ import (
 const (
 	RecordIntegritySigChainBroken      = "record_integrity:report_chain_broken"
 	RecordIntegritySigSignatureMissing = "record_integrity:report_signature_missing"
+	RecordIntegritySigReportsRefused   = "record_integrity:reports_refused"
 )
 
 var (
@@ -63,7 +64,7 @@ func (h *Handlers) prepareReportChain(
 	ctx context.Context,
 	projectID string,
 	batch []events.Event,
-) (kept []events.Event, rows []store.ReportChainRow, refused int) {
+) (kept []events.Event, rows []store.ReportChainRow, refused []ingestRefusal) {
 	signedRun := map[string]bool{}
 	signedChecked := map[string]bool{}
 	isSigned := func(execID string) bool {
@@ -76,13 +77,16 @@ func (h *Handlers) prepareReportChain(
 		return signedRun[execID]
 	}
 	keys := map[string]ed25519.PublicKey{}
+	revokedAt := map[string]string{}
 	keyFor := func(keyID string) ed25519.PublicKey {
 		if k, ok := keys[keyID]; ok {
 			return k
 		}
 		var pub ed25519.PublicKey
-		if rec, err := h.Store.GetReportSigningKey(ctx, projectID, keyID); err == nil && rec.RevokedAt == "" {
-			if raw, err := base64.StdEncoding.DecodeString(rec.PublicKey); err == nil && len(raw) == ed25519.PublicKeySize {
+		if rec, err := h.Store.GetReportSigningKey(ctx, projectID, keyID); err == nil {
+			if rec.RevokedAt != "" {
+				revokedAt[keyID] = rec.RevokedAt
+			} else if raw, err := base64.StdEncoding.DecodeString(rec.PublicKey); err == nil && len(raw) == ed25519.PublicKeySize {
 				pub = ed25519.PublicKey(raw)
 			}
 		}
@@ -90,7 +94,7 @@ func (h *Handlers) prepareReportChain(
 		return pub
 	}
 	refuse := func(e events.Event, reason string) {
-		refused++
+		refused = append(refused, ingestRefusal{EventID: e.EventID, Reason: reason})
 		h.Logger.Warn("report refused",
 			"project_id", projectID, "execution_id", e.ExecutionID,
 			"event_id", e.EventID, "reason", reason)
@@ -123,7 +127,11 @@ func (h *Handlers) prepareReportChain(
 		}
 		if e.Signature != nil {
 			if err := verifyReportSignature(e.Signature, fingerprint, keyFor); err != nil {
-				refuse(e, err.Error())
+				if at, revoked := revokedAt[e.Signature.KeyID]; revoked {
+					refuse(e, fmt.Sprintf("signing key %q was revoked at %s; reports it signs are refused", e.Signature.KeyID, at))
+				} else {
+					refuse(e, err.Error())
+				}
 				continue
 			}
 			row.KeyID, row.Signature = e.Signature.KeyID, e.Signature.Sig
@@ -234,8 +242,19 @@ func (h *Handlers) runReportChainCheck(
 		}
 	}
 
+	// Every report refused because the run's key was revoked: no report
+	// was stored, and the run's declared end names a revoked key.
+	revokedDetail := ""
+	if len(links) == 0 && unchained == 0 && row.EndKeyID != "" {
+		if rec, err := h.Store.GetReportSigningKey(r.Context(), projectID, row.EndKeyID); err == nil && rec.RevokedAt != "" {
+			revokedDetail = fmt.Sprintf("signing key %q was revoked at %s, so every report of this run was refused", row.EndKeyID, rec.RevokedAt)
+		}
+	}
+
 	status, detail, sig := store.ReportChainUnchained, "", ""
 	switch {
+	case revokedDetail != "":
+		status, detail, sig = store.ReportChainRefused, revokedDetail, RecordIntegritySigReportsRefused
 	case !v.Chained:
 	case len(v.Broken) > 0:
 		status, detail, sig = store.ReportChainBroken, strings.Join(v.Broken, "; "), RecordIntegritySigChainBroken

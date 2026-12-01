@@ -101,7 +101,7 @@ func TestRunChecksCatchEachChange(t *testing.T) {
 	}{
 		{"a report's content changed", func(r *RunExport, _ *string) {
 			r.Events[1].PayloadB64 = base64.StdEncoding.EncodeToString([]byte(`{"tool_name":"approve_refund"}`))
-		}, "differs from what was sent", ""},
+		}, "do not rebuild the digest", "not vouched for by the chain"},
 		{"a report removed", func(r *RunExport, _ *string) {
 			r.Events = append(r.Events[:1], r.Events[2:]...)
 		}, "do not rebuild the digest", "not in the run file"},
@@ -143,8 +143,9 @@ func TestRunChecksCatchEachChange(t *testing.T) {
 
 // Secret redaction on arrival changes the stored payload; the anchored
 // digest covers the stored bytes, and the chain covers what was sent, so
-// a redacted report is reported, not failed.
-func TestARedactedReportIsNotAFailure(t *testing.T) {
+// a report the anchor shows was changed before the hour closed is named,
+// not failed.
+func TestAChangeTheAnchorCoversIsNamedNotFailed(t *testing.T) {
 	r, _, priv := runFixture(t, 2, true)
 	redacted := []byte(`{"tool_name":"t1","token":"[REDACTED:aws_key]"}`)
 	r.Events[0].PayloadB64 = base64.StdEncoding.EncodeToString(redacted)
@@ -156,7 +157,7 @@ func TestARedactedReportIsNotAFailure(t *testing.T) {
 	}
 	d, _ := Compute(r.ExecutionID, anchored)
 	v := VerifyRunExport(r, d.Root, readerKeys(priv))
-	if len(v.Failures) != 0 || !has(v.Unverified, "changed by Mesedi on arrival to remove a secret") {
+	if len(v.Failures)+len(v.Gaps) != 0 || !has(v.Unverified, "changed by Mesedi before this hour was anchored") {
 		t.Fatalf("failures %v, unverified %v", v.Failures, v.Unverified)
 	}
 }

@@ -66,6 +66,10 @@ type ExecutionDigestStore interface {
 	// ListExecutionDigests returns one project's digests for one
 	// checkpoint, in fold order.
 	ListExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error)
+	// ExecutionDigestAlgorithm returns the method the anchored digest of
+	// one execution was built with; found is false before its hour is
+	// anchored. A digest a reader asks for must be built the same way.
+	ExecutionDigestAlgorithm(ctx context.Context, executionID string) (algorithm string, found bool, err error)
 
 	// ListLeavesMissingDigests returns up to limit leaves with neither
 	// stored digests nor a recorded history gap, oldest first.
@@ -194,6 +198,21 @@ func insertExecutionDigestsTx(ctx context.Context, tx *sql.Tx, insert string,
 		}
 	}
 	return nil
+}
+
+func (r digestRepo) executionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
+	var alg string
+	err := r.db.QueryRowContext(ctx, r.q(`
+		SELECT algorithm FROM execution_digests
+		 WHERE execution_id = ?
+		 ORDER BY checkpoint_seq LIMIT 1`), executionID).Scan(&alg)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("execution digest algorithm for %s: %w", executionID, err)
+	}
+	return alg, true, nil
 }
 
 func (r digestRepo) listExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {

@@ -14,6 +14,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -179,5 +182,56 @@ func Test_applyDLPToBatch_MCPCallIsScannedAndRedacted(t *testing.T) {
 	}
 	if sibling == nil || sibling.ScanLayer != "mcp_call" || sibling.ParentEventType != string(events.EventTypeMCPCall) {
 		t.Fatalf("scan result for the MCP call = %+v; want one with scan layer mcp_call", sibling)
+	}
+}
+
+// From 30 November 2026 the SDKs remove secrets before signing. A report
+// that arrives already redacted must raise the same alert, and must not
+// be rewritten, or its fingerprint would no longer match.
+func Test_applyDLPToBatch_SDKRedactedSecretStillAlertsAndIsLeftAsSent(t *testing.T) {
+	scanner, err := dlp.NewScanner(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{Logger: quietLogger(), Store: &stubDLPStore{}, DLPScanner: scanner}
+	sent := makeLLMCallEvent("[REDACTED:aws_access_key] and [REDACTED:custom-p1] and [REDACTED:made_up]")
+	original := append([]byte(nil), sent.Payload...)
+
+	out, _ := h.applyDLPToBatch(context.Background(), "proj_test", []events.Event{sent})
+
+	if len(out) != 2 || out[1].EventType != events.EventTypeDLPScanResult {
+		t.Fatalf("want the report and one dlp_scan_result; got %v", eventTypes(out))
+	}
+	if string(out[0].Payload) != string(original) {
+		t.Errorf("an already-redacted report was rewritten:\n%s\n%s", original, out[0].Payload)
+	}
+	var p events.DLPScanResultPayload
+	if err := json.Unmarshal(out[1].Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.HitCount != 1 || p.HighestSeverity != string(dlp.SeverityCritical) || p.Hits[0].RuleID != "aws_access_key" {
+		t.Errorf("scan result %+v; want one critical aws_access_key hit, custom and unknown marks ignored", p)
+	}
+}
+
+// The SDKs scan the same fields as ingest; spec/dlp_redaction_test_vectors.json
+// says which, and this test holds the backend to it.
+func TestIngestScansTheFieldsTheSharedSpecNames(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "dlp_redaction_test_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Fields map[string][]string `json:"fields"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for typ, keys := range scanFieldKeys {
+		got[string(typ)] = keys
+	}
+	if !reflect.DeepEqual(got, spec.Fields) {
+		t.Fatalf("ingest scans %v; the shared spec says %v", got, spec.Fields)
 	}
 }

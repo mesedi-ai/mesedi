@@ -71,7 +71,8 @@ func TestEffectAliasingEndToEnd(t *testing.T) {
 // The declaration is the customer's to send, so ingest must accept it.
 func TestEffectDeclarationIsACustomerEvent(t *testing.T) {
 	logger, _ := capturingLogger()
-	accepted, rejected := validateIngestBatch([]events.Event{okEvent("d", events.EventTypeEffectDeclaration)}, logger)
+	accepted, refusals := validateIngestBatch([]events.Event{okEvent("d", events.EventTypeEffectDeclaration)}, logger)
+	rejected := len(refusals)
 	if rejected != 0 || len(accepted) != 1 {
 		t.Fatalf("an effect declaration was refused at ingest (%d rejected)", rejected)
 	}

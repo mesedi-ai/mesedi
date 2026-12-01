@@ -58,6 +58,9 @@ func Test_DetectorThresholds_RegistryHasExpectedDetectors(t *testing.T) {
 		"pricing:custom_model_pricing",
 		// Tool and MCP output injection scan, on by default.
 		"prompt_injection:scan_tool_output",
+		// The precise rules for tool answers, off by default
+		// (round 4, N4).
+		"prompt_injection:tool_output_precise",
 	}
 	for _, key := range want {
 		if _, ok := detectorThresholdRegistry[key]; !ok {

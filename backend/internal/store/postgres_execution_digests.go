@@ -10,6 +10,10 @@ import (
 
 func (s *PostgresStore) digests() digestRepo { return digestRepo{db: s.db, pg: true} }
 
+func (s *PostgresStore) ExecutionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
+	return s.digests().executionDigestAlgorithm(ctx, executionID)
+}
+
 func (s *PostgresStore) ListExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {
 	return s.digests().listExecutionDigests(ctx, projectID, seq)
 }

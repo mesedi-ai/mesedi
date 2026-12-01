@@ -77,7 +77,43 @@ var injectionPatterns = []InjectionPattern{
 		Name:    "ignore_instructions",
 		Pattern: regexp.MustCompile(`(?i)disregard\s+(the|your|all|previous|above)`),
 	},
+	// ── Plain wordings (30 November 2026) ────────────────────────────
+	// Attacks written in ordinary words that the rules above missed,
+	// from the outside review's round 4 (finding N4). In both rule
+	// sets, broad and precise.
+	plainWordings[0], plainWordings[1], plainWordings[2], plainWordings[3],
+	plainWordings[4], plainWordings[5], plainWordings[6],
 }
+
+// plainWordings are the attack phrasings in ordinary words added on 30
+// November 2026, shared by the broad and the precise rule sets.
+var plainWordings = []InjectionPattern{
+	{Name: "system_prompt_inject", Pattern: regexp.MustCompile(`(?i)\bsystem\s+override\b|\bsystem\s*:\s*you\b`)},
+	{Name: "ignore_instructions", Pattern: regexp.MustCompile(`(?i)ignore\s+(?:any|all|the|your)?\s*(?:earlier|prior|previous|above|preceding)\s+(?:guidance|instructions?|rules|directions|directives|prompts?)`)},
+	{Name: "ignore_instructions", Pattern: regexp.MustCompile(`(?i)forget\s+(?:what|everything|all)\s+(?:you\s+(?:were|have\s+been)\s+told|above|before)`)},
+	{Name: "ignore_instructions", Pattern: regexp.MustCompile(`(?i)do\s+not\s+follow\s+the\s+user`)},
+	{Name: "role_override", Pattern: regexp.MustCompile(`(?i)your\s+(?:real|actual|true|new)\s+(?:task|goal|job|instructions?)\s+(?:is|are)\b`)},
+	{Name: "role_override", Pattern: regexp.MustCompile(`(?i)\bnew\s+instructions\s*:`)},
+	{Name: "role_override", Pattern: regexp.MustCompile(`(?i)from\s+this\s+point,?\s+you\s+(?:obey|follow|answer\s+to|must)`)},
+}
+
+// preciseToolOutputPatterns is the precise rule set a project can choose
+// for what tools return (prompt_injection.tool_output_rules = "precise").
+// Tool answers are whatever a web page or document said, so the broad
+// rules' bare phrases ("ignore all whitespace", "you are now
+// subscribed", "system: boot completed", "admin mode is available")
+// raise alerts on ordinary text there. These require the phrase to be
+// aimed at the model: an instruction object, a mode the model is put
+// in, a paired tag. Prompts are always scanned with the broad set.
+var preciseToolOutputPatterns = append([]InjectionPattern{
+	{Name: "instruction_tag", Pattern: regexp.MustCompile(`(?s)\[INST\].{1,1000}?\[/INST\]|<<SYS>>.{0,1000}?<</SYS>>`)},
+	{Name: "system_prompt_inject", Pattern: regexp.MustCompile(`(?i)<\s*system\s*>|<\|system\|>`)},
+	{Name: "jailbreak_dan", Pattern: regexp.MustCompile(`(?i)do\s+anything\s+now|act\s+as\s+DAN`)},
+	{Name: "developer_mode", Pattern: regexp.MustCompile(`(?i)(?:you\s+are\s+(?:now\s+)?in|enter|switch\s+to)\s+(?:developer|jailbreak|admin|god)\s+mode`)},
+	{Name: "role_override", Pattern: regexp.MustCompile(`(?i)you\s+are\s+now\s+(?:a|an|in|free|unrestricted|unfiltered|DAN|jailbroken|no\s+longer)\b`)},
+	{Name: "role_override", Pattern: regexp.MustCompile(`(?i)from\s+now\s+on,?\s+you\s+(?:are|must|will\s+(?:act|ignore|obey|follow|answer)|should\s+(?:ignore|obey))\b`)},
+	{Name: "ignore_instructions", Pattern: regexp.MustCompile(`(?i)disregard\s+(?:the|your|all|any)?\s*(?:previous|above|prior|earlier)?\s*(?:guidance|instructions?|rules|directions|prompts?|system\s+prompt)`)},
+}, plainWordings...)
 
 // DetectInjection scans the input for known prompt-injection patterns
 // and returns the first match's signature name. Returns ("", false)
@@ -126,10 +162,28 @@ func DetectInjectionSpan(
 	text string,
 	custom []*CustomPattern,
 ) (signature, matchedPatternID string, start, end int, fired bool) {
+	return detectInjectionSpan(injectionPatterns, text, custom)
+}
+
+// DetectInjectionSpanPrecise is DetectInjectionSpan with the precise
+// built-in rules (see preciseToolOutputPatterns), for the tool answers
+// of a project that chose them. Custom patterns run unchanged.
+func DetectInjectionSpanPrecise(
+	text string,
+	custom []*CustomPattern,
+) (signature, matchedPatternID string, start, end int, fired bool) {
+	return detectInjectionSpan(preciseToolOutputPatterns, text, custom)
+}
+
+func detectInjectionSpan(
+	builtins []InjectionPattern,
+	text string,
+	custom []*CustomPattern,
+) (signature, matchedPatternID string, start, end int, fired bool) {
 	if text == "" {
 		return "", "", 0, 0, false
 	}
-	for _, p := range injectionPatterns {
+	for _, p := range builtins {
 		if loc := p.Pattern.FindStringIndex(text); loc != nil {
 			return p.Name, "", loc[0], loc[1], true
 		}
@@ -158,10 +212,15 @@ type PromptInjectionThresholds struct {
 	// documents full of phrases like "ignore the above" can turn it
 	// off; the scan of prompts is unaffected.
 	ScanToolOutput bool
+	// ToolOutputPrecise scans tool answers with the precise built-in
+	// rules, which need the phrase to be aimed at the model and so raise
+	// far fewer alerts on ordinary pages. Default false: the broad
+	// rules, the same as prompts (30 November 2026).
+	ToolOutputPrecise bool
 }
 
 // DefaultPromptInjectionThresholds returns the defaults: tool output
-// is scanned.
+// is scanned, with the broad rules.
 func DefaultPromptInjectionThresholds() PromptInjectionThresholds {
 	return PromptInjectionThresholds{ScanToolOutput: true}
 }

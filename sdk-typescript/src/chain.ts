@@ -25,6 +25,7 @@
 import { createHash, createPrivateKey, sign as cryptoSign } from "node:crypto";
 
 import type { Event } from "./events.js";
+import { redactPayload } from "./redact.js";
 
 export const REPORT_CHAIN_ALGORITHM = "mesedi-report-chain-v1";
 
@@ -133,6 +134,9 @@ export class ReportChainer {
    * backend accepts it and marks the run's chain broken, the truth.
    */
   async chain(event: Event): Promise<void> {
+    // Secrets out first, so the fingerprint and signature cover what
+    // Mesedi stores (from 0.13.0; see redact.ts).
+    event.payload = redactPayload(event.event_type, event.payload);
     const prev = this.last.get(event.execution_id) ?? reportChainGenesis(event.execution_id);
     let fp: string;
     try {

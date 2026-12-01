@@ -30,6 +30,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -81,7 +83,8 @@ func (h *Handlers) scanToolOutputForInjection(
 	if !batchHasToolCalls(batch) {
 		return batch, nil
 	}
-	if !h.toolOutputScanEnabled(ctx, projectID) {
+	enabled, precise := h.toolOutputScanSettings(ctx, projectID)
+	if !enabled {
 		return batch, nil
 	}
 	custom, _ := h.loadCustomPatternsForDetector(ctx, projectID, "prompt_injection")
@@ -91,7 +94,7 @@ func (h *Handlers) scanToolOutputForInjection(
 	for i := range batch {
 		evt := batch[i]
 		out = append(out, evt)
-		finding, ok := findInjectionInToolEvent(evt, custom)
+		finding, ok := findInjectionInToolEventWith(evt, custom, precise)
 		if !ok {
 			continue
 		}
@@ -120,20 +123,22 @@ func batchHasToolCalls(batch []events.Event) bool {
 	return false
 }
 
-// toolOutputScanEnabled reads the one setting this pass needs, rather
-// than every detector's, because it runs on every ingest batch. A
-// read or parse failure keeps the default (on): failing open here
-// would silently stop a security check.
-func (h *Handlers) toolOutputScanEnabled(ctx context.Context, projectID string) bool {
-	enabled := detectors.DefaultPromptInjectionThresholds().ScanToolOutput
+// toolOutputScanSettings reads the two settings this pass needs, rather
+// than every detector's, because it runs on every ingest batch: whether
+// to scan, and with the precise rules. A read or parse failure keeps
+// the defaults (scan, broad rules): failing open here would silently
+// stop a security check or narrow it.
+func (h *Handlers) toolOutputScanSettings(ctx context.Context, projectID string) (enabled, precise bool) {
+	def := detectors.DefaultPromptInjectionThresholds()
+	enabled, precise = def.ScanToolOutput, def.ToolOutputPrecise
 	rows, err := h.Store.ListProjectDetectorThresholds(ctx, projectID, "prompt_injection")
 	if err != nil {
 		h.Logger.Warn("tool output injection: setting read failed; scanning",
 			"project_id", projectID, "error", err.Error())
-		return enabled
+		return enabled, precise
 	}
 	for _, row := range rows {
-		if row.ThresholdKey != "scan_tool_output" {
+		if row.ThresholdKey != "scan_tool_output" && row.ThresholdKey != "tool_output_precise" {
 			continue
 		}
 		spec, ok := LookupDetectorThresholdSpec("prompt_injection", row.ThresholdKey)
@@ -147,10 +152,14 @@ func (h *Handlers) toolOutputScanEnabled(ctx context.Context, projectID string) 
 			continue
 		}
 		if b, ok := v.(bool); ok {
-			enabled = b
+			if row.ThresholdKey == "scan_tool_output" {
+				enabled = b
+			} else {
+				precise = b
+			}
 		}
 	}
-	return enabled
+	return enabled, precise
 }
 
 type toolInjectionFinding struct {
@@ -161,12 +170,27 @@ type toolInjectionFinding struct {
 	excerpt   string
 }
 
-// findInjectionInToolEvent scans one tool_call or mcp_call. The first
-// field in toolOutputScanFields order with a match wins.
+// findInjectionInToolEvent scans one tool_call or mcp_call with the
+// broad rules. The first field in toolOutputScanFields order with a
+// match wins.
 func findInjectionInToolEvent(
 	evt events.Event,
 	custom []*detectors.CustomPattern,
 ) (toolInjectionFinding, bool) {
+	return findInjectionInToolEventWith(evt, custom, false)
+}
+
+// findInjectionInToolEventWith is findInjectionInToolEvent with the rule
+// set the project chose: precise when true.
+func findInjectionInToolEventWith(
+	evt events.Event,
+	custom []*detectors.CustomPattern,
+	precise bool,
+) (toolInjectionFinding, bool) {
+	detect := detectors.DetectInjectionSpan
+	if precise {
+		detect = detectors.DetectInjectionSpanPrecise
+	}
 	if evt.EventType != events.EventTypeToolCall && evt.EventType != events.EventTypeMCPCall {
 		return toolInjectionFinding{}, false
 	}
@@ -179,7 +203,7 @@ func findInjectionInToolEvent(
 	}
 	for _, f := range toolOutputScanFields {
 		text := fieldText(pm[f.key])
-		sig, pid, start, end, fired := detectors.DetectInjectionSpan(text, custom)
+		sig, pid, start, end, fired := detect(text, custom)
 		if !fired {
 			continue
 		}
@@ -195,19 +219,53 @@ func findInjectionInToolEvent(
 }
 
 // fieldText turns a payload value into the text the model would have
-// read: strings as they are, structured values as their JSON.
+// read. A string is scanned as it is. A structured value (every MCP
+// answer is an object) is scanned as its words: each key and each string
+// inside it, one per line, in a fixed order. Until 30 November 2026 it
+// was scanned as re-encoded JSON, in which "<" becomes \u003c and a line
+// break becomes the two characters \n, so "<system>" and any rule that
+// spans a line never matched inside an MCP answer (the outside review's
+// round 4, finding N3).
 func fieldText(v any) string { // any: a decoded JSON value of whatever shape the payload held
+	if s, ok := v.(string); ok {
+		return s
+	}
+	var b strings.Builder
+	appendTextLeaves(&b, v)
+	return b.String()
+}
+
+// fieldTextLimit caps the text gathered from one structured value, so a
+// huge answer costs a bounded scan. Matches past the cap are not seen;
+// a planted instruction is short and an answer that size is not usual.
+const fieldTextLimit = 1 << 20
+
+// appendTextLeaves writes the keys and strings of a decoded JSON value,
+// one per line. Map keys are sorted so the same answer always gives the
+// same text, and the same excerpt, whatever order Go visits them in.
+func appendTextLeaves(b *strings.Builder, v any) { // any: a decoded JSON value
+	if b.Len() >= fieldTextLimit {
+		return
+	}
 	switch t := v.(type) {
-	case nil:
-		return ""
 	case string:
-		return t
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return ""
+		b.WriteString(t)
+		b.WriteByte('\n')
+	case []any: // any: the elements of a decoded JSON array
+		for _, x := range t {
+			appendTextLeaves(b, x)
 		}
-		return string(b)
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString(k)
+			b.WriteByte('\n')
+			appendTextLeaves(b, t[k])
+		}
 	}
 }
 

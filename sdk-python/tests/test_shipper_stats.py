@@ -112,3 +112,57 @@ def test_stats_is_a_frozen_snapshot():
     assert not st.complete
     with pytest.raises(Exception):
         st.delivered = 99  # type: ignore[misc]
+
+
+def test_reports_refused_inside_an_accepted_batch_are_counted_and_named(caplog):
+    """The outside review's round 4b: after a signing key is revoked the
+    backend answers 200 and refuses each report. The SDK must say so."""
+
+    def refuse_inside(request):
+        return httpx.Response(200, json={
+            "ok": True, "accepted": 0, "rejected": 1,
+            "refused": [{"event_id": "evt-stats-test-1",
+                         "reason": 'signing key "team-1" was revoked at 2026-11-18T10:00:00Z; reports it signs are refused'}],
+        })
+
+    s = _shipper_with(refuse_inside)
+    with caplog.at_level("WARNING", logger="mesedi.shipper"):
+        s.submit_event(_event())
+        assert s.flush(timeout=5.0)
+    st = s.stats()
+    assert st.refused_reports == 1
+    assert not st.complete, "a refused report is not a complete record"
+    assert any("refused 1 report(s)" in m and "was revoked" in m for m in caplog.messages), caplog.messages
+    s.shutdown()
+
+
+def test_a_reply_without_refusals_changes_nothing():
+    """Older backends and clean batches: no refused list, nothing counted."""
+
+    def ok(request):
+        return httpx.Response(200, json={"ok": True, "accepted": 1, "rejected": 0})
+
+    s = _shipper_with(ok)
+    s.submit_event(_event())
+    assert s.flush(timeout=5.0)
+    st = s.stats()
+    assert st.refused_reports == 0 and st.complete
+    s.shutdown()
+
+
+def test_note_refused_reports_counts_and_warns_once_per_reply(caplog):
+    """_note_refused_reports on its own: a reply naming two refused
+    reports adds two and logs one line with the first reason."""
+
+    class Reply:
+        def json(self):
+            return {"refused": [{"event_id": "a", "reason": "first reason"},
+                                {"event_id": "b", "reason": "second reason"}]}
+
+    s = _shipper_with(lambda request: httpx.Response(200, json={"ok": True}))
+    with caplog.at_level("WARNING", logger="mesedi.shipper"):
+        s._note_refused_reports(Reply(), "events batch")
+    assert s.stats().refused_reports == 2
+    lines = [m for m in caplog.messages if "refused 2 report(s)" in m]
+    assert len(lines) == 1 and "first reason" in lines[0] and "second reason" not in lines[0]
+    s.shutdown()

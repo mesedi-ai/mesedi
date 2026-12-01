@@ -48,8 +48,10 @@ import (
 // and signing added nine methods (migration 067), deliberate. 301 the
 // same day: ListReportChainStatuses for the hourly export, deliberate.
 // 302 the same day: ListLLMCallCostsInRange for the daily spend report
-// the self-run spend check reads, deliberate.
-const StoreMethodCount = 302
+// the self-run spend check reads, deliberate. 303 since 2026-11-30:
+// ExecutionDigestAlgorithm, so a run's digest is rebuilt with the method
+// its hour was anchored with, deliberate.
+const StoreMethodCount = 303
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()

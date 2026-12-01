@@ -150,7 +150,7 @@ func (c *chainHarness) complete() (status, detail string, sigs []string) {
 	}
 	groups, _ := c.st.ListFailureGroups(context.Background(), c.project, store.ListFailureGroupsOpts{Limit: 50})
 	for _, g := range groups {
-		if g.FailureClass == store.FailureClassRecordIntegrity && strings.Contains(g.Signature, "report_") {
+		if g.FailureClass == store.FailureClassRecordIntegrity && strings.Contains(g.Signature, "record_integrity:report") {
 			sigs = append(sigs, g.Signature)
 		}
 	}
@@ -357,9 +357,14 @@ func TestRunExportOfASignedRunVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := attest.Compute(c.exec, covered)
+	// Anchored the way the hourly build anchors a new hour: with each
+	// report's chain record and signature.
+	d, err := anchoredMethodDigest(context.Background(), c.st, c.exec, covered)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.Algorithm != attest.AlgorithmV2 {
+		t.Fatalf("a new hour is anchored with %q", d.Algorithm)
 	}
 
 	req := httptest.NewRequest("GET", "/executions/"+c.exec+"/export", nil)
@@ -381,10 +386,30 @@ func TestRunExportOfASignedRunVerifies(t *testing.T) {
 	}
 	redactionNoted := false
 	for _, u := range v.Unverified {
-		redactionNoted = redactionNoted || strings.Contains(u, "to remove a secret")
+		redactionNoted = redactionNoted || strings.Contains(u, "changed by Mesedi before this hour was anchored")
 	}
 	if !redactionNoted {
 		t.Errorf("the redacted report is not reported: %v", v.Unverified)
+	}
+
+	// The outside review's round 4b: the backend's own export of this
+	// signed run with every signature and key id removed. With the hour
+	// anchored over the signatures, it fails even for a reader who holds
+	// no key and a file that no longer says it was signed.
+	stripped := run
+	stripped.ReportChain = append([]attest.RunExportLink(nil), run.ReportChain...)
+	for i := range stripped.ReportChain {
+		stripped.ReportChain[i].Signature, stripped.ReportChain[i].KeyID = "", ""
+	}
+	if run.ReportChainEnd != nil {
+		end := *run.ReportChainEnd
+		end.Signature, end.KeyID = "", ""
+		stripped.ReportChainEnd = &end
+	}
+	stripped.ReportChainStatus, stripped.SigningKeys = "chained", nil
+	sv := attest.VerifyRunExport(stripped, d.Root, attest.RunKeys{})
+	if len(sv.Failures) == 0 {
+		t.Fatalf("a stripped signed run passes: status %s, gaps %v", sv.ChainStatus, sv.Gaps)
 	}
 
 	// Another project cannot read it.
@@ -449,5 +474,76 @@ func TestASignedRunNeedsASignedEnd(t *testing.T) {
 	if status != store.ReportChainBroken || len(sigs) != 1 || sigs[0] != RecordIntegritySigSignatureMissing ||
 		!strings.Contains(detail, "declared end is unsigned") {
 		t.Fatalf("status %q (%s), signals %v", status, detail, sigs)
+	}
+}
+
+// ingestReply posts a batch and returns the reasons ingest gave for each
+// report it refused.
+func (c *chainHarness) ingestReply(batch ...events.Event) []ingestRefusal {
+	c.t.Helper()
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(batch); err != nil {
+		c.t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/events", &body)
+	req = req.WithContext(context.WithValue(req.Context(), ctxKeyProjectID, c.project))
+	rec := httptest.NewRecorder()
+	c.h.HandleIngestEvents(rec, req)
+	if rec.Code != 200 {
+		c.t.Fatalf("ingest returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Rejected int             `json:"rejected"`
+		Refused  []ingestRefusal `json:"refused"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		c.t.Fatal(err)
+	}
+	if resp.Rejected != len(resp.Refused) {
+		c.t.Fatalf("rejected %d but %d reasons", resp.Rejected, len(resp.Refused))
+	}
+	return resp.Refused
+}
+
+// The outside review's round 4b (N11, N12): after an admin revokes a key,
+// the reporting process is told why each report is refused, and the run
+// is recorded as refused for that reason, not as broken.
+func TestARunSignedWithARevokedKeyIsToldAndRecordedAsRefused(t *testing.T) {
+	c := newChainHarness(t)
+	c.registerKey()
+	if err := c.st.RevokeReportSigningKey(context.Background(), c.project, "harness-1"); err != nil {
+		t.Fatal(err)
+	}
+	refused := c.ingestReply(c.next(`{"tool_name":"a"}`, true), c.next(`{"tool_name":"b"}`, true))
+	if len(refused) != 2 {
+		t.Fatalf("refused %+v, want both reports", refused)
+	}
+	for _, r := range refused {
+		if !strings.HasPrefix(r.EventID, c.exec) || !strings.Contains(r.Reason, `signing key "harness-1" was revoked at`) {
+			t.Errorf("refusal %+v does not say the key was revoked", r)
+		}
+	}
+	status, detail, sigs := c.complete()
+	if status != store.ReportChainRefused || !strings.Contains(detail, "every report of this run was refused") {
+		t.Fatalf("status %q (%s), want refused", status, detail)
+	}
+	if len(sigs) != 1 || sigs[0] != RecordIntegritySigReportsRefused {
+		t.Errorf("signatures %v", sigs)
+	}
+}
+
+// Ingest names the reason for every kind of refusal, not only signing.
+func TestEveryRefusalHasAReason(t *testing.T) {
+	c := newChainHarness(t)
+	bad := c.next(`{"tool_name":"a"}`, false)
+	bad.EventType = events.EventTypeInjectionScanResult
+	missing := c.next(`{"tool_name":"b"}`, false)
+	missing.ExecutionID = ""
+	refused := c.ingestReply(bad, missing)
+	if len(refused) != 2 || !strings.Contains(refused[0].Reason, "written by Mesedi itself") ||
+		!strings.Contains(refused[1].Reason, "are required") {
+		t.Fatalf("refused %+v", refused)
 	}
 }

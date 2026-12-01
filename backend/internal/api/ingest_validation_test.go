@@ -36,11 +36,12 @@ func okEvent(id string, t events.EventType) events.Event {
 
 func TestIngestRejectsBackendMintedTypesFromCustomers(t *testing.T) {
 	logger, logs := capturingLogger()
-	accepted, rejected := validateIngestBatch([]events.Event{
+	accepted, refusals := validateIngestBatch([]events.Event{
 		okEvent("e1", events.EventTypeLLMCall),
 		okEvent("forged", events.EventTypeDLPScanResult),
 		okEvent("e2", events.EventTypeToolCall),
 	}, logger)
+	rejected := len(refusals)
 
 	if rejected != 1 {
 		t.Fatalf("rejected = %d, want 1: a customer submitted a dlp_scan_result, "+
@@ -75,9 +76,10 @@ func TestIngestRejectsEventsThatCannotBeStored(t *testing.T) {
 	noType := okEvent("e-notype", events.EventTypeLLMCall)
 	noType.EventType = ""
 
-	accepted, rejected := validateIngestBatch(
+	accepted, refusals := validateIngestBatch(
 		[]events.Event{noID, noExec, noType, big, okEvent("good", events.EventTypeToolCall)},
 		logger)
+	rejected := len(refusals)
 
 	if rejected != 4 {
 		t.Errorf("rejected = %d, want 4", rejected)
@@ -98,7 +100,8 @@ func TestOneBadEventDoesNotPoisonTheBatch(t *testing.T) {
 	}
 	batch = append(batch, okEvent("", events.EventTypeLLMCall)) // malformed, last
 
-	accepted, rejected := validateIngestBatch(batch, logger)
+	accepted, refusals := validateIngestBatch(batch, logger)
+	rejected := len(refusals)
 	if len(accepted) != 9 || rejected != 1 {
 		t.Errorf("accepted %d and rejected %d; one malformed event took others with "+
 			"it", len(accepted), rejected)
@@ -113,7 +116,8 @@ func TestIngestDefaultsOnlyAMissingTimestamp(t *testing.T) {
 	missing := okEvent("no-ts", events.EventTypeLLMCall)
 	missing.Timestamp = time.Time{}
 
-	accepted, rejected := validateIngestBatch([]events.Event{supplied, missing}, logger)
+	accepted, refusals := validateIngestBatch([]events.Event{supplied, missing}, logger)
+	rejected := len(refusals)
 	if rejected != 0 || len(accepted) != 2 {
 		t.Fatalf("accepted %d, rejected %d, want 2 and 0", len(accepted), rejected)
 	}
@@ -128,7 +132,8 @@ func TestIngestDefaultsOnlyAMissingTimestamp(t *testing.T) {
 
 func TestValidateIngestBatchHandlesAnEmptyBatch(t *testing.T) {
 	logger, _ := capturingLogger()
-	accepted, rejected := validateIngestBatch(nil, logger)
+	accepted, refusals := validateIngestBatch(nil, logger)
+	rejected := len(refusals)
 	if len(accepted) != 0 || rejected != 0 {
 		t.Errorf("empty batch produced %d accepted / %d rejected", len(accepted), rejected)
 	}

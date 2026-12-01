@@ -19,7 +19,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MesediClient } from "./client.js";
+import { MesediClient, refusalsIn } from "./client.js";
 import type { Event } from "./events.js";
 
 let server: Server | null = null;
@@ -94,6 +94,32 @@ describe("TelemetryStats", () => {
     const st = c.stats();
     expect(st.rejected).toBeGreaterThanOrEqual(1);
     expect(st.complete).toBe(false);
+  });
+
+  it("counts and names reports refused inside an accepted batch", async () => {
+    // The outside review's round 4b: after a signing key is revoked the
+    // backend answers 200 and refuses each report.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const c = makeClient(
+      await answerWith(200, JSON.stringify({
+        ok: true, accepted: 0, rejected: 1,
+        refused: [{ event_id: "evt-1", reason: 'signing key "team-1" was revoked at 2026-11-18T10:00:00Z; reports it signs are refused' }],
+      })),
+    );
+    c.submitEvent(fixtureEvent());
+    expect(await c.flush(2000)).toBe(true);
+    const st = c.stats();
+    expect(st.refusedReports).toBe(1);
+    expect(st.complete).toBe(false);
+    expect(warn.mock.calls.some((args) => String(args[0]).includes("refused 1 report(s)") && String(args[0]).includes("was revoked"))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("reads refusals only from a well-formed reply", () => {
+    expect(refusalsIn("not json")).toEqual([]);
+    expect(refusalsIn(JSON.stringify({ ok: true }))).toEqual([]);
+    expect(refusalsIn(JSON.stringify({ refused: "x" }))).toEqual([]);
+    expect(refusalsIn(JSON.stringify({ refused: [{ event_id: "a", reason: "r" }, 3] }))).toEqual([{ event_id: "a", reason: "r" }]);
   });
 
   it("keeps retry exhaustion separate from rejection", async () => {

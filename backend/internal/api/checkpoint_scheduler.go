@@ -457,7 +457,7 @@ func (s *CheckpointScheduler) projectIntervalRoot(
 	if err != nil {
 		return "", nil, fmt.Errorf("list sealed executions for %s: %w", projectID, err)
 	}
-	return s.digestFold(ctx, projectID, ids)
+	return s.digestFold(ctx, projectID, ids, true)
 }
 
 // digestFold digests each execution in fold order and returns the
@@ -468,8 +468,13 @@ func (s *CheckpointScheduler) projectIntervalRoot(
 // honest no-events digest rather than stalling the chain (2026-09-04).
 // ListDigestEventsForExecution, not ListEventsForExecution: events that
 // arrived after a digest was stored are outside the anchored record.
+//
+// coverSignatures picks the method: true for every new hour, so the
+// anchor covers each report's chain record and signature (AlgorithmV2,
+// from 30 November 2026); false only to rebuild history anchored with
+// the first method.
 func (s *CheckpointScheduler) digestFold(
-	ctx context.Context, projectID string, ids []string,
+	ctx context.Context, projectID string, ids []string, coverSignatures bool,
 ) (string, []store.ExecutionDigest, error) {
 	if len(ids) == 0 {
 		return "", nil, nil
@@ -481,7 +486,16 @@ func (s *CheckpointScheduler) digestFold(
 		if err != nil {
 			return "", nil, fmt.Errorf("events for %s: %w", execID, err)
 		}
-		d, err := attest.ComputeForChain(execID, evts)
+		var d attest.Digest
+		if coverSignatures {
+			chain, cerr := chainRecordsForDigest(ctx, s.Store, execID)
+			if cerr != nil {
+				return "", nil, fmt.Errorf("chain records for %s: %w", execID, cerr)
+			}
+			d, err = attest.ComputeForChainV2(execID, evts, chain)
+		} else {
+			d, err = attest.ComputeForChain(execID, evts)
+		}
 		if err != nil {
 			return "", nil, fmt.Errorf("digest execution %s: %w", execID, err)
 		}
@@ -522,7 +536,15 @@ func (s *CheckpointScheduler) BackfillDigestHistory(ctx context.Context) (stored
 			if err != nil {
 				return stored, gaps, fmt.Errorf("backfill checkpoint %d: %w", l.Seq, err)
 			}
-			root, digests, ferr := s.digestFold(ctx, l.ProjectID, ids)
+			// Rebuild with the method the hour was anchored with: the
+			// first method for hours before 30 November 2026, the
+			// signature-covering one after. Whichever folds to the
+			// anchored root is the right one; a digest built one way
+			// never folds to a root built the other way.
+			root, digests, ferr := s.digestFold(ctx, l.ProjectID, ids, false)
+			if ferr == nil && root != l.IntervalRoot {
+				root, digests, ferr = s.digestFold(ctx, l.ProjectID, ids, true)
+			}
 			if ferr == nil && len(digests) == l.ExecutionCount && root == l.IntervalRoot {
 				for i := range digests {
 					digests[i].CheckpointSeq = l.Seq

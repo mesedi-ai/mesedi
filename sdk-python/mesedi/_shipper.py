@@ -58,6 +58,18 @@ from mesedi.events import Event, Execution
 _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
+def _refusals(r: Any) -> list:
+    """The reports Mesedi refused inside an accepted submission, as the
+    backend names them (``refused``: event_id and reason each). Empty for
+    a reply without them, including every backend before batch 9."""
+    try:
+        body = r.json()
+    except Exception:
+        return []
+    refused = body.get("refused") if isinstance(body, dict) else None
+    return [x for x in refused if isinstance(x, dict)] if isinstance(refused, list) else []
+
+
 def _retry_after_seconds(r: Any) -> float:
     """The Retry-After header in seconds, 0 when absent or unreadable."""
     try:
@@ -79,13 +91,17 @@ class TelemetryStats:
 
     Units are HTTP submissions, not individual events. A rejected batch
     of 7 events counts once here; the log line it produced says how many
-    events it carried.
+    events it carried. The one exception is ``refused_reports``: reports
+    inside an accepted submission that Mesedi refused one by one (a
+    signature by a revoked key, for example), counted as reports, from
+    version 0.11.0 and a backend that names them.
     """
 
     delivered: int          # submissions the backend accepted
     rejected: int           # refused with a 4xx; never retried
     retries_exhausted: int  # gave up after transient failures
     dropped_queue_full: int # never left this process
+    refused_reports: int = 0  # reports Mesedi refused inside accepted submissions
 
     @property
     def lost(self) -> int:
@@ -94,8 +110,8 @@ class TelemetryStats:
 
     @property
     def complete(self) -> bool:
-        """True when nothing submitted so far has been lost."""
-        return self.lost == 0
+        """True when nothing submitted so far has been lost or refused."""
+        return self.lost == 0 and self.refused_reports == 0
 
 logger = logging.getLogger("mesedi.shipper")
 
@@ -180,6 +196,7 @@ class EventShipper:
         self._delivered_count = 0  # 2xx/3xx responses
         self._rejected_count = 0   # permanent 4xx, never retried
         self._exhausted_count = 0  # gave up after max_retries
+        self._refused_reports = 0  # reports refused inside accepted batches
 
         self._thread = threading.Thread(
             target=self._run,
@@ -188,6 +205,26 @@ class EventShipper:
         )
         self._thread.start()
         atexit.register(self.shutdown)
+
+    def _note_refused_reports(self, r: Any, description: str) -> None:
+        """Count and warn about reports Mesedi refused in an accepted
+        submission. Until 0.11.0 a reply of 200 with rejected reports was
+        counted as delivered and nothing was said, so after a signing key
+        was revoked every report vanished in silence (the outside review's
+        round 4b). One warning per submission: the count and the first
+        reason, which is what the process sending reports can act on."""
+        refused = _refusals(r)
+        if not refused:
+            return
+        self._refused_reports += len(refused)
+        first = refused[0]
+        logger.warning(
+            "mesedi: %s: Mesedi refused %d report(s); first %s: %s",
+            description,
+            len(refused),
+            first.get("event_id", "?"),
+            first.get("reason", "no reason given"),
+        )
 
     # ── producer-side API ────────────────────────────────────────────
 
@@ -228,6 +265,7 @@ class EventShipper:
             rejected=self._rejected_count,
             retries_exhausted=self._exhausted_count,
             dropped_queue_full=self._dropped_count,
+            refused_reports=self._refused_reports,
         )
 
     def flush(self, timeout: float = 5.0) -> bool:
@@ -428,6 +466,7 @@ class EventShipper:
                 r = self._http.request(method, url, content=body, headers=headers)
                 if r.status_code < 400:
                     self._delivered_count += 1
+                    self._note_refused_reports(r, description)
                     return  # success
                 if r.status_code == 429:
                     # Rate limited: temporary, not a rejection. Until

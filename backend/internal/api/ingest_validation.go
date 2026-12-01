@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -23,16 +24,25 @@ import (
 // themselves would still not be what was being exercised. Four rules
 // that decide whether a customer's data is kept deserve better than
 // being reachable only through a handler nobody can construct.
+// ingestRefusal names one report ingest refused and why. The reply to
+// the sender lists them, so the process that sent a report, which is
+// the one that can fix it, is told (the outside review's round 4b,
+// finding N11). The reasons never contain payload content.
+type ingestRefusal struct {
+	EventID string `json:"event_id"`
+	Reason  string `json:"reason"`
+}
+
 func validateIngestBatch(
 	batch []events.Event, logger *slog.Logger,
-) (accepted []events.Event, rejected int) {
+) (accepted []events.Event, refused []ingestRefusal) {
 	accepted = make([]events.Event, 0, len(batch))
 
 	for i := range batch {
 		evt := &batch[i]
 
 		if evt.EventID == "" || evt.ExecutionID == "" || evt.EventType == "" {
-			rejected++
+			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: "event_id, execution_id and event_type are required"})
 			logger.Warn("event rejected: required field missing",
 				"event_index", i,
 				"event_id", evt.EventID,
@@ -54,7 +64,7 @@ func validateIngestBatch(
 		// Mesedi report stating the record is clean. Mesedi would be the
 		// party making the false statement. See events.IsBackendMinted.
 		if events.IsBackendMinted(evt.EventType) {
-			rejected++
+			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: "event type " + string(evt.EventType) + " is written by Mesedi itself and cannot be sent"})
 			logger.Warn("event rejected: reserved event type",
 				"event_index", i,
 				"event_id", evt.EventID,
@@ -71,7 +81,7 @@ func validateIngestBatch(
 		// The individual event is rejected so one oversized payload does
 		// not poison the rest of the batch.
 		if payloadOverCap(evt) {
-			rejected++
+			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: fmt.Sprintf("payload of %d bytes exceeds the %d byte limit", len(evt.Payload), MaxEventPayloadBytes)})
 			logger.Warn("event rejected: payload exceeds cap",
 				"event_index", i,
 				"event_id", evt.EventID,
@@ -88,5 +98,5 @@ func validateIngestBatch(
 		}
 		accepted = append(accepted, *evt)
 	}
-	return accepted, rejected
+	return accepted, refused
 }

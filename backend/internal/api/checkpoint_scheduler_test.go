@@ -99,6 +99,12 @@ func (f *fakeChainStore) ListEventsForExecution(_ context.Context, executionID s
 	}}, nil
 }
 
+// These runs carry no chain records, so the v2 digest hashes empty
+// chain fields for each report.
+func (f *fakeChainStore) ListReportChainRows(_ context.Context, _ string) ([]store.ReportChainRow, error) {
+	return nil, nil
+}
+
 func (f *fakeChainStore) ListDigestEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error) {
 	return f.ListEventsForExecution(ctx, executionID)
 }

@@ -165,6 +165,25 @@ never carry passwords, pass `addressesNeverContainPasswords: true` to
 backend older than 17 November 2026 refuses (it rejects unknown fields),
 so upgrade the backend first if you host your own.
 
+## Secrets removed before sending, and refused reports (0.13.0)
+
+**Secrets never leave your process.** Before a report is chained and
+sent, the SDK replaces anything matching Mesedi's built-in secret rules
+(API keys, tokens, private keys, card numbers, US social security
+numbers) with `[REDACTED:<rule>]`, in the same fields and with the same
+rules the backend uses on arrival (`spec/dlp_redaction_test_vectors.json`).
+The report's fingerprint, and its signature when you sign, then covers
+exactly what Mesedi stores, so the evidence checker verifies a redacted
+report fully. The backend still raises the `data_leakage` alert for each
+secret removed and still scans every report, with your custom rules too.
+
+**Refused reports are reported.** When Mesedi refuses a report inside a
+batch it accepted (for example, signed with a key an admin revoked), the
+SDK prints one `console.warn` per batch with the count and the first reason, and
+`stats().refusedReports` counts them; `stats().complete` is
+false while any were refused. Backends older than 30 November 2026 do
+not name refused reports, so nothing is counted against them.
+
 ## Optional: hard-halt with local budgets
 
 Cap a single execution across four axes: input tokens, output tokens,

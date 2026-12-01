@@ -113,7 +113,13 @@ func (s *Scanner) Scan(input string) []Hit {
 	if len(hits) <= 1 {
 		return hits
 	}
-	sort.Slice(hits, func(i, j int) bool {
+	// Stable, so two rules matching the same range keep rule order and
+	// the earlier rule names the match. With an unstable sort an
+	// Anthropic key, which the OpenAI rule also matches exactly, was
+	// named either way from one call to the next, and the SDKs, which
+	// redact before sending from 30 November 2026, could not agree with
+	// the server (spec/dlp_redaction_test_vectors.json).
+	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].Start != hits[j].Start {
 			return hits[i].Start < hits[j].Start
 		}
