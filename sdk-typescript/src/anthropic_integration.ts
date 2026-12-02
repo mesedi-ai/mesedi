@@ -23,6 +23,7 @@
  * fake.
  */
 
+import { truncateClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import {
@@ -327,5 +328,5 @@ function safeStringify(v: unknown): string {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 3) + "...";
+  return truncateClean(s, max);
 }

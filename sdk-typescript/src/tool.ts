@@ -17,6 +17,7 @@
  * Exceptions propagate to the caller unchanged.
  */
 
+import { cutClean, truncateClean } from "./redact.js";
 import { getClient } from "./client.js";
 import {
   currentExecutionContext,
@@ -396,7 +397,7 @@ function safeRepr(value: unknown): string {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 3) + "...";
+  return truncateClean(s, max);
 }
 
 /**
@@ -412,7 +413,7 @@ function truncateDescription(desc: string | undefined): string | undefined {
   const trimmed = desc.trim();
   if (!trimmed) return undefined;
   if (trimmed.length > MAX_TOOL_DESCRIPTION) {
-    return trimmed.slice(0, MAX_TOOL_DESCRIPTION) + "...[truncated]";
+    return cutClean(trimmed, MAX_TOOL_DESCRIPTION) + "...[truncated]";
   }
   return trimmed;
 }

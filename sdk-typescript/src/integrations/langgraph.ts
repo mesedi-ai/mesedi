@@ -45,6 +45,7 @@
  *     helpers (`pauseForHuman`, `requestHumanIntervention`) for now.
  */
 
+import { truncateClean } from "../redact.js";
 import { getClient } from "../client.js";
 import { currentExecutionContext, newEventId } from "../context.js";
 import { Event, EventType, utcNowRfc3339 } from "../events.js";
@@ -448,7 +449,7 @@ function summarizeInputs(inputs: Record<string, unknown>): string {
     r = String(inputs);
   }
   if (r.length > MAX_NODE_STATE_REPR) {
-    r = r.slice(0, MAX_NODE_STATE_REPR - 3) + "...";
+    r = truncateClean(r, MAX_NODE_STATE_REPR);
   }
   return r;
 }
@@ -469,7 +470,7 @@ function emitCheckpoint(
     stateRepr = String(state);
   }
   if (stateRepr.length > MAX_NODE_STATE_REPR) {
-    stateRepr = stateRepr.slice(0, MAX_NODE_STATE_REPR - 3) + "...";
+    stateRepr = truncateClean(stateRepr, MAX_NODE_STATE_REPR);
   }
 
   const payload: Record<string, unknown> = {

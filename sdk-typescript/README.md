@@ -165,13 +165,26 @@ never carry passwords, pass `addressesNeverContainPasswords: true` to
 backend older than 17 November 2026 refuses (it rejects unknown fields),
 so upgrade the backend first if you host your own.
 
+## Every value scanned for secrets (0.14.0)
+
+From 0.14.0 the SDK scans every value of every report for secrets:
+every string, object key and number, at any depth, in every kind of
+report. Until then it scanned a fixed list of fields, so a secret in any
+other field was sent in clear: the text form of a tool's answer
+(`result_summary`), a memory write, a checkpoint. Text the SDK shortens
+to keep a report small is cleaned before it is cut, so a cut cannot
+leave a piece of a secret too short to match. The backend scans the
+same way. This covers secrets that match Mesedi's rules; anything else
+is sent as it is.
+
 ## Secrets removed before sending, and refused reports (0.13.0)
 
-**Secrets never leave your process.** Before a report is chained and
-sent, the SDK replaces anything matching Mesedi's built-in secret rules
-(API keys, tokens, private keys, card numbers, US social security
-numbers) with `[REDACTED:<rule>]`, in the same fields and with the same
-rules the backend uses on arrival (`spec/dlp_redaction_test_vectors.json`).
+**Secrets matching the rules are removed before sending.** Before a
+report is chained and sent, the SDK replaces anything matching Mesedi's
+built-in secret rules (API keys, tokens, private keys, card numbers, US
+social security numbers) with `[REDACTED:<rule>]`, with the same rules
+the backend uses on arrival (`spec/dlp_redaction_test_vectors.json`). In
+0.13.0 only a fixed list of fields was scanned; see the section above.
 The report's fingerprint, and its signature when you sign, then covers
 exactly what Mesedi stores, so the evidence checker verifies a redacted
 report fully. The backend still raises the `data_leakage` alert for each

@@ -34,71 +34,16 @@ import (
 	"mesedi/backend/internal/dlp"
 )
 
-// scanFieldKeys enumerates the fields per event_type that the DLP
-// scanner runs against. Each field is treated as an opaque string
-// for scanning purposes; the redactor preserves JSON shape by
-// re-marshalling after substitution. Adding a new event type with
-// secret-bearing fields means extending this map.
-var scanFieldKeys = map[events.EventType][]string{
-	events.EventTypeLLMCall: {
-		// Field names match what the SDK's instrument_anthropic
-		// ships. Previously listed `user_prompt` and `response`
-		// which no SDK ever emitted, so DLP scanned nothing on
-		// llm_call events and data_leakage silently no-op'd. Caught
-		// by the integration suite (backend/test/integration/
-		// test_detectors.py::test_data_leakage).
-		"system_prompt",
-		"user_message",
-		"response_text",
-		//  failure-path PII redaction. instrument_*
-		// modules ship `exception_message` on failed llm_call
-		// events (provider exception text, may contain API keys
-		// returned in the error response, request IDs with
-		// embedded customer IDs, etc.). Scanning here closes
-		// tool_failures.G1 + validator_failures.G2's parent
-		// concern about raw exception persistence.
-		"exception_message",
-	},
-	events.EventTypeToolCall: {
-		// arguments and return_value are json.RawMessage on the payload
-		// struct; we scan their serialized text form. tool_name is
-		// not scanned (it's a logical identifier, never a secret).
-		"arguments",
-		"return_value",
-		//  tool failure path. `error` is the standard
-		// failure message on ToolCallPayload; `exception_message`
-		// is the richer variant SDK integrations may ship on
-		// tool wrapping errors. Both treated identically.
-		"error",
-		"exception_message",
-	},
-	// MCP calls carry the same secret-bearing fields under the same
-	// names. Until 2026-11-17 they were not scanned at all, so a secret
-	// in an MCP call's arguments or answer was stored raw (radar gap G29).
-	events.EventTypeMCPCall: {
-		"arguments",
-		"return_value",
-		"error",
-	},
-	// (closes validator_failures.G2): scan the validator's
-	// reason / message field on failed validator_result events.
-	// Customers' validators sometimes echo the failing slice of the
-	// agent's output verbatim into the reason string, if that
-	// slice contains a secret the agent had been working with, the
-	// secret would otherwise persist raw.
-	events.EventTypeValidatorResult: {
-		"reason",
-		"message",
-	},
-	//  catch-all for any direct exception_event the SDK
-	// might emit. The canonical crash path hashes BEFORE persist
-	// (see audit closure on crashes.G1), so this entry is
-	// defensive: zero cost when the field is absent, full DLP
-	// protection if a future SDK change starts emitting raw.
-	events.EventTypeException: {
-		"message",
-	},
-}
+// Every value of every customer report is scanned: every string, every
+// object key and every number, at any depth, then each top-level field
+// holding an object or a list as its JSON text, for a secret that spans
+// several values (the type field of a cloud service-account file, or
+// a customer pattern written against JSON text). Until 1 December 2026 a
+// fixed list of fields per report kind was scanned, so a secret in any
+// other field (a tool's result_summary, a memory write, a checkpoint) was
+// stored in clear while the alert said it had been removed (outside
+// review round 5, N13). spec/dlp_redaction_test_vectors.json holds the
+// shared cases the SDKs and this file must all pass.
 
 // applyDLPToBatch is the orchestrator. For each event in batch:
 //   - If event_type has fields the scanner cares about, decode the
@@ -189,18 +134,13 @@ func (h *Handlers) applyDLPToBatch(
 	out := make([]events.Event, 0, len(batch))
 	for i := range batch {
 		evt := batch[i]
-		fields, scan := scanFieldKeys[evt.EventType]
-		if !scan || len(evt.Payload) == 0 {
+		if len(evt.Payload) == 0 {
 			out = append(out, evt)
 			continue
 		}
-
-		// Decode the payload as a generic JSON object so we can
-		// rewrite the scan fields without committing to a typed
-		// struct (typed structs vary per event type; this helper
-		// stays general-purpose).
-		var pm map[string]any
-		if err := json.Unmarshal(evt.Payload, &pm); err != nil {
+		c := payloadCleaner{h: h, custom: customPatterns}
+		cleaned, mutated, ok := c.cleanPayload(evt.Payload)
+		if !ok {
 			// Malformed JSON, pass through unmodified. The event will
 			// likely be rejected downstream by stricter consumers,
 			// but the DLP layer is best-effort and shouldn't drop
@@ -208,69 +148,10 @@ func (h *Handlers) applyDLPToBatch(
 			out = append(out, evt)
 			continue
 		}
-
-		var allHits []dlp.Hit
-		mutated := false
-		for _, key := range fields {
-			raw, ok := pm[key]
-			if !ok {
-				continue
-			}
-			// Coerce the value to a string we can scan. For nested
-			// JSON (arguments / return_value on tool_call) we
-			// re-marshal to text form so regex hits on stringified
-			// keys-and-values inside the sub-object still fire.
-			var s string
-			switch v := raw.(type) {
-			case string:
-				s = v
-			default:
-				bs, err := json.Marshal(v)
-				if err != nil {
-					continue
-				}
-				s = string(bs)
-			}
-			// Secrets the SDK already removed (from Python SDK 0.11.0 and
-			// TypeScript SDK 0.13.0, before signing) still raise the
-			// same alert: each built-in [REDACTED:rule] mark it left
-			// counts as a hit, though nothing is left to redact.
-			allHits = append(allHits, sdkRedactionHits(s)...)
-			redacted, hits := h.DLPScanner.ScanAndRedact(s)
-			if len(hits) > 0 {
-				allHits = append(allHits, hits...)
-				pm[key] = redacted
-				mutated = true
-				// Re-stringify the redacted value for the custom
-				// pass, custom patterns scan post-builtin-redaction
-				// so they fire on residual secrets the built-ins
-				// missed without flagging the [REDACTED:rule_id]
-				// markers themselves.
-				s = redacted
-			}
-			// +  run customer's custom
-			// patterns against the same field AND redact matched
-			// bytes in place. Closes the documented data_leakage.G1
-			// gap from 2.1.b, custom rules now redact at the same
-			// trust boundary the built-in rules do (matched secret
-			// never reaches durable storage).
-			if len(customPatterns) > 0 {
-				customRedacted, customHits, customMatched :=
-					scanAndRedactCustomDLP(s, customPatterns)
-				if len(customHits) > 0 {
-					allHits = append(allHits, customHits...)
-					matched = append(matched, customMatched...)
-					pm[key] = customRedacted
-					mutated = true
-					s = customRedacted
-				}
-			}
-		}
-
+		allHits := c.hits
+		matched = append(matched, c.matched...)
 		if mutated {
-			if newPayload, err := json.Marshal(pm); err == nil {
-				evt.Payload = newPayload
-			}
+			evt.Payload = cleaned
 		}
 		out = append(out, evt)
 
@@ -289,7 +170,7 @@ func (h *Handlers) applyDLPToBatch(
 			continue
 		}
 		highest := dlp.HighestSeverity(allHits)
-		sibling, err := buildDLPScanResultEvent(evt, allHits, highest)
+		sibling, err := buildDLPScanResultEvent(evt, allHits, highest, c.fieldList())
 		if err != nil {
 			h.Logger.Warn("dlp: build sibling event failed (parent redacted, no cluster signal)",
 				"parent_event_id", evt.EventID,
@@ -452,7 +333,7 @@ func sdkRedactionHits(s string) []dlp.Hit {
 	return out
 }
 
-func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Severity) (events.Event, error) {
+func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Severity, fields []string) (events.Event, error) {
 	summaries := dlp.Summarize(hits)
 	payloadHits := make([]events.DLPScanResultHit, len(summaries))
 	totalCount := 0
@@ -478,6 +359,10 @@ func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Se
 		scanLayer = "tool_arguments"
 	case events.EventTypeMCPCall:
 		scanLayer = "mcp_call"
+	default:
+		// Every report kind is scanned; name the kind rather than
+		// "unknown".
+		scanLayer = string(parent.EventType)
 	}
 	payload := events.DLPScanResultPayload{
 		ScanLayer:       scanLayer,
@@ -486,6 +371,7 @@ func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Se
 		HighestSeverity: string(highest),
 		HitCount:        totalCount,
 		Hits:            payloadHits,
+		Fields:          fields,
 		Action:          "redacted",
 	}
 	raw, err := json.Marshal(payload)

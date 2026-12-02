@@ -63,6 +63,7 @@
  * or breaks the customer's Mastra pipeline.
  */
 
+import { truncateClean } from "../redact.js";
 import { getClient } from "../client.js";
 import { newEventId, newExecutionId } from "../context.js";
 import {
@@ -691,6 +692,6 @@ function summarize(value: unknown, maxLen: number = MAX_STATE_REPR): string {
   } catch {
     r = String(value);
   }
-  if (r.length > maxLen) r = r.slice(0, maxLen - 3) + "...";
+  if (r.length > maxLen) r = truncateClean(r, maxLen);
   return r;
 }

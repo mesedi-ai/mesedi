@@ -50,6 +50,7 @@ import httpx
 
 from mesedi._compress import maybe_compress
 from mesedi._chain import ReportChainer, ReportSigner
+from mesedi._redact import redact_payload
 from mesedi._truncate import DEFAULT_MAX_PAYLOAD_BYTES, maybe_truncate
 from mesedi.events import Event, Execution
 
@@ -242,7 +243,11 @@ class EventShipper:
         # already-trimmed payload instead of re-running truncation
         # on every attempt.
         if self._max_payload_bytes > 0:
-            event.payload = maybe_truncate(event.payload, self._max_payload_bytes)
+            # Secrets out first: a cut could leave part of a secret too
+            # short for its rule to match (outside review round 5, N13).
+            event.payload = maybe_truncate(
+                redact_payload(event.event_type, event.payload), self._max_payload_bytes
+            )
         self._submit(_Item(kind="event", body=event))
 
     def _submit(self, item: _Item) -> None:

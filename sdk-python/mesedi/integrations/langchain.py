@@ -60,6 +60,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
 from mesedi.events import Event, EventType, utcnow_rfc3339
@@ -541,6 +542,5 @@ class MesediCallbackHandler(BaseCallbackHandler):
 
 
 def _truncate(s: str, max_len: int) -> str:
-    if len(s) <= max_len:
-        return s
-    return s[: max_len - 3] + "..."
+    # Secrets out before cutting (see _redact.truncate_clean).
+    return truncate_clean(s, max_len)

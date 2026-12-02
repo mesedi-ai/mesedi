@@ -1,6 +1,6 @@
 # Data leakage
 
-Mesedi's DLP scanner caught a credential, signed token, or PII pattern in an outbound payload from this execution. The detector scans every `llm_call` (`system_prompt`, `user_message`, `response_text`, `exception_message`), every `tool_call` (`arguments`, `return_value`, `error`, `exception_message`), and every `validator_result` (`reason`, `message`) against sixteen built-in rules covering Anthropic, OpenAI, Gemini, AWS, GCP, GitHub (PAT + OAuth), Slack, Stripe (live secret + live publishable + live restricted), JWTs, SSNs, credit cards, and private-key PEM blocks, plus any custom regex rules you configured for this project.
+Mesedi's DLP scanner caught a credential, signed token, or PII pattern in an outbound payload from this execution. The detector scans every value of every report (every text, object key and number, at any depth, in every kind of report: LLM calls, tool and MCP calls, memory writes, checkpoints, handoffs and the rest) against sixteen built-in rules covering Anthropic, OpenAI, Gemini, AWS, GCP, GitHub (PAT + OAuth), Slack, Stripe (live secret + live publishable + live restricted), JWTs, SSNs, credit cards, and private-key PEM blocks, plus any custom regex rules you configured for this project.
 
 The signature is `data_leakage:<rule_id>`: one failure_group per pattern that matched in this project. The matching rule's severity is recorded on the sibling `dlp_scan_result` event (not in the signature) so each rule clusters cleanly regardless of severity. By default `critical` and `high` severities promote to a failure_group; `medium` is scanned and stored but does not promote. Customers can change which severities promote via the per-project `data_leakage.severity_policy` knob: `["critical"]` for less noise, or `["critical", "high", "medium"]` to fire on PII patterns the default skips. The scan itself always runs the full rule set regardless of policy: the knob controls promotion, not detection.
 
@@ -16,7 +16,7 @@ Three common causes, in rough order of frequency:
 
 ## How to investigate
 
-Open the execution and look for the sibling `dlp_scan_result` event near the flagged `llm_call`, `tool_call`, or `validator_result`. The event records the `rule_id` that matched, the `highest_severity`, the `scan_layer` (which event-type the hits came from), and a per-rule hit count. The actual secret has already been redacted in Mesedi storage: the event records the type of secret, not its value.
+Open the execution and look for the sibling `dlp_scan_result` event near the flagged `llm_call`, `tool_call`, or `validator_result`. The event records the `rule_id` that matched, the `highest_severity`, the `scan_layer` (which event-type the hits came from), `fields` (the report's top-level fields the secret was found in), and a per-rule hit count. The actual secret has already been redacted in Mesedi storage: the event records the type of secret, not its value.
 
 Trace back to where the matching field was built in your code. The most common patterns are an `f"..."` Python string that interpolated a config object, a `JSON.stringify(...)` in TypeScript that included a token field that should have been omitted, or a prompt template that took an entire env dict and dumped it into the model.
 

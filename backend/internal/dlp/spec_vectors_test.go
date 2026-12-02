@@ -31,9 +31,8 @@ type specVector struct {
 }
 
 type redactionSpec struct {
-	Rules   []specRule          `json:"rules"`
-	Fields  map[string][]string `json:"fields"`
-	Vectors []specVector        `json:"vectors"`
+	Rules   []specRule   `json:"rules"`
+	Vectors []specVector `json:"vectors"`
 }
 
 // LoadRedactionSpec reads the shared file; the ingest tests use it too.

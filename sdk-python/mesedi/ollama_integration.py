@@ -81,6 +81,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Type
 
+from mesedi._redact import redact_text
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
 from mesedi.errors import classify_ollama_exception
@@ -801,6 +802,10 @@ def _truncate(s: str, limit: int) -> str:
     truncation discipline of the other integrations."""
     if not s:
         return ""
+    if len(s) <= limit:
+        return s
+    # Secrets out before cutting (see _redact.truncate_clean).
+    s, _ = redact_text(s)
     if len(s) <= limit:
         return s
     return s[:limit] + "...[truncated]"

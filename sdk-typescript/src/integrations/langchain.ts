@@ -55,6 +55,7 @@
  *     text parts and ignore the rest.
  */
 
+import { truncateClean } from "../redact.js";
 import { getClient } from "../client.js";
 import { currentExecutionContext, newEventId } from "../context.js";
 import {
@@ -897,7 +898,7 @@ function extractError(err: unknown): [string, string] {
 function truncate(s: string, maxLen: number): string {
   if (!s) return "";
   if (s.length <= maxLen) return s;
-  return s.slice(0, maxLen - 3) + "...";
+  return truncateClean(s, maxLen);
 }
 
 function toInt(v: unknown): number {

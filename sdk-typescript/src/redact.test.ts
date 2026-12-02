@@ -10,23 +10,21 @@ import { describe, expect, it } from "vitest";
 
 import { ReportChainer, payloadBytes, reportFingerprint } from "./chain.js";
 import type { Event } from "./events.js";
-import { REDACTION_FIELDS, REDACTION_RULES, redactPayload, redactText } from "./redact.js";
+import { REDACTION_RULES, cutClean, redactPayload, redactText, truncateClean } from "./redact.js";
 
 const spec = JSON.parse(
   readFileSync(new URL("../../spec/dlp_redaction_test_vectors.json", import.meta.url), "utf8"),
 ) as {
   rules: Array<{ id: string; pattern: string; severity: string }>;
-  fields: Record<string, string[]>;
   vectors: Array<{ name: string; text_parts: string[]; redacted_parts: string[]; rule_ids: string[] }>;
+  payload_vectors: Array<{
+    name: string; event_type: string; payload_parts: string[]; redacted_parts: string[]; rule_ids: string[];
+  }>;
 };
 
 describe("shared redaction spec", () => {
   it("uses the backend's rules", () => {
     expect(REDACTION_RULES.map((r) => [...r])).toEqual(spec.rules.map((r) => [r.id, r.pattern, r.severity]));
-  });
-
-  it("scans the backend's fields", () => {
-    expect(REDACTION_FIELDS).toEqual(spec.fields);
   });
 
   it("redacts every vector as the backend does", () => {
@@ -38,19 +36,40 @@ describe("shared redaction spec", () => {
     }
   });
 
-  it("replaces a structured field with its redacted text only when needed", () => {
-    const clean = { tool_name: "fetch", arguments: { url: "https://example.com" } };
-    expect(redactPayload("tool_call", clean)).toBe(clean);
-    const dirty = { tool_name: "fetch", arguments: { n: 1, key: "AKIA" + "ABCDEFGHIJKLMNOP" } };
-    const out = redactPayload("tool_call", dirty);
-    expect(out.arguments).toBe('{"key":"[REDACTED:aws_access_key]","n":1}');
-    expect(dirty.arguments.key).toBe("AKIA" + "ABCDEFGHIJKLMNOP");
+  it("redacts every payload vector as the backend does (every value, round 5 N13)", () => {
+    expect(spec.payload_vectors.length).toBeGreaterThanOrEqual(10);
+    for (const v of spec.payload_vectors) {
+      const payload = JSON.parse(v.payload_parts.join("")) as Record<string, unknown>;
+      const want = JSON.parse(v.redacted_parts.join("")) as unknown;
+      const got = redactPayload(v.event_type, payload);
+      expect({ name: v.name, got }).toEqual({ name: v.name, got: want });
+      const marks = [...JSON.stringify(got).matchAll(/\[REDACTED:([a-z_]+)\]/g)].map((m) => m[1]).sort();
+      expect({ name: v.name, marks }).toEqual({ name: v.name, marks: v.rule_ids });
+    }
   });
 
-  it("leaves unscanned types and fields alone", () => {
-    const p = { note: "AKIA" + "ABCDEFGHIJKLMNOP" };
-    expect(redactPayload("tool_call", p)).toBe(p);
-    expect(redactPayload("checkpoint", { user_message: "AKIA" + "ABCDEFGHIJKLMNOP" }).user_message).toBe("AKIA" + "ABCDEFGHIJKLMNOP");
+  it("never changes the caller's payload in place", () => {
+    const deep = { state: { a: [{ k: "AKIA" + "ABCDEFGHIJKLMNOP" }] } };
+    const out = redactPayload("checkpoint", deep) as { state: { a: Array<{ k: string }> } };
+    expect(out.state.a[0]!.k).toBe("[REDACTED:aws_access_key]");
+    expect(deep.state.a[0]!.k).toBe("AKIA" + "ABCDEFGHIJKLMNOP");
+  });
+
+  it("returns a clean payload as it is", () => {
+    const clean = { tool_name: "fetch", arguments: { url: "https://example.com" }, n: 4 };
+    expect(redactPayload("tool_call", clean)).toBe(clean);
+  });
+
+  it("removes secrets before cutting text", () => {
+    const key = "sk-" + "ant-" + "api03-" + "A".repeat(40);
+    const text = "x".repeat(10) + " " + key + " " + "y".repeat(100);
+    for (const cut of [truncateClean(text, 30), cutClean(text, 30)]) {
+      expect(cut).not.toContain("AAAA");
+      expect(cut).not.toContain("sk-ant");
+      expect(cut.length).toBeLessThanOrEqual(30);
+    }
+    expect(truncateClean(text, 30).endsWith("...")).toBe(true);
+    expect(truncateClean("short", 30)).toBe("short");
   });
 
   it("fingerprints and signs the redacted payload", async () => {

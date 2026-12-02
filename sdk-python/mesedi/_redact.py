@@ -1,17 +1,23 @@
 """Secret redaction before a report is fingerprinted and signed.
 
 From version 0.11.0 the SDK removes secrets from a report before it is
-chained, so the secret never leaves this process and the report's
-fingerprint (and signature) covers exactly what Mesedi stores. Until
-then the backend removed them on arrival, after the fingerprint was
-taken, so a redacted report's content no longer matched its fingerprint
-and the evidence checker could not tell redaction from a forgery (the
-outside review's round 4, finding N2).
+chained, so the report's fingerprint (and signature) covers exactly what
+Mesedi stores. Until then the backend removed them on arrival, after the
+fingerprint was taken, so a redacted report's content no longer matched
+its fingerprint and the evidence checker could not tell redaction from a
+forgery (the outside review's round 4, finding N2).
 
-The rules, the fields scanned and the results are the backend's own:
-spec/dlp_redaction_test_vectors.json holds all three, and the backend, this
-SDK and the TypeScript SDK each fail their tests if they differ from
-it. The backend still scans every report as a second pass (with the
+From version 0.12.0 every value of every report is scanned: every string,
+every object key and every number, at any depth, and then each top-level
+field's JSON text, for a secret that spans several values. Until then
+only a fixed list of fields per report kind was scanned, so a secret in
+any other field (a tool's result_summary, a memory write, a checkpoint)
+was signed and stored in clear (the outside review's round 5, N13).
+
+The rules and the results are the backend's own:
+spec/dlp_redaction_test_vectors.json holds both, and the backend, this
+SDK and the TypeScript SDK each fail their tests if they differ from it.
+The backend still scans every report as a second pass (with the
 project's custom patterns too), and it raises the same data_leakage
 alert for each [REDACTED:rule] mark this module leaves.
 """
@@ -43,15 +49,6 @@ RULES: Tuple[Tuple[str, str, str], ...] = (
     ('stripe_live_restricted_key', '\\brk_live_[0-9a-zA-Z]{24,}\\b', 'critical'),
     ('stripe_live_secret_key', '\\bsk_live_[0-9a-zA-Z]{24,}\\b', 'critical'),
 )
-
-# The fields scanned for each event type.
-FIELDS: Dict[str, Tuple[str, ...]] = {
-    'llm_call': ('system_prompt', 'user_message', 'response_text', 'exception_message'),
-    'tool_call': ('arguments', 'return_value', 'error', 'exception_message'),
-    'mcp_call': ('arguments', 'return_value', 'error'),
-    'validator_result': ('reason', 'message'),
-    'exception': ('message',),
-}
 
 # re.ASCII: Go's regexp, which the backend uses, treats \b, \d and \s
 # as ASCII; Python's default would also match non-ASCII digits and
@@ -88,32 +85,108 @@ def redact_text(text: str) -> Tuple[str, List[str]]:
     return "".join(out), [h[2] for h in merged]
 
 
+def _clean(value: Any) -> Tuple[Any, bool]:
+    """value with every secret in it removed, at any depth: strings,
+    object keys and numbers (a card number sent as a number is still a
+    card number). A number with a secret in it becomes its redacted
+    text. Lists, tuples and dicts are copied only when something
+    changed; any other value is returned as it is."""
+    if isinstance(value, str):
+        redacted, ids = redact_text(value)
+        return redacted, bool(ids)
+    if isinstance(value, bool) or value is None:
+        return value, False
+    if isinstance(value, (int, float)):
+        redacted, ids = redact_text(json.dumps(value))
+        return (redacted, True) if ids else (value, False)
+    if isinstance(value, dict):
+        out: Dict[Any, Any] = {}
+        changed = False
+        for k, v in value.items():
+            nk = k
+            if isinstance(k, str):
+                nk, key_ids = redact_text(k)
+                changed = changed or bool(key_ids)
+            nv, c = _clean(v)
+            changed = changed or c
+            out[nk] = nv
+        return (out, True) if changed else (value, False)
+    if isinstance(value, (list, tuple)):
+        items = []
+        changed = False
+        for v in value:
+            nv, c = _clean(v)
+            changed = changed or c
+            items.append(nv)
+        if not changed:
+            return value, False
+        return (tuple(items) if isinstance(value, tuple) else items), True
+    return value, False
+
+
+def _json_text(value: Any) -> Any:
+    """The JSON text the backend scans for a structured value, or None
+    when the value has no JSON form."""
+    try:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return None
+
+
+def _clean_field(value: Any) -> Tuple[Any, bool]:
+    """One top-level field: every value in it, then, for a structured
+    field, its JSON text, which catches a secret that spans several
+    values (the type field of a cloud service-account file). A field
+    with a secret left in its text becomes its redacted text, as before
+    0.12.0."""
+    value, changed = _clean(value)
+    if isinstance(value, (dict, list, tuple)):
+        text = _json_text(value)
+        if text is not None:
+            redacted, ids = redact_text(text)
+            if ids:
+                return redacted, True
+    return value, changed
+
+
 def redact_payload(event_type: Any, payload: Any) -> Any:
-    """The payload with secrets removed from the scanned fields of its
-    event type. A string field is scanned as it is; any other value as
-    its JSON text, replaced by the redacted text only when something was
-    found, as the backend does. The payload is copied, never changed in
-    place; a payload with nothing to remove is returned as it is."""
-    fields = FIELDS.get(str(event_type))
-    if not fields or not isinstance(payload, dict):
-        return payload
-    changed: Dict[str, Any] = {}
-    for key in fields:
-        if key not in payload:
-            continue
-        value = payload[key]
-        if isinstance(value, str):
-            text = value
-        else:
-            try:
-                text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
-            except (TypeError, ValueError):
-                continue
-        redacted, rule_ids = redact_text(text)
-        if rule_ids:
-            changed[key] = redacted
-    if not changed:
-        return payload
-    out = dict(payload)
-    out.update(changed)
-    return out
+    """The payload with every secret removed from every value, for every
+    report kind. event_type is kept for callers; every kind is scanned
+    the same way. The payload is copied, never changed in place; a
+    payload with nothing to remove is returned as it is."""
+    del event_type
+    if not isinstance(payload, dict):
+        cleaned, changed = _clean_field(payload)
+        return cleaned if changed else payload
+    out: Dict[Any, Any] = {}
+    changed = False
+    for k, v in payload.items():
+        nk = k
+        if isinstance(k, str):
+            nk, key_ids = redact_text(k)
+            changed = changed or bool(key_ids)
+        nv, c = _clean_field(v)
+        changed = changed or c
+        out[nk] = nv
+    return out if changed else payload
+
+
+def truncate_clean(text: str, max_len: int) -> str:
+    """text cut to max_len characters with a "..." marker, secrets
+    removed first: cutting first could leave part of a secret too short
+    for its rule to match, and so stored."""
+    if len(text) <= max_len:
+        return text
+    text, _ = redact_text(text)
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 3] + "..."
+
+
+def cut_clean(text: str, max_len: int) -> str:
+    """text cut to its first max_len characters, secrets removed first,
+    for the same reason as truncate_clean."""
+    if len(text) <= max_len:
+        return text
+    text, _ = redact_text(text)
+    return text[:max_len]

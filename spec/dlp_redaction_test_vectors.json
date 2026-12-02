@@ -1,5 +1,5 @@
 {
-  "about": "Secret redaction shared by the backend (backend/internal/dlp, backend/internal/api/dlp_ingest.go) and both SDKs. From 30 November 2026 the SDKs remove secrets with these rules before they fingerprint and sign a report, so a redacted report's fingerprint matches what Mesedi stores. Each matched range becomes [REDACTED:<rule id>]; overlapping matches keep the longer, and on an exact tie the rule listed first. A field holding a string is scanned as it is; any other value is scanned as its JSON text and, when something is redacted, replaced by the redacted text. The backend's tests fail if its rules, fields or results differ from this file, and each SDK's tests fail if its own do. Each sample text, and its redacted result, is stored in pieces of at most six characters that the tests join, so no file holds a whole key-shaped string: GitHub's secret scanning refuses those even when they are made up.",
+  "about": "Secret redaction shared by the backend (backend/internal/dlp, backend/internal/api/dlp_ingest.go) and both SDKs. From 30 November 2026 the SDKs remove secrets with these rules before they fingerprint and sign a report, so a redacted report's fingerprint matches what Mesedi stores. Each matched range becomes [REDACTED:<rule id>]; overlapping matches keep the longer, and on an exact tie the rule listed first. From 1 December 2026 (backend after 8e52b59, Python SDK 0.12.0, TypeScript SDK 0.14.0) every value of every report kind is scanned: every string, every object key and every number (as its JSON text; a number with a secret in it becomes its redacted text), at any depth; then each top-level field holding an object or a list is scanned as its JSON text (keys sorted, no spaces), and when something is still found there, for a secret that spans several values, the field is replaced by its redacted text. Until then only a fixed list of fields per report kind was scanned (outside review round 5, finding N13). vectors test the text rules; payload_vectors test whole reports: payload_parts joined is the report's payload as JSON, redacted_parts joined is the payload after redaction (compared as JSON values, not as text), and rule_ids lists the rule of every mark, sorted. The backend's tests fail if its rules or results differ from this file, and each SDK's tests fail if its own do. Each sample text, and its redacted result, is stored in pieces of at most six characters that the tests join, so no file holds a whole key-shaped string: GitHub's secret scanning refuses those even when they are made up.",
   "rules": [
     {
       "id": "anthropic_api_key",
@@ -98,32 +98,6 @@
       "severity": "critical"
     }
   ],
-  "fields": {
-    "llm_call": [
-      "system_prompt",
-      "user_message",
-      "response_text",
-      "exception_message"
-    ],
-    "tool_call": [
-      "arguments",
-      "return_value",
-      "error",
-      "exception_message"
-    ],
-    "mcp_call": [
-      "arguments",
-      "return_value",
-      "error"
-    ],
-    "validator_result": [
-      "reason",
-      "message"
-    ],
-    "exception": [
-      "message"
-    ]
-  },
   "vectors": [
     {
       "name": "no secret",
@@ -593,6 +567,85 @@
         "] here"
       ],
       "rule_ids": []
+    }
+  ],
+  "payload_vectors": [
+    {
+      "name": "the readable copy of a tool's answer",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"fetc", "h_conf", "ig\",\"s", "tatus\"", ":\"ok\",", "\"resul", "t_summ", "ary\":\"", "{'db':", " 'ok',", " 'toke", "n': 'g", "hp_aaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaa'}\"", "}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"fetc", "h_conf", "ig\",\"s", "tatus\"", ":\"ok\",", "\"resul", "t_summ", "ary\":\"", "{'db':", " 'ok',", " 'toke", "n': '[", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "]'}\"}"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a memory write",
+      "event_type": "memory_operation",
+      "payload_parts": ["{\"oper", "ation\"", ":\"writ", "e\",\"ke", "y\":\"no", "tes\",\"", "value\"", ":{\"tex", "t\":\"th", "e key ", "is AKI", "AABCDE", "FGHIJK", "LMNOP\"", "}}"],
+      "redacted_parts": ["{\"oper", "ation\"", ":\"writ", "e\",\"ke", "y\":\"no", "tes\",\"", "value\"", ":{\"tex", "t\":\"th", "e key ", "is [RE", "DACTED", ":aws_a", "ccess_", "key]\"}", "}"],
+      "rule_ids": ["aws_access_key"]
+    },
+    {
+      "name": "a checkpoint, five levels deep",
+      "event_type": "checkpoint",
+      "payload_parts": ["{\"node", "\":\"pla", "n\",\"st", "ate\":{", "\"a\":{\"", "b\":{\"c", "\":{\"d\"", ":[{\"cr", "eds\":\"", "sk-ant", "-api03", "-AAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAA\"", "}]}}}}", "}"],
+      "redacted_parts": ["{\"node", "\":\"pla", "n\",\"st", "ate\":{", "\"a\":{\"", "b\":{\"c", "\":{\"d\"", ":[{\"cr", "eds\":\"", "[REDAC", "TED:an", "thropi", "c_api_", "key]\"}", "]}}}}}"],
+      "rule_ids": ["anthropic_api_key"]
+    },
+    {
+      "name": "a card number sent as a number",
+      "event_type": "human_intervention",
+      "payload_parts": ["{\"deci", "sion\":", "\"appro", "ve\",\"c", "ontext", "\":{\"ca", "rd\":41", "111111", "111111", "11,\"am", "ount\":", "12.5}}"],
+      "redacted_parts": ["{\"deci", "sion\":", "\"appro", "ve\",\"c", "ontext", "\":{\"ca", "rd\":\"[", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]\",\"am", "ount\":", "12.5}}"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a secret used as an object key",
+      "event_type": "agent_handoff",
+      "payload_parts": ["{\"from", "_agent", "\":\"a\",", "\"to_ag", "ent\":\"", "b\",\"co", "ntext\"", ":{\"ghp", "_aaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "a\":\"ca", "ched\"}", "}"],
+      "redacted_parts": ["{\"from", "_agent", "\":\"a\",", "\"to_ag", "ent\":\"", "b\",\"co", "ntext\"", ":{\"[RE", "DACTED", ":githu", "b_pers", "onal_t", "oken]\"", ":\"cach", "ed\"}}"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a secret spanning several values",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"load", "\",\"arg", "uments", "\":{\"ty", "pe\":\"s", "ervice", "_accou", "nt\",\"p", "roject", "_id\":\"", "p1\"}}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"load", "\",\"arg", "uments", "\":\"{\\\"", "projec", "t_id\\\"", ":\\\"p1\\", "\",[RED", "ACTED:", "gcp_se", "rvice_", "accoun", "t_json", "]}\"}"],
+      "rule_ids": ["gcp_service_account_json"]
+    },
+    {
+      "name": "an outbound request",
+      "event_type": "egress",
+      "payload_parts": ["{\"host", "\":\"api", ".examp", "le.com", "\",\"not", "e\":\"se", "nt xox", "b-1234", "567890", "abc\"}"],
+      "redacted_parts": ["{\"host", "\":\"api", ".examp", "le.com", "\",\"not", "e\":\"se", "nt [RE", "DACTED", ":slack", "_token", "]\"}"],
+      "rule_ids": ["slack_token"]
+    },
+    {
+      "name": "a top-level text field, as before",
+      "event_type": "llm_call",
+      "payload_parts": ["{\"mode", "l\":\"m\"", ",\"user", "_messa", "ge\":\"h", "ere: -", "----BE", "GIN PR", "IVATE ", "KEY---", "--\"}"],
+      "redacted_parts": ["{\"mode", "l\":\"m\"", ",\"user", "_messa", "ge\":\"h", "ere: [", "REDACT", "ED:pri", "vate_k", "ey_pem", "]\"}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a secret in a list of text",
+      "event_type": "eval_score",
+      "payload_parts": ["{\"name", "\":\"x\",", "\"evide", "nce\":[", "\"fine\"", ",\"uses", " AKIAA", "BCDEFG", "HIJKLM", "NOP\",3", ",true,", "null]}"],
+      "redacted_parts": ["{\"name", "\":\"x\",", "\"evide", "nce\":[", "\"fine\"", ",\"uses", " [REDA", "CTED:a", "ws_acc", "ess_ke", "y]\",3,", "true,n", "ull]}"],
+      "rule_ids": ["aws_access_key"]
+    },
+    {
+      "name": "nothing to remove",
+      "event_type": "checkpoint",
+      "payload_parts": ["{\"node", "\":\"n\",", "\"state", "\":{\"no", "te\":\"s", "k- and", " AKIA ", "and 12", "3-45-6", "78\",\"n", "\":1234", "567890", "123456", "789,\"o", "k\":fal", "se}}"],
+      "redacted_parts": ["{\"node", "\":\"n\",", "\"state", "\":{\"no", "te\":\"s", "k- and", " AKIA ", "and 12", "3-45-6", "78\",\"n", "\":1234", "567890", "123456", "789,\"o", "k\":fal", "se}}"],
+      "rule_ids": []
+    },
+    {
+      "name": "a secret in a top-level key",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"t\",\"", "AKIAAB", "CDEFGH", "IJKLMN", "OP\":\"v", "\"}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"t\",\"", "[REDAC", "TED:aw", "s_acce", "ss_key", "]\":\"v\"", "}"],
+      "rule_ids": ["aws_access_key"]
     }
   ]
 }

@@ -38,6 +38,7 @@
  * installing the actual `ollama` package.
  */
 
+import { redactText } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import { classifyOllamaException } from "./errors.js";
@@ -362,7 +363,10 @@ function numberOrZero(value: unknown): number {
 function truncate(s: string, limit: number): string {
   if (!s) return "";
   if (s.length <= limit) return s;
-  return s.slice(0, limit) + "...[truncated]";
+  // Secrets out before cutting (see redact.ts truncateClean).
+  const cleaned = redactText(s).text;
+  if (cleaned.length <= limit) return cleaned;
+  return cleaned.slice(0, limit) + "...[truncated]";
 }
 
 // ──────────────────────────────────────────────────────────────────────

@@ -203,7 +203,7 @@ func findInjectionInToolEventWith(
 	}
 	for _, f := range toolOutputScanFields {
 		text := fieldText(pm[f.key])
-		sig, pid, start, end, fired := detect(text, custom)
+		sig, pid, start, end, fired, scanned := detect(text, custom)
 		if !fired {
 			continue
 		}
@@ -212,7 +212,7 @@ func findInjectionInToolEventWith(
 			signature: sig,
 			patternID: pid,
 			source:    toolSourceName(evt.EventType, pm),
-			excerpt:   excerptAround(text, start, end, injectionExcerptRunes),
+			excerpt:   excerptAround(scanned, start, end, injectionExcerptRunes),
 		}, true
 	}
 	return toolInjectionFinding{}, false

@@ -19,6 +19,7 @@
  * execution context, same fail-open pattern as `tool()`.
  */
 
+import { cutClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import { Event, EventType, utcNowRfc3339 } from "./events.js";
@@ -129,13 +130,13 @@ export function validatorResult(
 
   const payload: Record<string, unknown> = { name, passed, severity };
   if (opts.message) {
-    payload["message"] = opts.message.slice(0, MAX_VALIDATOR_MSG);
+    payload["message"] = cutClean(opts.message, MAX_VALIDATOR_MSG);
   }
   if (opts.category) {
     // Truncate client-side so the wire payload stays bounded;
     // backend re-sanitizes (strips control chars + re-caps) as
     // defense-in-depth.
-    payload["category"] = opts.category.slice(0, MAX_VALIDATOR_CATEGORY);
+    payload["category"] = cutClean(opts.category, MAX_VALIDATOR_CATEGORY);
   }
 
   const client = getClient();
@@ -893,14 +894,14 @@ export function emitLlmCall(opts: EmitLlmCallOptions): void {
   const status = opts.status ?? "ok";
   const payload: Record<string, unknown> = {
     model: opts.model,
-    system_prompt: (opts.systemPrompt ?? "").slice(0, MAX_LLM_TEXT),
-    user_message: (opts.userMessage ?? "").slice(0, MAX_LLM_TEXT),
+    system_prompt: cutClean(opts.systemPrompt ?? "", MAX_LLM_TEXT),
+    user_message: cutClean(opts.userMessage ?? "", MAX_LLM_TEXT),
     status,
   };
   if (opts.provider) payload["provider"] = opts.provider;
   if (opts.errorClass) payload["error_class"] = opts.errorClass;
   if (status === "ok") {
-    payload["response_text"] = (opts.responseText ?? "").slice(0, MAX_LLM_TEXT);
+    payload["response_text"] = cutClean(opts.responseText ?? "", MAX_LLM_TEXT);
     payload["input_tokens"] = inputTokens;
     payload["output_tokens"] = outputTokens;
   }

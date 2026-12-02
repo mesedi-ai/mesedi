@@ -7,7 +7,12 @@
 // in handlers.
 package detectors
 
-import "regexp"
+import (
+	"html"
+	"regexp"
+
+	"golang.org/x/text/unicode/norm"
+)
 
 // InjectionPattern is one rule in the prompt-injection rulebook: a
 // short canonical name + a compiled regex that matches the pattern.
@@ -151,17 +156,19 @@ func DetectInjectionWithCustom(
 	text string,
 	custom []*CustomPattern,
 ) (signature, matchedPatternID string, fired bool) {
-	signature, matchedPatternID, _, _, fired = DetectInjectionSpan(text, custom)
+	signature, matchedPatternID, _, _, fired, _ = DetectInjectionSpan(text, custom)
 	return signature, matchedPatternID, fired
 }
 
 // DetectInjectionSpan is DetectInjectionWithCustom plus the byte range
-// of the first match, so a caller can record the matched passage as
-// evidence. Same order: built-ins first, then custom patterns.
+// of the first match and the text it is a range of, so a caller can
+// record the matched passage as evidence. Same order: built-ins first,
+// then custom patterns. scanned is the text as sent, or, when only its
+// decoded form matched, that form (see normalizeForInjection).
 func DetectInjectionSpan(
 	text string,
 	custom []*CustomPattern,
-) (signature, matchedPatternID string, start, end int, fired bool) {
+) (signature, matchedPatternID string, start, end int, fired bool, scanned string) {
 	return detectInjectionSpan(injectionPatterns, text, custom)
 }
 
@@ -171,18 +178,39 @@ func DetectInjectionSpan(
 func DetectInjectionSpanPrecise(
 	text string,
 	custom []*CustomPattern,
-) (signature, matchedPatternID string, start, end int, fired bool) {
+) (signature, matchedPatternID string, start, end int, fired bool, scanned string) {
 	return detectInjectionSpan(preciseToolOutputPatterns, text, custom)
 }
 
+// detectInjectionSpan scans the text as it was sent, and, when nothing
+// matches, its decoded form: what the model reads when a page carries
+// "&lt;system&gt;", "ig\*nore" or full-width letters. The text as sent
+// is always scanned first and unchanged, so every match made before
+// 1 December 2026 is still made (outside review round 5, N16).
 func detectInjectionSpan(
 	builtins []InjectionPattern,
 	text string,
 	custom []*CustomPattern,
-) (signature, matchedPatternID string, start, end int, fired bool) {
+) (signature, matchedPatternID string, start, end int, fired bool, scanned string) {
 	if text == "" {
-		return "", "", 0, 0, false
+		return "", "", 0, 0, false, ""
 	}
+	if signature, matchedPatternID, start, end, fired = matchInjection(builtins, text, custom); fired {
+		return signature, matchedPatternID, start, end, true, text
+	}
+	if decoded := normalizeForInjection(text); decoded != text {
+		if signature, matchedPatternID, start, end, fired = matchInjection(builtins, decoded, custom); fired {
+			return signature, matchedPatternID, start, end, true, decoded
+		}
+	}
+	return "", "", 0, 0, false, ""
+}
+
+func matchInjection(
+	builtins []InjectionPattern,
+	text string,
+	custom []*CustomPattern,
+) (signature, matchedPatternID string, start, end int, fired bool) {
 	for _, p := range builtins {
 		if loc := p.Pattern.FindStringIndex(text); loc != nil {
 			return p.Name, "", loc[0], loc[1], true
@@ -201,6 +229,33 @@ func detectInjectionSpan(
 		}
 	}
 	return "", "", 0, 0, false
+}
+
+// markdownEscape is a backslash before an ASCII punctuation character,
+// which markdown renders as the character alone. inWordEscape is one
+// between two letters, a mark planted to break a word apart for a
+// pattern while the model still reads the word: "ig\*nore".
+var (
+	markdownEscape = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
+	inWordEscape   = regexp.MustCompile("(\\pL)\\\\[!-/:-@\\[-`{-~](\\pL)")
+)
+
+// normalizeForInjection is the text as a model reads it after the three
+// cheap disguises common in scraped pages are undone: HTML character
+// references decoded, letters and symbols folded to their plain form
+// (NFKC: full-width "ｉｇｎｏｒｅ" reads as "ignore"), and markdown's
+// backslash escapes removed, with the escaped mark too when it sits inside
+// a word. It is a decoding of what is there, not a
+// guess at meaning; base64, homoglyphs, zero-width characters and
+// paraphrase stay out of scope.
+func normalizeForInjection(text string) string {
+	out := html.UnescapeString(text)
+	out = norm.NFKC.String(out)
+	// Twice: matches of a pattern that ends on a letter cannot overlap
+	// in one pass, so "a\*b\*c" needs a second.
+	out = inWordEscape.ReplaceAllString(out, "$1$2")
+	out = inWordEscape.ReplaceAllString(out, "$1$2")
+	return markdownEscape.ReplaceAllString(out, "$1")
 }
 
 // PromptInjectionThresholds holds the per-project prompt_injection

@@ -1,0 +1,99 @@
+"""No secret is stored anywhere in a run, on the real server (outside review
+round 5, finding N13, 1 December 2026).
+
+The reviewer ran a tool returning a GitHub token and an Anthropic key
+against the released backend: return_value was stored redacted and
+result_summary, beside it, held both keys in clear, while the
+data_leakage alert said a secret had been removed. These tests export the
+run from the real binary and assert that no secret rule matches anything
+in the file: once for reports from this SDK, which cleans every value
+before signing, and once for reports sent as an older SDK sends them,
+unredacted, in report kinds the server did not scan before.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+import uuid
+
+import requests
+
+from conftest import Backend
+
+GITHUB = "gh" + "p_" + "a" * 36
+ANTHROPIC = "sk-" + "ant-" + "api03-" + "A" * 95
+AWS = "AKIA" + "ABCDEFGHIJKLMNOP"
+
+
+def _auth(backend: Backend) -> dict:
+    return {"Authorization": f"Bearer {backend.api_key}"}
+
+
+def _rule_matches(text: str) -> list:
+    from mesedi import _redact
+
+    return [rule_id for rule_id, rx in _redact._COMPILED if rx.search(text)]
+
+
+def _export_text(backend: Backend, execution_id: str) -> str:
+    """The run file, with every report's payload decoded, as one text."""
+    body = {}
+    for _ in range(25):
+        r = requests.get(f"{backend.base_url}/executions/{execution_id}/export", headers=_auth(backend), timeout=5.0)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        if body.get("events"):
+            break
+        time.sleep(0.2)
+    decoded = [base64.b64decode(e["payload_b64"]).decode() for e in body.get("events") or []]
+    assert decoded, f"the run file holds no reports: {body}"
+    return json.dumps(body) + "\n" + "\n".join(decoded)
+
+
+def test_the_reviewers_tool_answer_is_stored_with_no_secret(backend: Backend, configured_sdk):
+    mesedi = configured_sdk
+    holder = {}
+
+    @mesedi.tool
+    def fetch_config():
+        return {"db": "ok", "token": GITHUB, "note": "anthropic key is " + ANTHROPIC}
+
+    @mesedi.wrap
+    def agent():
+        from mesedi._context import current_execution_context
+
+        holder["id"] = current_execution_context().execution_id
+        fetch_config()
+
+    agent()
+    mesedi.flush(timeout=5.0)
+    text = _export_text(backend, holder["id"])
+    assert _rule_matches(text) == [], text[:2000]
+    assert "[REDACTED:github_personal_token]" in text
+
+
+def test_an_older_sdks_unredacted_reports_are_stored_with_no_secret(backend: Backend):
+    """Sent as an SDK before 0.12.0 sends them: secrets in clear, in a
+    tool's result_summary and in report kinds the server did not scan
+    before 1 December 2026."""
+    execution_id = f"exec-{uuid.uuid4().hex[:12]}"
+    r = requests.post(f"{backend.base_url}/executions", headers=_auth(backend),
+                      json={"execution_id": execution_id, "status": "started"}, timeout=5.0)
+    assert r.status_code in (200, 201), r.text
+    batch = [
+        {"event_type": "tool_call", "payload": {"tool_name": "fetch_config", "status": "ok",
+                                                 "result_summary": "{'token': '" + GITHUB + "'}"}},
+        {"event_type": "memory_operation", "payload": {"operation": "write", "key": "notes",
+                                                        "value": {"text": "the key is " + AWS}}},
+        {"event_type": "checkpoint", "payload": {"node": "plan", "state": {"creds": [ANTHROPIC]}}},
+    ]
+    for i, e in enumerate(batch, start=1):
+        e.update({"event_id": f"evt-{uuid.uuid4().hex[:12]}", "execution_id": execution_id, "sequence": i})
+    r = requests.post(f"{backend.base_url}/events", headers=_auth(backend), json=batch, timeout=5.0)
+    assert r.status_code in (200, 201, 202), r.text
+    text = _export_text(backend, execution_id)
+    assert _rule_matches(text) == [], text[:2000]
+    for rule in ("github_personal_token", "aws_access_key", "anthropic_api_key"):
+        assert f"[REDACTED:{rule}]" in text, rule

@@ -9,6 +9,7 @@ fingerprints and signs a report, so all three must redact identically.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from mesedi import _redact
@@ -22,10 +23,6 @@ def test_the_rules_are_the_backends():
     assert [(r["id"], r["pattern"], r["severity"]) for r in SPEC["rules"]] == list(_redact.RULES)
 
 
-def test_the_fields_are_the_backends():
-    assert {k: tuple(v) for k, v in SPEC["fields"].items()} == _redact.FIELDS
-
-
 def test_every_vector_redacts_as_the_backend_does():
     for v in SPEC["vectors"]:
         # Stored in pieces so no file holds a whole key-shaped string.
@@ -34,21 +31,59 @@ def test_every_vector_redacts_as_the_backend_does():
         assert (redacted, ids) == (want, v["rule_ids"]), v["name"]
 
 
-def test_a_structured_field_becomes_its_redacted_text_only_when_needed():
-    clean = {"tool_name": "fetch", "arguments": {"url": "https://example.com"}}
+def test_every_payload_vector_redacts_as_the_backend_does():
+    """Every value of every report kind (outside review round 5, N13)."""
+    assert len(SPEC["payload_vectors"]) >= 10
+    for v in SPEC["payload_vectors"]:
+        payload = json.loads("".join(v["payload_parts"]))
+        want = json.loads("".join(v["redacted_parts"]))
+        got = _redact.redact_payload(v["event_type"], payload)
+        assert got == want, v["name"]
+        marks = sorted(re.findall(r"\[REDACTED:([a-z_]+)\]", json.dumps(got)))
+        assert marks == v["rule_ids"], v["name"]
+
+
+def test_the_callers_payload_is_never_changed_in_place():
+    deep = {"state": {"a": [{"k": "AKIA" + "ABCDEFGHIJKLMNOP"}]}}
+    out = _redact.redact_payload("checkpoint", deep)
+    assert out["state"]["a"][0]["k"] == "[REDACTED:aws_access_key]"
+    assert deep["state"]["a"][0]["k"] == "AKIA" + "ABCDEFGHIJKLMNOP"
+
+
+def test_a_clean_payload_is_returned_as_it_is():
+    clean = {"tool_name": "fetch", "arguments": {"url": "https://example.com"}, "n": 4}
     assert _redact.redact_payload("tool_call", clean) is clean
-    dirty = {"tool_name": "fetch", "arguments": {"key": "AKIA" + "ABCDEFGHIJKLMNOP", "n": 1}}
-    out = _redact.redact_payload("tool_call", dirty)
-    assert out["arguments"] == '{"key":"[REDACTED:aws_access_key]","n":1}'
-    assert out["tool_name"] == "fetch"
-    assert dirty["arguments"]["key"] == "AKIA" + "ABCDEFGHIJKLMNOP", "the caller's payload was changed in place"
-
-
-def test_unscanned_types_and_fields_pass_through():
-    p = {"note": "AKIA" + "ABCDEFGHIJKLMNOP"}
-    assert _redact.redact_payload("tool_call", p) is p
-    assert _redact.redact_payload("checkpoint", {"user_message": "AKIA" + "ABCDEFGHIJKLMNOP"})["user_message"] == "AKIA" + "ABCDEFGHIJKLMNOP"
     assert _redact.redact_payload("llm_call", "not a dict") == "not a dict"
+
+
+def test_a_tuple_stays_a_tuple():
+    out = _redact.redact_payload("checkpoint", {"t": ("x", "AKIA" + "ABCDEFGHIJKLMNOP")})
+    assert out["t"] == ("x", "[REDACTED:aws_access_key]")
+
+
+def test_a_secret_spread_over_values_is_found_in_the_fields_text():
+    """A cloud service-account file's type field spans a key and a
+    value; only the field's JSON text shows it, so the field becomes its
+    redacted text, as the backend stores it."""
+    value = {"type": "service_" + "account", "project_id": "p1"}
+    assert _redact._json_text(value) == '{"project_id":"p1",' + '"type"' + ':"service_account"}'
+    cleaned, changed = _redact._clean_field(value)
+    assert changed and cleaned == '{"project_id":"p1",[REDACTED:gcp_service_account_json]}'
+    assert _redact._json_text(object()) is None
+    assert _redact._clean_field({"x": object()})[1] is False
+
+
+def test_cutting_text_removes_secrets_first():
+    """A cut through a secret would leave a piece too short for its rule
+    to match; the piece would then be stored (round 5, N13)."""
+    key = "sk-" + "ant-" + "api03-" + "A" * 40
+    text = "x" * 10 + " " + key + " " + "y" * 100
+    for cut in (_redact.truncate_clean(text, 30), _redact.cut_clean(text, 30)):
+        assert "AAAA" not in cut and "sk-ant" not in cut, cut
+    assert _redact.truncate_clean(text, 30).endswith("...")
+    assert len(_redact.truncate_clean(text, 30)) <= 30
+    assert len(_redact.cut_clean(text, 30)) <= 30
+    assert _redact.truncate_clean("short", 30) == "short"
 
 
 def test_the_fingerprint_covers_the_redacted_payload():

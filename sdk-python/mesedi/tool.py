@@ -32,6 +32,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
+from mesedi._redact import cut_clean, truncate_clean
 from mesedi._context import current_execution_context
 from mesedi._jcs import input_schema_hash
 from mesedi.client import get_client
@@ -487,7 +488,7 @@ def _tool_description(func: Any) -> str:
         # Mark the truncation inline. Without this a description that
         # grows past the cap looks identical to one that was edited,
         # and the drift detector would fire on a non-event.
-        return doc[:_MAX_TOOL_DESCRIPTION] + "...[truncated]"
+        return cut_clean(doc, _MAX_TOOL_DESCRIPTION) + "...[truncated]"
     return doc
 
 def _summarize_args(args: Any, kwargs: Any) -> Dict[str, Any]:
@@ -500,8 +501,7 @@ def _summarize_args(args: Any, kwargs: Any) -> Dict[str, Any]:
 
 def _truncate(s: str, max_len: int) -> str:
     """Truncate s to max_len chars, indicating truncation with an ellipsis."""
-    if len(s) <= max_len:
-        return s
-    # -3 to leave room for the "..." marker; the truncated string is
-    # still <= max_len total.
-    return s[: max_len - 3] + "..."
+    # Secrets out before cutting (see _redact.truncate_clean): this is
+    # how a tool's result_summary, its repr, is made, and a cut secret
+    # would otherwise survive (outside review round 5, N13).
+    return truncate_clean(s, max_len)

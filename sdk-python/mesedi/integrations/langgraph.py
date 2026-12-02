@@ -58,6 +58,7 @@ import time
 import uuid
 from typing import Any, Dict, Optional
 
+from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
 from mesedi.events import Event, EventType, utcnow_rfc3339
@@ -263,7 +264,7 @@ class MesediLangGraphHandler(MesediCallbackHandler):
         """
         r = repr(inputs)
         if len(r) > _MAX_NODE_STATE_REPR:
-            r = r[: _MAX_NODE_STATE_REPR - 3] + "..."
+            r = truncate_clean(r, _MAX_NODE_STATE_REPR)
         return r
 
     @staticmethod
@@ -285,7 +286,7 @@ class MesediLangGraphHandler(MesediCallbackHandler):
 
         state_repr = repr(state) if state is not None else ""
         if len(state_repr) > _MAX_NODE_STATE_REPR:
-            state_repr = state_repr[: _MAX_NODE_STATE_REPR - 3] + "..."
+            state_repr = truncate_clean(state_repr, _MAX_NODE_STATE_REPR)
 
         payload: Dict[str, Any] = {
             "name": f"langgraph.{node_event}.{node_name}",

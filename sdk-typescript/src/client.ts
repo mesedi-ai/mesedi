@@ -29,6 +29,7 @@
  * the encoder throws, the body ships uncompressed instead.
  */
 
+import { redactPayload } from "./redact.js";
 import { sendUnref } from "./_transport.js";
 import { ReportChainer, type ReportSigner } from "./chain.js";
 import { maybeCompress } from "./compress.js";
@@ -240,7 +241,9 @@ export class MesediClient {
     // blob; downstream retries reuse the already-trimmed payload
     // instead of re-running truncation on every attempt.
     if (this.maxPayloadBytes > 0) {
-      event.payload = maybeTruncate(event.payload, this.maxPayloadBytes);
+      // Secrets out first: a cut could leave part of a secret too short
+      // for its rule to match (outside review round 5, N13).
+      event.payload = maybeTruncate(redactPayload(event.event_type, event.payload), this.maxPayloadBytes);
     }
     this.enqueue({ kind: "event", body: event });
   }

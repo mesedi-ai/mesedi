@@ -634,7 +634,11 @@ type DLPScanResultPayload struct {
 	HighestSeverity string             `json:"highest_severity"`            // for fast filtering
 	HitCount        int                `json:"hit_count"`                   // sum of Count across Hits
 	Hits            []DLPScanResultHit `json:"hits"`                        // per-rule rollup
-	Action          string             `json:"action"`                      // "redacted" | "alerted" (medium-only)
+	// Fields names the parent's top-level fields a secret was found in,
+	// sorted. From 1 December 2026 every field of every report kind is
+	// scanned, so the alert says where; absent from earlier results.
+	Fields []string `json:"fields,omitempty"`
+	Action string   `json:"action"` // "redacted" | "alerted" (medium-only)
 }
 
 // InjectionAlertPayload is the outcome of one prompt-injection / boundary-

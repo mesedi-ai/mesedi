@@ -63,6 +63,7 @@ import time
 import uuid
 from typing import Any, Dict, Optional
 
+from mesedi._redact import cut_clean, truncate_clean
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
 from mesedi.events import Event, EventType, utcnow_rfc3339
@@ -296,7 +297,7 @@ def _summarize(obj: Any) -> str:
     except Exception:
         r = "<unrepr>"
     if len(r) > _MAX_STATE_REPR:
-        r = r[: _MAX_STATE_REPR - 3] + "..."
+        r = truncate_clean(r, _MAX_STATE_REPR)
     return r
 
 
@@ -410,8 +411,8 @@ def _emit_tool_call(
 
     payload: Dict[str, Any] = {
         "tool_name": tool_name,
-        "arguments": arguments[:_MAX_TOOL_INPUT_REPR],
-        "return_value": return_value[:_MAX_TOOL_OUTPUT_REPR],
+        "arguments": cut_clean(arguments, _MAX_TOOL_INPUT_REPR),
+        "return_value": cut_clean(return_value, _MAX_TOOL_OUTPUT_REPR),
         "latency_ms": int(duration_ms),
         "status": status,
     }

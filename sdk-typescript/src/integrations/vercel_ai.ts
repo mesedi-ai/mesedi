@@ -54,6 +54,7 @@
  *     the wrapper pattern instead for now.
  */
 
+import { truncateClean } from "../redact.js";
 import { getClient } from "../client.js";
 import { currentExecutionContext, newEventId } from "../context.js";
 import { Event, EventType, utcNowRfc3339 } from "../events.js";
@@ -457,7 +458,7 @@ function extractStepTokens(step: StepLike): [number, number] {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 3) + "...";
+  return truncateClean(s, max);
 }
 
 /**

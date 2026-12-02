@@ -30,6 +30,7 @@
  * is testable without installing the actual openai package.
  */
 
+import { truncateClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import {
@@ -510,7 +511,7 @@ function extractResponsesFields(response: ResponsesResponse): {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 3) + "...";
+  return truncateClean(s, max);
 }
 
 // ── non-chat surfaces (TS twin) ────────────────────────────────

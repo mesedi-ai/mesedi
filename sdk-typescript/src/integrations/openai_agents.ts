@@ -43,6 +43,7 @@
  *     instrumented.
  */
 
+import { cutClean, truncateClean } from "../redact.js";
 import { getClient } from "../client.js";
 import { currentExecutionContext, newEventId } from "../context.js";
 import { Event, EventType, utcNowRfc3339 } from "../events.js";
@@ -186,7 +187,7 @@ function summarize(obj: unknown): string {
     r = String(obj);
   }
   if (r.length > MAX_STATE_REPR) {
-    r = r.slice(0, MAX_STATE_REPR - 3) + "...";
+    r = truncateClean(r, MAX_STATE_REPR);
   }
   return r;
 }
@@ -273,8 +274,8 @@ function emitToolCall(
   if (!ctx) return;
   const payload: Record<string, unknown> = {
     tool_name: toolName,
-    arguments: argumentsRepr.slice(0, MAX_TOOL_INPUT_REPR),
-    return_value: returnValueRepr.slice(0, MAX_TOOL_OUTPUT_REPR),
+    arguments: cutClean(argumentsRepr, MAX_TOOL_INPUT_REPR),
+    return_value: cutClean(returnValueRepr, MAX_TOOL_OUTPUT_REPR),
     latency_ms: Math.trunc(durationMs),
     status,
   };

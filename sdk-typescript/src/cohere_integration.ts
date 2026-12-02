@@ -17,6 +17,7 @@
  * without installing cohere-ai.
  */
 
+import { truncateClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import {
@@ -361,7 +362,7 @@ function contentToString(content: ChatMessage["content"]): string {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max - 3) + "...";
+  return truncateClean(s, max);
 }
 
 // ── non-chat surfaces, embed + rerank (TS twin) ──────────────

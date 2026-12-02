@@ -2,15 +2,22 @@
  * Secret redaction before a report is fingerprinted and signed.
  *
  * From version 0.13.0 the SDK removes secrets from a report before it is
- * chained, so the secret never leaves this process and the report's
- * fingerprint (and signature) covers exactly what Mesedi stores. Until
- * then the backend removed them on arrival, after the fingerprint was
- * taken, so a redacted report's content no longer matched its
- * fingerprint and the evidence checker could not tell redaction from a
- * forgery (the outside review's round 4, finding N2).
+ * chained, so the report's fingerprint (and signature) covers exactly
+ * what Mesedi stores. Until then the backend removed them on arrival,
+ * after the fingerprint was taken, so a redacted report's content no
+ * longer matched its fingerprint and the evidence checker could not tell
+ * redaction from a forgery (the outside review's round 4, finding N2).
  *
- * The rules, the fields scanned and the results are the backend's own:
- * spec/dlp_redaction_test_vectors.json holds all three, and the backend, this
+ * From version 0.14.0 every value of every report is scanned: every
+ * string, every object key and every number, at any depth, and then each
+ * top-level field's JSON text, for a secret that spans several values.
+ * Until then only a fixed list of fields per report kind was scanned, so
+ * a secret in any other field (a tool's result_summary, a memory write,
+ * a checkpoint) was signed and stored in clear (the outside review's
+ * round 5, N13).
+ *
+ * The rules and the results are the backend's own:
+ * spec/dlp_redaction_test_vectors.json holds both, and the backend, this
  * SDK and the Python SDK each fail their tests if they differ from it.
  * The backend still scans every report as a second pass, and raises the
  * same data_leakage alert for each [REDACTED:rule] mark left here.
@@ -40,15 +47,6 @@ export const REDACTION_RULES: ReadonlyArray<readonly [string, string, string]> =
   ["stripe_live_restricted_key", "\\brk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
   ["stripe_live_secret_key", "\\bsk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
 ];
-
-/** The fields scanned for each event type. */
-export const REDACTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  llm_call: ["system_prompt", "user_message", "response_text", "exception_message"],
-  tool_call: ["arguments", "return_value", "error", "exception_message"],
-  mcp_call: ["arguments", "return_value", "error"],
-  validator_result: ["reason", "message"],
-  exception: ["message"],
-};
 
 const COMPILED = REDACTION_RULES.map(([id, pattern]) => [id, new RegExp(pattern, "g")] as const);
 
@@ -101,37 +99,107 @@ function sortedJson(value: unknown): string {
   });
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
 /**
- * The payload with secrets removed from the scanned fields of its event
- * type. A string field is scanned as it is; any other value as its JSON
- * text, replaced by the redacted text only when something was found, as
- * the backend does. The payload is copied, never changed in place; a
- * payload with nothing to remove is returned as it is.
+ * value with every secret in it removed, at any depth: strings, object
+ * keys and numbers (a card number sent as a number is still a card
+ * number). A number with a secret in it becomes its redacted text.
+ * Arrays and objects are copied only when something changed.
  */
-export function redactPayload(eventType: string, payload: Record<string, unknown>): Record<string, unknown> {
-  const fields = REDACTION_FIELDS[eventType];
-  if (!fields || !payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
-  let changed: Record<string, unknown> | null = null;
-  for (const key of fields) {
-    if (!(key in payload)) continue;
-    const value = payload[key];
-    let text: string;
-    if (typeof value === "string") {
-      text = value;
-    } else {
-      try {
-        const s = sortedJson(value);
-        if (s === undefined) continue;
-        text = s;
-      } catch {
-        continue;
-      }
+function clean(value: unknown): { value: unknown; changed: boolean } {
+  if (typeof value === "string") {
+    const r = redactText(value);
+    return { value: r.text, changed: r.ruleIds.length > 0 };
+  }
+  if (typeof value === "number") {
+    const r = redactText(JSON.stringify(value));
+    return r.ruleIds.length > 0 ? { value: r.text, changed: true } : { value, changed: false };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const items = value.map((v: unknown) => {
+      const c = clean(v);
+      changed = changed || c.changed;
+      return c.value;
+    });
+    return changed ? { value: items, changed } : { value, changed: false };
+  }
+  if (isPlainObject(value)) {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      const key = redactText(k);
+      const c = clean(v);
+      changed = changed || key.ruleIds.length > 0 || c.changed;
+      out[key.text] = c.value;
     }
-    const r = redactText(text);
-    if (r.ruleIds.length > 0) {
-      changed = changed ?? { ...payload };
-      changed[key] = r.text;
+    return changed ? { value: out, changed } : { value, changed: false };
+  }
+  return { value, changed: false };
+}
+
+/**
+ * One top-level field: every value in it, then, for a structured field,
+ * its JSON text, which catches a secret that spans several values (the
+ * type field of a cloud service-account file). A field with a
+ * secret left in its text becomes its redacted text, as before 0.14.0.
+ */
+function cleanField(value: unknown): { value: unknown; changed: boolean } {
+  const c = clean(value);
+  if (c.value !== null && typeof c.value === "object") {
+    let text: string | undefined;
+    try {
+      text = sortedJson(c.value);
+    } catch {
+      text = undefined;
+    }
+    if (text !== undefined) {
+      const r = redactText(text);
+      if (r.ruleIds.length > 0) return { value: r.text, changed: true };
     }
   }
-  return changed ?? payload;
+  return c;
+}
+
+/**
+ * The payload with every secret removed from every value, for every
+ * report kind. eventType is kept for callers; every kind is scanned the
+ * same way. The payload is copied, never changed in place; a payload
+ * with nothing to remove is returned as it is.
+ */
+export function redactPayload(_eventType: string, payload: Record<string, unknown>): Record<string, unknown> {
+  if (!isPlainObject(payload)) {
+    const c = cleanField(payload);
+    return (c.changed ? c.value : payload) as Record<string, unknown>;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    const key = redactText(k);
+    const c = cleanField(v);
+    changed = changed || key.ruleIds.length > 0 || c.changed;
+    out[key.text] = c.value;
+  }
+  return changed ? out : payload;
+}
+
+/**
+ * text cut to max characters with a "..." marker, secrets removed first:
+ * cutting first could leave part of a secret too short for its rule to
+ * match, and so stored.
+ */
+export function truncateClean(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cleaned = redactText(text).text;
+  if (cleaned.length <= max) return cleaned;
+  return cleaned.slice(0, max - 3) + "...";
+}
+
+/** text cut to its first max characters, secrets removed first. */
+export function cutClean(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return redactText(text).text.slice(0, max);
 }

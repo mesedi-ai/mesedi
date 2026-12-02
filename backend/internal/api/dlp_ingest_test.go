@@ -17,10 +17,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
+	"mesedi/backend/internal/detectors"
 	"mesedi/backend/internal/dlp"
 	"mesedi/backend/internal/store"
 )
@@ -66,8 +70,7 @@ func buildHandlersForDLPTest(t *testing.T) *Handlers {
 }
 
 // makeLLMCallEvent constructs a minimal llm_call event whose
-// user_message field contains the supplied secret. applyDLPToBatch
-// scans user_message per dlp_ingest.go scanFieldKeys.
+// user_message field contains the supplied secret.
 func makeLLMCallEvent(secret string) events.Event {
 	payload, _ := json.Marshal(map[string]any{
 		"user_message": "please process " + secret + " for me",
@@ -214,24 +217,131 @@ func Test_applyDLPToBatch_SDKRedactedSecretStillAlertsAndIsLeftAsSent(t *testing
 	}
 }
 
-// The SDKs scan the same fields as ingest; spec/dlp_redaction_test_vectors.json
-// says which, and this test holds the backend to it.
-func TestIngestScansTheFieldsTheSharedSpecNames(t *testing.T) {
+// Every value of every report kind is scanned, as the SDKs scan it
+// (outside review round 5, N13). spec/dlp_redaction_test_vectors.json
+// holds the whole-report cases; this runs each through ingest.
+func TestIngestRedactsEverySharedPayloadVector(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "dlp_redaction_test_vectors.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var spec struct {
-		Fields map[string][]string `json:"fields"`
+		PayloadVectors []struct {
+			Name          string   `json:"name"`
+			EventType     string   `json:"event_type"`
+			PayloadParts  []string `json:"payload_parts"`
+			RedactedParts []string `json:"redacted_parts"`
+			RuleIDs       []string `json:"rule_ids"`
+		} `json:"payload_vectors"`
 	}
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
-	got := map[string][]string{}
-	for typ, keys := range scanFieldKeys {
-		got[string(typ)] = keys
+	if len(spec.PayloadVectors) < 10 {
+		t.Fatalf("the spec holds %d payload vectors; want at least 10", len(spec.PayloadVectors))
 	}
-	if !reflect.DeepEqual(got, spec.Fields) {
-		t.Fatalf("ingest scans %v; the shared spec says %v", got, spec.Fields)
+	scanner, err := dlp.NewScanner(nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	h := &Handlers{Logger: quietLogger(), Store: &stubDLPStore{}, DLPScanner: scanner}
+	for _, v := range spec.PayloadVectors {
+		sent := events.Event{
+			EventID: "evt_vec", ExecutionID: "exec_vec", EventType: events.EventType(v.EventType), Sequence: 1,
+			Payload: json.RawMessage(strings.Join(v.PayloadParts, "")),
+		}
+		out, _ := h.applyDLPToBatch(context.Background(), "proj_test", []events.Event{sent})
+		if got, want := jsonValue(t, out[0].Payload), jsonValue(t, []byte(strings.Join(v.RedactedParts, ""))); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: stored %s; spec %s", v.Name, out[0].Payload, strings.Join(v.RedactedParts, ""))
+		}
+		ids := []string{}
+		if len(out) == 2 {
+			var p events.DLPScanResultPayload
+			if err := json.Unmarshal(out[1].Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			for _, hit := range p.Hits {
+				for i := 0; i < hit.Count; i++ {
+					ids = append(ids, hit.RuleID)
+				}
+			}
+			if len(p.Fields) == 0 {
+				t.Errorf("%s: the alert names no field", v.Name)
+			}
+		}
+		sort.Strings(ids)
+		if !reflect.DeepEqual(ids, v.RuleIDs) {
+			t.Errorf("%s: alert rules %v; spec %v", v.Name, ids, v.RuleIDs)
+		}
+	}
+}
+
+// jsonValue decodes JSON keeping numbers as their exact text.
+func jsonValue(t *testing.T, b []byte) any { // any: a decoded JSON value for comparison
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v any // any: see above
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("not JSON: %s: %v", b, err)
+	}
+	return v
+}
+
+// The alert names the field a secret was in, and a field outside the old
+// list raises it: before 1 December 2026 a tool's result_summary was not
+// scanned, so the secret was stored and no alert said so.
+func Test_applyDLPToBatch_ResultSummaryIsScannedAndNamed(t *testing.T) {
+	scanner, err := dlp.NewScanner(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{Logger: quietLogger(), Store: &stubDLPStore{}, DLPScanner: scanner}
+	payload, _ := json.Marshal(map[string]any{
+		"tool_name": "fetch", "status": "ok", "result_summary": "{'token': 'AKIA" + "ABCDEFGHIJKLMNOP'}",
+		"return_value": map[string]any{"n": 1},
+	})
+	sent := events.Event{EventID: "evt_rs", ExecutionID: "exec_rs", EventType: events.EventTypeToolCall, Sequence: 1, Payload: payload}
+	out, _ := h.applyDLPToBatch(context.Background(), "proj_test", []events.Event{sent})
+	if len(out) != 2 {
+		t.Fatalf("want the report and its alert; got %v", eventTypes(out))
+	}
+	if bytes.Contains(out[0].Payload, []byte("AKIA"+"ABCDEFGHIJKLMNOP")) {
+		t.Fatalf("the secret was stored: %s", out[0].Payload)
+	}
+	var p events.DLPScanResultPayload
+	if err := json.Unmarshal(out[1].Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p.Fields, []string{"result_summary"}) {
+		t.Errorf("alert fields %v; want [result_summary]", p.Fields)
+	}
+}
+
+// A project pattern written against a structured field's JSON text still
+// matches, as it did when only whole fields were scanned: keeping every
+// match made before 1 December 2026 is part of scanning every value.
+func Test_applyDLPToBatch_ProjectPatternOnJSONTextStillMatches(t *testing.T) {
+	custom := []*detectors.CustomPattern{{PatternID: "pw", Pattern: `"password":"[^"]+"`, Severity: "high", Compiled: regexp.MustCompile(`"password":"[^"]+"`)}}
+	c := payloadCleaner{h: &Handlers{DLPScanner: mustScanner(t)}, custom: custom}
+	raw := []byte(`{"arguments":{"password":"hunter2","user":"a"},"n":12345678901234567890}`)
+	out, changed, ok := c.cleanPayload(raw)
+	if !ok || !changed {
+		t.Fatalf("changed=%v ok=%v; want a change", changed, ok)
+	}
+	if bytes.Contains(out, []byte("hunter2")) {
+		t.Fatalf("the password was stored: %s", out)
+	}
+	if !bytes.Contains(out, []byte("12345678901234567890")) {
+		t.Errorf("a large number was not kept exactly: %s", out)
+	}
+}
+
+func mustScanner(t *testing.T) *dlp.Scanner {
+	t.Helper()
+	s, err := dlp.NewScanner(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

@@ -34,6 +34,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from mesedi._redact import cut_clean
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
 from mesedi.events import Event, EventType, utcnow_rfc3339
@@ -175,12 +176,12 @@ def validator_result(
         "severity": severity,
     }
     if message:
-        payload["message"] = message[:_MAX_VALIDATOR_MSG]
+        payload["message"] = cut_clean(message, _MAX_VALIDATOR_MSG)
     if category:
         # Truncate client-side so the wire payload stays bounded;
         # backend re-sanitizes (strips control chars + re-caps) as
         # defense-in-depth.
-        payload["category"] = category[:_MAX_VALIDATOR_CATEGORY]
+        payload["category"] = cut_clean(category, _MAX_VALIDATOR_CATEGORY)
 
     client.submit_event(Event(
         event_id=f"evt-{uuid.uuid4().hex[:12]}",
@@ -275,8 +276,8 @@ def emit_llm_call(
     client = get_client()
     payload: Dict[str, Any] = {
         "model": model,
-        "system_prompt": (system_prompt or "")[:_MAX_LLM_SYSTEM],
-        "user_message": (user_message or "")[:_MAX_LLM_USER_MSG],
+        "system_prompt": cut_clean(system_prompt or "", _MAX_LLM_SYSTEM),
+        "user_message": cut_clean(user_message or "", _MAX_LLM_USER_MSG),
         "status": status,
     }
     if provider:
@@ -284,7 +285,7 @@ def emit_llm_call(
     if error_class:
         payload["error_class"] = error_class
     if status == "ok":
-        payload["response_text"] = (response_text or "")[:_MAX_LLM_RESPONSE]
+        payload["response_text"] = cut_clean(response_text or "", _MAX_LLM_RESPONSE)
         payload["input_tokens"] = int(input_tokens)
         payload["output_tokens"] = int(output_tokens)
 
