@@ -86,6 +86,10 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// The run's own record is free text the client wrote; secrets in it
+	// are removed before it is stored (outside review round 6, N24).
+	secretFields, secretHits := h.cleanExecutionText(r.Context(), &exec)
+
 	if err := h.Store.CreateExecution(r.Context(), &exec); err != nil {
 		h.Logger.Error("create execution failed",
 			"execution_id", exec.ExecutionID,
@@ -94,6 +98,8 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "persist failed: "+err.Error())
 		return
 	}
+
+	h.alertOnExecutionText(r.Context(), &exec, secretFields, secretHits)
 
 	// , increment the per-period execution counter. Best-effort:
 	// a failure here logs a warning but does not propagate to the

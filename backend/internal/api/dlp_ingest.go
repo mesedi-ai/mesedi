@@ -1,8 +1,9 @@
 // DLP ingest helpers. When the global DLP scanner
 // is configured, HandleIngestEvents calls applyDLPToBatch before
-// persistence: each llm_call / tool_call payload is scanned against
-// the rule registry, matched secrets are replaced with stable
-// `[REDACTED:rule_id]` tokens, and a sibling dlp_scan_result event is
+// persistence: every value of every report is scanned against the rule
+// registry (see payloadCleaner in dlp_payload_cleaner.go), matched
+// secrets are replaced with stable `[REDACTED:rule_id]` tokens, and a
+// sibling dlp_scan_result event is
 // generated for each event that had ANY hit (critical, high, or
 // medium). The handler's downstream FindFirstDLPSignalForSeverities
 // query honors the per-project DataLeakageThresholds.AllowedSeverities
@@ -46,14 +47,14 @@ import (
 // shared cases the SDKs and this file must all pass.
 
 // applyDLPToBatch is the orchestrator. For each event in batch:
-//   - If event_type has fields the scanner cares about, decode the
-//     payload, scan each scanable field, and on hit replace the
-//     matched bytes with `[REDACTED:rule_id]` tokens. Re-encode.
-//   - If the redacted event had at least one critical/high hit,
-//     generate a sibling dlp_scan_result event linking back via
-//     parent_event_id. Lower-severity (medium) hits are recorded in
-//     the parent event's redaction but don't generate a sibling
-//     event (the threshold for "page the on-call" is critical/high).
+//   - Decode the payload and clean every value in it (payloadCleaner):
+//     every string, object key and number, then each structured
+//     top-level field's JSON text; matched bytes become
+//     `[REDACTED:rule_id]` tokens. Re-encode only if something changed.
+//   - If the event had any hit (critical, high or medium), generate a
+//     sibling dlp_scan_result event linking back via parent_event_id
+//     and naming the fields; which severities promote to a
+//     failure_group is decided later by the project's severity policy.
 //
 // Returns a new batch slice with redacted parents + interleaved
 // sibling events. The caller (HandleIngestEvents) passes this to
@@ -334,6 +335,24 @@ func sdkRedactionHits(s string) []dlp.Hit {
 }
 
 func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Severity, fields []string) (events.Event, error) {
+	return buildDLPScanResult(dlpScanParent{
+		ExecutionID: parent.ExecutionID, EventID: parent.EventID, Type: string(parent.EventType),
+		Sequence: parent.Sequence, Timestamp: parent.Timestamp,
+	}, hits, highest, fields)
+}
+
+// dlpScanParent is what a dlp_scan_result points back to: a report, or,
+// for secrets removed from a run's own record, the run (Type
+// "execution", no event id).
+type dlpScanParent struct {
+	ExecutionID string
+	EventID     string
+	Type        string
+	Sequence    int
+	Timestamp   time.Time
+}
+
+func buildDLPScanResult(parent dlpScanParent, hits []dlp.Hit, highest dlp.Severity, fields []string) (events.Event, error) {
 	summaries := dlp.Summarize(hits)
 	payloadHits := make([]events.DLPScanResultHit, len(summaries))
 	totalCount := 0
@@ -352,7 +371,7 @@ func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Se
 	// refinement). The label is good enough for the dashboard
 	// timeline.
 	scanLayer := "unknown"
-	switch parent.EventType {
+	switch events.EventType(parent.Type) {
 	case events.EventTypeLLMCall:
 		scanLayer = "llm_prompt"
 	case events.EventTypeToolCall:
@@ -362,12 +381,12 @@ func buildDLPScanResultEvent(parent events.Event, hits []dlp.Hit, highest dlp.Se
 	default:
 		// Every report kind is scanned; name the kind rather than
 		// "unknown".
-		scanLayer = string(parent.EventType)
+		scanLayer = parent.Type
 	}
 	payload := events.DLPScanResultPayload{
 		ScanLayer:       scanLayer,
 		ParentEventID:   parent.EventID,
-		ParentEventType: string(parent.EventType),
+		ParentEventType: parent.Type,
 		HighestSeverity: string(highest),
 		HitCount:        totalCount,
 		Hits:            payloadHits,

@@ -4,19 +4,19 @@
     {
       "id": "anthropic_api_key",
       "label": "Anthropic API key",
-      "pattern": "\\bsk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\\b",
+      "pattern": "sk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\\b",
       "severity": "critical"
     },
     {
       "id": "aws_access_key",
       "label": "AWS access key ID",
-      "pattern": "\\bAKIA[0-9A-Z]{16}\\b",
+      "pattern": "AKIA[0-9A-Z]{16}\\b",
       "severity": "critical"
     },
     {
       "id": "aws_temporary_token",
       "label": "AWS temporary credentials token",
-      "pattern": "\\bASIA[0-9A-Z]{16}\\b",
+      "pattern": "ASIA[0-9A-Z]{16}\\b",
       "severity": "critical"
     },
     {
@@ -34,25 +34,31 @@
     {
       "id": "gemini_api_key",
       "label": "Google AI / Gemini API key",
-      "pattern": "\\bAIza[A-Za-z0-9_-]{35}\\b",
+      "pattern": "AIza[A-Za-z0-9_-]{35}\\b",
       "severity": "critical"
     },
     {
       "id": "github_personal_token",
       "label": "GitHub personal access token (classic / fine-grained)",
-      "pattern": "\\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\\b",
+      "pattern": "(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\\b",
       "severity": "critical"
     },
     {
       "id": "github_oauth_token",
       "label": "GitHub OAuth user token",
-      "pattern": "\\b(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\\b",
+      "pattern": "(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\\b",
+      "severity": "critical"
+    },
+    {
+      "id": "huggingface_token",
+      "label": "Hugging Face access token (hf_) or organization API token (api_org_)",
+      "pattern": "(?:hf_|api_org_)[A-Za-z0-9]{30,}\\b",
       "severity": "critical"
     },
     {
       "id": "jwt",
       "label": "JSON Web Token (JWT)",
-      "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b",
+      "pattern": "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b",
       "severity": "critical"
     },
     {
@@ -70,7 +76,7 @@
     {
       "id": "slack_token",
       "label": "Slack token",
-      "pattern": "\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b",
+      "pattern": "xox[baprs]-[A-Za-z0-9-]{10,}\\b",
       "severity": "critical"
     },
     {
@@ -82,491 +88,232 @@
     {
       "id": "stripe_live_publishable_key",
       "label": "Stripe live publishable key",
-      "pattern": "\\bpk_live_[0-9a-zA-Z]{24,}\\b",
+      "pattern": "pk_live_[0-9a-zA-Z]{24,}\\b",
       "severity": "critical"
     },
     {
       "id": "stripe_live_restricted_key",
       "label": "Stripe live restricted key",
-      "pattern": "\\brk_live_[0-9a-zA-Z]{24,}\\b",
+      "pattern": "rk_live_[0-9a-zA-Z]{24,}\\b",
       "severity": "critical"
     },
     {
       "id": "stripe_live_secret_key",
       "label": "Stripe live secret key",
-      "pattern": "\\bsk_live_[0-9a-zA-Z]{24,}\\b",
+      "pattern": "sk_live_[0-9a-zA-Z]{24,}\\b",
       "severity": "critical"
     }
   ],
   "vectors": [
     {
       "name": "no secret",
-      "text_parts": [
-        "just a",
-        " norma",
-        "l sent",
-        "ence w",
-        "ith sk",
-        "- and ",
-        "AKIA i",
-        "n it"
-      ],
-      "redacted_parts": [
-        "just a",
-        " norma",
-        "l sent",
-        "ence w",
-        "ith sk",
-        "- and ",
-        "AKIA i",
-        "n it"
-      ],
+      "text_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
+      "redacted_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
       "rule_ids": []
     },
     {
       "name": "anthropic key, which the OpenAI rule also matches",
-      "text_parts": [
-        "key sk",
-        "-ant-a",
-        "pi03-A",
-        "BCDEFG",
-        "HIJKLM",
-        "NOPQRS",
-        "TUVWXY",
-        "Z01234",
-        "5 end"
-      ],
-      "redacted_parts": [
-        "key [R",
-        "EDACTE",
-        "D:anth",
-        "ropic_",
-        "api_ke",
-        "y] end"
-      ],
-      "rule_ids": [
-        "anthropic_api_key"
-      ]
+      "text_parts": ["key sk", "-ant-a", "pi03-A", "BCDEFG", "HIJKLM", "NOPQRS", "TUVWXY", "Z01234", "5 end"],
+      "redacted_parts": ["key [R", "EDACTE", "D:anth", "ropic_", "api_ke", "y] end"],
+      "rule_ids": ["anthropic_api_key"]
     },
     {
       "name": "openai key",
-      "text_parts": [
-        "token=",
-        "sk-pro",
-        "j-abcd",
-        "efghij",
-        "klmnop",
-        "qrstuv",
-        "wxyz01",
-        "23"
-      ],
-      "redacted_parts": [
-        "token=",
-        "[REDAC",
-        "TED:op",
-        "enai_a",
-        "pi_key",
-        "]"
-      ],
-      "rule_ids": [
-        "openai_api_key"
-      ]
+      "text_parts": ["token=", "sk-pro", "j-abcd", "efghij", "klmnop", "qrstuv", "wxyz01", "23"],
+      "redacted_parts": ["token=", "[REDAC", "TED:op", "enai_a", "pi_key", "]"],
+      "rule_ids": ["openai_api_key"]
     },
     {
       "name": "aws access key",
-      "text_parts": [
-        "AKIAAB",
-        "CDEFGH",
-        "IJKLMN",
-        "OP"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:aw",
-        "s_acce",
-        "ss_key",
-        "]"
-      ],
-      "rule_ids": [
-        "aws_access_key"
-      ]
+      "text_parts": ["AKIAAB", "CDEFGH", "IJKLMN", "OP"],
+      "redacted_parts": ["[REDAC", "TED:aw", "s_acce", "ss_key", "]"],
+      "rule_ids": ["aws_access_key"]
     },
     {
       "name": "aws temporary token",
-      "text_parts": [
-        "creds ",
-        "ASIAAB",
-        "CDEFGH",
-        "IJKLMN",
-        "OP."
-      ],
-      "redacted_parts": [
-        "creds ",
-        "[REDAC",
-        "TED:aw",
-        "s_temp",
-        "orary_",
-        "token]",
-        "."
-      ],
-      "rule_ids": [
-        "aws_temporary_token"
-      ]
+      "text_parts": ["creds ", "ASIAAB", "CDEFGH", "IJKLMN", "OP."],
+      "redacted_parts": ["creds ", "[REDAC", "TED:aw", "s_temp", "orary_", "token]", "."],
+      "rule_ids": ["aws_temporary_token"]
     },
     {
       "name": "credit card",
-      "text_parts": [
-        "card 4",
-        "111 11",
-        "11 111",
-        "1 1111",
-        " exp"
-      ],
-      "redacted_parts": [
-        "card [",
-        "REDACT",
-        "ED:cre",
-        "dit_ca",
-        "rd_pan",
-        "] exp"
-      ],
-      "rule_ids": [
-        "credit_card_pan"
-      ]
+      "text_parts": ["card 4", "111 11", "11 111", "1 1111", " exp"],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "] exp"],
+      "rule_ids": ["credit_card_pan"]
     },
     {
       "name": "gcp service account",
-      "text_parts": [
-        "{\"type",
-        "\": \"se",
-        "rvice_",
-        "accoun",
-        "t\", \"p",
-        "roject",
-        "_id\": ",
-        "\"x\"}"
-      ],
-      "redacted_parts": [
-        "{[REDA",
-        "CTED:g",
-        "cp_ser",
-        "vice_a",
-        "ccount",
-        "_json]",
-        ", \"pro",
-        "ject_i",
-        "d\": \"x",
-        "\"}"
-      ],
-      "rule_ids": [
-        "gcp_service_account_json"
-      ]
+      "text_parts": ["{\"type", "\": \"se", "rvice_", "accoun", "t\", \"p", "roject", "_id\": ", "\"x\"}"],
+      "redacted_parts": ["{[REDA", "CTED:g", "cp_ser", "vice_a", "ccount", "_json]", ", \"pro", "ject_i", "d\": \"x", "\"}"],
+      "rule_ids": ["gcp_service_account_json"]
     },
     {
       "name": "gemini key",
-      "text_parts": [
-        "AIzaSy",
-        "A12345",
-        "67890a",
-        "bcdefg",
-        "hijklm",
-        "nopqrs",
-        "tuv"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:ge",
-        "mini_a",
-        "pi_key",
-        "]"
-      ],
-      "rule_ids": [
-        "gemini_api_key"
-      ]
+      "text_parts": ["AIzaSy", "A12345", "67890a", "bcdefg", "hijklm", "nopqrs", "tuv"],
+      "redacted_parts": ["[REDAC", "TED:ge", "mini_a", "pi_key", "]"],
+      "rule_ids": ["gemini_api_key"]
     },
     {
       "name": "github personal token",
-      "text_parts": [
-        "ghp_ab",
-        "cdefgh",
-        "ijklmn",
-        "opqrst",
-        "uvwxyz",
-        "012345",
-        "6789"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:gi",
-        "thub_p",
-        "ersona",
-        "l_toke",
-        "n]"
-      ],
-      "rule_ids": [
-        "github_personal_token"
-      ]
+      "text_parts": ["ghp_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
     },
     {
       "name": "github oauth token",
-      "text_parts": [
-        "gho_ab",
-        "cdefgh",
-        "ijklmn",
-        "opqrst",
-        "uvwxyz",
-        "012345",
-        "6789"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:gi",
-        "thub_o",
-        "auth_t",
-        "oken]"
-      ],
-      "rule_ids": [
-        "github_oauth_token"
-      ]
+      "text_parts": ["gho_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken]"],
+      "rule_ids": ["github_oauth_token"]
     },
     {
       "name": "jwt",
-      "text_parts": [
-        "Bearer",
-        " eyJhb",
-        "GciOiJ",
-        "IUzI1N",
-        "iJ9.ey",
-        "JzdWIi",
-        "OiIxMj",
-        "M0NTY3",
-        "ODkwIn",
-        "0.dozj",
-        "gNryP4",
-        "J3jVmN",
-        "Hl0w5N",
-        "_XgL0n",
-        "3I9PlF",
-        "UP0THs",
-        "R8U"
-      ],
-      "redacted_parts": [
-        "Bearer",
-        " [REDA",
-        "CTED:j",
-        "wt]"
-      ],
-      "rule_ids": [
-        "jwt"
-      ]
+      "text_parts": ["Bearer", " eyJhb", "GciOiJ", "IUzI1N", "iJ9.ey", "JzdWIi", "OiIxMj", "M0NTY3", "ODkwIn", "0.dozj", "gNryP4", "J3jVmN", "Hl0w5N", "_XgL0n", "3I9PlF", "UP0THs", "R8U"],
+      "redacted_parts": ["Bearer", " [REDA", "CTED:j", "wt]"],
+      "rule_ids": ["jwt"]
     },
     {
       "name": "private key",
-      "text_parts": [
-        "-----B",
-        "EGIN R",
-        "SA PRI",
-        "VATE K",
-        "EY----",
-        "-\nMIIE"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:pr",
-        "ivate_",
-        "key_pe",
-        "m]\nMII",
-        "E"
-      ],
-      "rule_ids": [
-        "private_key_pem"
-      ]
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nMIIE"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nMII", "E"],
+      "rule_ids": ["private_key_pem"]
     },
     {
       "name": "slack token",
-      "text_parts": [
-        "xoxb-1",
-        "234567",
-        "890-ab",
-        "cdefgh",
-        "ij"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:sl",
-        "ack_to",
-        "ken]"
-      ],
-      "rule_ids": [
-        "slack_token"
-      ]
+      "text_parts": ["xoxb-1", "234567", "890-ab", "cdefgh", "ij"],
+      "redacted_parts": ["[REDAC", "TED:sl", "ack_to", "ken]"],
+      "rule_ids": ["slack_token"]
     },
     {
       "name": "us ssn",
-      "text_parts": [
-        "ssn 12",
-        "3-45-6",
-        "789."
-      ],
-      "redacted_parts": [
-        "ssn [R",
-        "EDACTE",
-        "D:ssn_",
-        "us]."
-      ],
-      "rule_ids": [
-        "ssn_us"
-      ]
+      "text_parts": ["ssn 12", "3-45-6", "789."],
+      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us]."],
+      "rule_ids": ["ssn_us"]
     },
     {
       "name": "stripe publishable",
-      "text_parts": [
-        "pk_liv",
-        "e_abcd",
-        "efghij",
-        "klmnop",
-        "qrstuv",
-        "wx"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:st",
-        "ripe_l",
-        "ive_pu",
-        "blisha",
-        "ble_ke",
-        "y]"
-      ],
-      "rule_ids": [
-        "stripe_live_publishable_key"
-      ]
+      "text_parts": ["pk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
+      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_pu", "blisha", "ble_ke", "y]"],
+      "rule_ids": ["stripe_live_publishable_key"]
     },
     {
       "name": "stripe restricted",
-      "text_parts": [
-        "rk_liv",
-        "e_abcd",
-        "efghij",
-        "klmnop",
-        "qrstuv",
-        "wx"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:st",
-        "ripe_l",
-        "ive_re",
-        "strict",
-        "ed_key",
-        "]"
-      ],
-      "rule_ids": [
-        "stripe_live_restricted_key"
-      ]
+      "text_parts": ["rk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
+      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_re", "strict", "ed_key", "]"],
+      "rule_ids": ["stripe_live_restricted_key"]
     },
     {
       "name": "stripe secret",
-      "text_parts": [
-        "sk_liv",
-        "e_abcd",
-        "efghij",
-        "klmnop",
-        "qrstuv",
-        "wx"
-      ],
-      "redacted_parts": [
-        "[REDAC",
-        "TED:st",
-        "ripe_l",
-        "ive_se",
-        "cret_k",
-        "ey]"
-      ],
-      "rule_ids": [
-        "stripe_live_secret_key"
-      ]
+      "text_parts": ["sk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
+      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_se", "cret_k", "ey]"],
+      "rule_ids": ["stripe_live_secret_key"]
     },
     {
       "name": "two secrets",
-      "text_parts": [
-        "a AKIA",
-        "ABCDEF",
-        "GHIJKL",
-        "MNOP b",
-        " 123-4",
-        "5-6789",
-        " c"
-      ],
-      "redacted_parts": [
-        "a [RED",
-        "ACTED:",
-        "aws_ac",
-        "cess_k",
-        "ey] b ",
-        "[REDAC",
-        "TED:ss",
-        "n_us] ",
-        "c"
-      ],
-      "rule_ids": [
-        "aws_access_key",
-        "ssn_us"
-      ]
+      "text_parts": ["a AKIA", "ABCDEF", "GHIJKL", "MNOP b", " 123-4", "5-6789", " c"],
+      "redacted_parts": ["a [RED", "ACTED:", "aws_ac", "cess_k", "ey] b ", "[REDAC", "TED:ss", "n_us] ", "c"],
+      "rule_ids": ["aws_access_key", "ssn_us"]
     },
     {
       "name": "next to a non-ASCII letter",
-      "text_parts": [
-        "é AKIA",
-        "ABCDEF",
-        "GHIJKL",
-        "MNOP é"
-      ],
-      "redacted_parts": [
-        "é [RED",
-        "ACTED:",
-        "aws_ac",
-        "cess_k",
-        "ey] é"
-      ],
-      "rule_ids": [
-        "aws_access_key"
-      ]
+      "text_parts": ["\u00e9 AKIA", "ABCDEF", "GHIJKL", "MNOP \u00e9"],
+      "redacted_parts": ["\u00e9 [RED", "ACTED:", "aws_ac", "cess_k", "ey] \u00e9"],
+      "rule_ids": ["aws_access_key"]
     },
     {
-      "name": "glued to a word, so no boundary",
-      "text_parts": [
-        "xAKIAA",
-        "BCDEFG",
-        "HIJKLM",
-        "NOP"
-      ],
-      "redacted_parts": [
-        "xAKIAA",
-        "BCDEFG",
-        "HIJKLM",
-        "NOP"
-      ],
-      "rule_ids": []
+      "name": "glued to a letter: caught since the distinctive prefixes dropped the word boundary",
+      "text_parts": ["xAKIAA", "BCDEFG", "HIJKLM", "NOP"],
+      "redacted_parts": ["x[REDA", "CTED:a", "ws_acc", "ess_ke", "y]"],
+      "rule_ids": ["aws_access_key"]
     },
     {
       "name": "already redacted",
-      "text_parts": [
-        "token ",
-        "[REDAC",
-        "TED:aw",
-        "s_acce",
-        "ss_key",
-        "] here"
-      ],
-      "redacted_parts": [
-        "token ",
-        "[REDAC",
-        "TED:aw",
-        "s_acce",
-        "ss_key",
-        "] here"
-      ],
+      "text_parts": ["token ", "[REDAC", "TED:aw", "s_acce", "ss_key", "] here"],
+      "redacted_parts": ["token ", "[REDAC", "TED:aw", "s_acce", "ss_key", "] here"],
       "rule_ids": []
+    },
+    {
+      "name": "a key glued to an underscore",
+      "text_parts": ["user i", "d_ghp_", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", " logge", "d in"],
+      "redacted_parts": ["user i", "d_[RED", "ACTED:", "github", "_perso", "nal_to", "ken] l", "ogged ", "in"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a key glued to a digit and letters",
+      "text_parts": ["KEY9AK", "IAQWER", "TYUIOP", "ASDFGH", " in th", "e env ", "dump"],
+      "redacted_parts": ["KEY9[R", "EDACTE", "D:aws_", "access", "_key] ", "in the", " env d", "ump"],
+      "rule_ids": ["aws_access_key"]
+    },
+    {
+      "name": "a Hugging Face personal key",
+      "text_parts": ["token=", "hf_aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "x"],
+      "redacted_parts": ["token=", "[REDAC", "TED:hu", "ggingf", "ace_to", "ken]"],
+      "rule_ids": ["huggingface_token"]
+    },
+    {
+      "name": "a Hugging Face key glued to a word",
+      "text_parts": ["my_hf_", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3x e", "nd"],
+      "redacted_parts": ["my_[RE", "DACTED", ":huggi", "ngface", "_token", "] end"],
+      "rule_ids": ["huggingface_token"]
+    },
+    {
+      "name": "a Hugging Face organisation key",
+      "text_parts": ["org ke", "y api_", "org_Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9y"],
+      "redacted_parts": ["org ke", "y [RED", "ACTED:", "huggin", "gface_", "token]"],
+      "rule_ids": ["huggingface_token"]
+    },
+    {
+      "name": "too short for a Hugging Face key",
+      "text_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
+      "redacted_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
+      "rule_ids": []
+    },
+    {
+      "name": "ordinary words ending in sk- stay",
+      "text_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
+      "redacted_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
+      "rule_ids": []
+    },
+    {
+      "name": "a zero-width space inside a key",
+      "text_parts": ["key: g", "hp_ccc", "ccc\u200bcc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a soft hyphen inside a key",
+      "text_parts": ["key AK", "IAZX\u00adC", "VBNMAS", "DFGHJK", "L"],
+      "redacted_parts": ["key [R", "EDACTE", "D:aws_", "access", "_key]"],
+      "rule_ids": ["aws_access_key"]
+    },
+    {
+      "name": "%5F for the underscore",
+      "text_parts": ["url?t=", "ghp%5F", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "&x=1"],
+      "redacted_parts": ["url?t=", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]&x=1"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&#103; for the first letter",
+      "text_parts": ["token ", "&#103;", "hp_ccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "ccc en", "d"],
+      "redacted_parts": ["token ", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] end"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&lowbar; for the underscore, beside an emoji",
+      "text_parts": ["\ud83d\udd11 ghp&", "lowbar", ";ccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "c \ud83d\udd11"],
+      "redacted_parts": ["\ud83d\udd11 [RED", "ACTED:", "github", "_perso", "nal_to", "ken] \ud83d\udd11"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "percent codes with no key stay",
+      "text_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
+      "redacted_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
+      "rule_ids": []
+    },
+    {
+      "name": "an encoded key next to a plain one",
+      "text_parts": ["ghp_cc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc a", "nd ghp", "&#95;d", "dddddd", "dddddd", "dddddd", "dddddd", "dddddd", "ddddd"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] and", " [REDA", "CTED:g", "ithub_", "person", "al_tok", "en]"],
+      "rule_ids": ["github_personal_token", "github_personal_token"]
     }
   ],
   "payload_vectors": [

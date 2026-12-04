@@ -236,6 +236,7 @@ func (h *Handlers) HandleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	body.Name = h.cleanTypedText(r, authProjectID, "webhook_name", body.Name)
 	rec := &store.ProjectWebhook{
 		WebhookID:               webhookID,
 		ProjectID:               authProjectID,

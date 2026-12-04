@@ -87,6 +87,7 @@ func (h *Handlers) HandleSetProjectName(w http.ResponseWriter, r *http.Request) 
 			"name must be 80 characters or fewer")
 		return
 	}
+	newName = h.cleanTypedText(r, authProjectID, "project_name", newName)
 	if err := h.Store.UpdateProjectName(r.Context(), authProjectID, newName); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "project not found")

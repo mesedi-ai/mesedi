@@ -30,33 +30,32 @@
  * without the u flag treat \b and \d as ASCII, as Go's do.
  */
 export const REDACTION_RULES: ReadonlyArray<readonly [string, string, string]> = [
-  ["anthropic_api_key", "\\bsk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\\b", "critical"],
-  ["aws_access_key", "\\bAKIA[0-9A-Z]{16}\\b", "critical"],
-  ["aws_temporary_token", "\\bASIA[0-9A-Z]{16}\\b", "critical"],
+  ["anthropic_api_key", "sk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\\b", "critical"],
+  ["aws_access_key", "AKIA[0-9A-Z]{16}\\b", "critical"],
+  ["aws_temporary_token", "ASIA[0-9A-Z]{16}\\b", "critical"],
   ["credit_card_pan", "\\b(?:4\\d{3}|5[1-5]\\d{2}|3[47]\\d{2}|6011)[ -]?\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b", "high"],
   ["gcp_service_account_json", "\"type\"\\s*:\\s*\"service_account\"", "critical"],
-  ["gemini_api_key", "\\bAIza[A-Za-z0-9_-]{35}\\b", "critical"],
-  ["github_personal_token", "\\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\\b", "critical"],
-  ["github_oauth_token", "\\b(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\\b", "critical"],
-  ["jwt", "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "critical"],
+  ["gemini_api_key", "AIza[A-Za-z0-9_-]{35}\\b", "critical"],
+  ["github_personal_token", "(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\\b", "critical"],
+  ["github_oauth_token", "(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\\b", "critical"],
+  ["huggingface_token", "(?:hf_|api_org_)[A-Za-z0-9]{30,}\\b", "critical"],
+  ["jwt", "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "critical"],
   ["openai_api_key", "\\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\\b", "critical"],
   ["private_key_pem", "-----BEGIN (?:RSA |DSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----", "critical"],
-  ["slack_token", "\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b", "critical"],
+  ["slack_token", "xox[baprs]-[A-Za-z0-9-]{10,}\\b", "critical"],
   ["ssn_us", "\\b\\d{3}-\\d{2}-\\d{4}\\b", "high"],
-  ["stripe_live_publishable_key", "\\bpk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
-  ["stripe_live_restricted_key", "\\brk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
-  ["stripe_live_secret_key", "\\bsk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
+  ["stripe_live_publishable_key", "pk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
+  ["stripe_live_restricted_key", "rk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
+  ["stripe_live_secret_key", "sk_live_[0-9a-zA-Z]{24,}\\b", "critical"],
 ];
 
 const COMPILED = REDACTION_RULES.map(([id, pattern]) => [id, new RegExp(pattern, "g")] as const);
 
-/**
- * Replace each secret in text with [REDACTED:<rule id>]. Returns the new
- * text and the rule ids, in order. Overlapping matches keep the longer;
- * an exact tie keeps the rule listed first.
- */
-export function redactText(text: string): { text: string; ruleIds: string[] } {
-  const hits: Array<[number, number, string]> = [];
+type Match = [number, number, string];
+
+/** Merged matches in text: overlapping matches keep the longer; an exact tie keeps the rule listed first. */
+function scan(text: string): Match[] {
+  const hits: Match[] = [];
   for (const [id, rx] of COMPILED) {
     rx.lastIndex = 0;
     for (const m of text.matchAll(rx)) {
@@ -64,10 +63,10 @@ export function redactText(text: string): { text: string; ruleIds: string[] } {
       hits.push([start, start + m[0].length, id]);
     }
   }
-  if (hits.length === 0) return { text, ruleIds: [] };
+  if (hits.length === 0) return [];
   // Array.prototype.sort is stable, so rule order survives an exact tie.
   hits.sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : b[1] - a[1]));
-  const merged: Array<[number, number, string]> = [hits[0]!];
+  const merged: Match[] = [hits[0]!];
   for (const h of hits.slice(1)) {
     const last = merged[merged.length - 1]!;
     if (h[0] < last[1]) {
@@ -79,13 +78,121 @@ export function redactText(text: string): { text: string; ruleIds: string[] } {
     }
     merged.push([h[0], h[1], h[2]]);
   }
+  return merged;
+}
+
+function apply(text: string, merged: Match[]): string {
   let out = "";
   let cursor = 0;
   for (const [start, end, id] of merged) {
+    if (start < cursor) continue;
     out += text.slice(cursor, start) + "[REDACTED:" + id + "]";
     cursor = end;
   }
-  return { text: out + text.slice(cursor), ruleIds: merged.map((h) => h[2]) };
+  return out + text.slice(cursor);
+}
+
+/*
+ * Decoding for the secret scan (outside review round 6, N22). A key written
+ * with an invisible character inside it, "%5F" for its underscore, or
+ * "&#103;" for a letter is one step from usable, so text is also scanned as
+ * decoded, and the matching span of the original is removed. The list is
+ * fixed and identical in the backend (internal/dlp/decode.go) and the
+ * Python SDK; there is no Unicode letter folding, whose tables differ
+ * between runtimes.
+ */
+const IGNORABLE_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x00ad, 0x00ad], [0x034f, 0x034f], [0x061c, 0x061c], [0x180e, 0x180e],
+  [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069],
+  [0xfeff, 0xfeff],
+];
+const NAMED_REFS: Readonly<Record<string, string>> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+  lowbar: "_", UnderBar: "_", period: ".", colon: ":",
+  equals: "=", sol: "/", num: "#", percnt: "%", plus: "+",
+};
+const HEX = /^[0-9a-fA-F]$/;
+
+function ignorable(cp: number): boolean {
+  return IGNORABLE_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi);
+}
+
+/** The character "&#N;", "&#xH;" or "&name;" at text[i] stands for, and its length. */
+function charRef(text: string, i: number): [string, number] | null {
+  const end = text.indexOf(";", i);
+  if (end < i + 2 || end > i + 10) return null;
+  const body = text.slice(i + 1, end);
+  if (body[0] !== "#") {
+    return Object.prototype.hasOwnProperty.call(NAMED_REFS, body) ? [NAMED_REFS[body]!, end + 1 - i] : null;
+  }
+  let digits = body.slice(1);
+  let base = 10;
+  if (digits[0] === "x" || digits[0] === "X") {
+    digits = digits.slice(1);
+    base = 16;
+  }
+  if (digits.length === 0 || (base === 10 && digits.length > 7) || (base === 16 && digits.length > 6)) return null;
+  const allowed = base === 16 ? /^[0-9a-fA-F]+$/ : /^[0-9]+$/;
+  if (!allowed.test(digits)) return null;
+  const cp = parseInt(digits, base);
+  if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null;
+  return [String.fromCodePoint(cp), end + 1 - i];
+}
+
+/** The decoded text and, for each of its code units, the index in text where its character starts, plus text.length. */
+function decode(text: string): [string, number[]] {
+  let out = "";
+  const idx: number[] = [];
+  const emit = (ch: string, at: number): void => {
+    if (ignorable(ch.codePointAt(0)!)) return;
+    out += ch;
+    for (let k = 0; k < ch.length; k++) idx.push(at);
+  };
+  let i = 0;
+  while (i < text.length) {
+    const cp = text.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    if (ch === "&") {
+      const ref = charRef(text, i);
+      if (ref) {
+        emit(ref[0], i);
+        i += ref[1];
+        continue;
+      }
+    } else if (ch === "%" && i + 2 < text.length && HEX.test(text[i + 1]!) && HEX.test(text[i + 2]!)) {
+      const v = parseInt(text.slice(i + 1, i + 3), 16);
+      if (v <= 0x7f) {
+        emit(String.fromCharCode(v), i);
+        i += 3;
+        continue;
+      }
+    }
+    emit(ch, i);
+    i += ch.length;
+  }
+  idx.push(text.length);
+  return [out, idx];
+}
+
+/**
+ * Replace each secret in text with [REDACTED:<rule id>]. Returns the new
+ * text and the rule ids, in order: the matches in the text as sent, then
+ * those found only once it is decoded (see decode).
+ */
+export function redactText(text: string): { text: string; ruleIds: string[] } {
+  const merged = scan(text);
+  let redacted = merged.length > 0 ? apply(text, merged) : text;
+  const ruleIds = merged.map((h) => h[2]);
+  const [decoded, idx] = decode(redacted);
+  if (decoded !== redacted) {
+    const found = scan(decoded);
+    if (found.length > 0) {
+      const mapped: Match[] = found.map(([s, e, r]) => [idx[s]!, idx[e]!, r]);
+      redacted = apply(redacted, mapped);
+      ruleIds.push(...mapped.map((h) => h[2]));
+    }
+  }
+  return { text: redacted, ruleIds };
 }
 
 /** JSON text with object keys sorted, so the same value always scans the same. */

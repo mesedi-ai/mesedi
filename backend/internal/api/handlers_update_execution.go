@@ -52,6 +52,12 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	patch.ExecutionID = executionID
+	if pid, ok := ProjectIDFromContext(r.Context()); ok {
+		patch.ProjectID = pid
+	}
+	// Secrets in the run's own record are removed before it is stored
+	// (outside review round 6, N24).
+	secretFields, secretHits := h.cleanExecutionText(r.Context(), &patch)
 
 	//  read the current state to drive the lifecycle
 	// state machine. Pause / resume transitions take a dedicated
@@ -191,6 +197,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "persist failed: "+err.Error())
 		return
 	}
+	h.alertOnExecutionText(r.Context(), &patch, secretFields, secretHits)
 
 	// Phase 7 v0.0.1: model-drift detector, runs FIRST in the detection
 	// chain so it wins the idempotency claim over crashes when the crash
@@ -519,8 +526,8 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	//, sandbox_escape detector. Scans every tool_call
-	// payload for known sandbox-escape patterns (os.system, raw
+	// sandbox_escape detector. Scans every tool and MCP call
+	// payload (the tool_events view) for known sandbox-escape patterns (os.system, raw
 	// sockets, /proc/self, instance-metadata endpoints, secret
 	// file paths). Runs at the security tier alongside
 	// data_leakage; both fire same-priority and the dashboard

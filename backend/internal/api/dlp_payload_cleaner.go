@@ -27,6 +27,7 @@ type payloadCleaner struct {
 	matched []string
 	fields  map[string]bool
 	field   string // the top-level field being cleaned, for the alert
+	quiet   bool   // set while a top-level key is scanned; see key
 }
 
 // cleanPayload returns the payload with every secret removed, whether
@@ -44,8 +45,11 @@ func (c *payloadCleaner) cleanPayload(raw json.RawMessage) (json.RawMessage, boo
 	if obj, isObj := v.(map[string]any); isObj {
 		out := make(map[string]any, len(obj))
 		for _, k := range sortedKeys(obj) {
-			c.field = k
-			nk, kc := c.text(k, true)
+			// The field is named in the alert by its cleaned name: a
+			// key that was itself a secret is listed as its mark, never
+			// as sent (outside review round 6, N20).
+			nk, kc := c.key(k)
+			c.field = nk
 			nv, vc := c.cleanField(obj[k])
 			changed = changed || kc || vc
 			out[nk] = nv
@@ -137,7 +141,7 @@ func (c *payloadCleaner) text(s string, countMarks bool) (string, bool) {
 			c.note()
 		}
 	}
-	if redacted, hits := c.h.DLPScanner.ScanAndRedact(s); len(hits) > 0 {
+	if redacted, hits := c.h.DLPScanner.ScanAndRedactDecoded(s); len(hits) > 0 {
 		c.hits = append(c.hits, hits...)
 		s, found = redacted, true
 	}
@@ -154,8 +158,26 @@ func (c *payloadCleaner) text(s string, countMarks bool) (string, bool) {
 	return s, found
 }
 
+// key scans one top-level key and, when it held a secret (or an SDK's
+// mark), records the field under its cleaned name. The key is scanned
+// with note() switched off, so the name as sent is never recorded.
+func (c *payloadCleaner) key(k string) (string, bool) {
+	before := len(c.hits)
+	c.quiet = true
+	nk, changed := c.text(k, true)
+	c.quiet = false
+	if len(c.hits) > before {
+		c.field = nk
+		c.note()
+	}
+	return nk, changed
+}
+
 // note records the current top-level field as one the alert names.
 func (c *payloadCleaner) note() {
+	if c.quiet {
+		return
+	}
 	if c.fields == nil {
 		c.fields = map[string]bool{}
 	}

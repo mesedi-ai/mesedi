@@ -98,3 +98,18 @@ def test_the_fingerprint_covers_the_redacted_payload():
                        timestamp=e.timestamp, duration_ms=e.duration_ms,
                        payload=payload_bytes(e.payload), chain_prev=e.chain_prev)
     assert signed == [bytes.fromhex(want)]
+
+
+def test_the_decoding_helpers_follow_the_shared_list():
+    """The fixed decoding list the backend (internal/dlp/decode.go) and the
+    TypeScript SDK use too (outside review round 6, N22)."""
+    assert _redact._ignorable("​") and _redact._ignorable("­")
+    assert not _redact._ignorable("a") and not _redact._ignorable(" ")
+    assert _redact._char_ref("&#103;x", 0) == ("g", 6)
+    assert _redact._char_ref("&#x5F;", 0) == ("_", 6)
+    assert _redact._char_ref("&lowbar;", 0) == ("_", 8)
+    assert _redact._char_ref("&nosuch;", 0) == (None, 0)
+    assert _redact._char_ref("&#xD800;", 0) == (None, 0)
+    decoded, idx = _redact._decode("a​b%5Fc&#100;")
+    assert decoded == "ab_cd"
+    assert idx == [0, 2, 3, 6, 7, 13]

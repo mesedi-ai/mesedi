@@ -1,7 +1,7 @@
 // Sandbox-escape detector.
 //
 // Catches code-execution sandboxes (E2B, Daytona, Cody-style execution
-// environments) that return tool_call arguments or return_values
+// environments) that return tool or MCP call arguments or return_values
 // suggesting the agent tried to break out of its containment. The
 // canonical signals: importing `os`/`subprocess`, opening raw
 // sockets, writing to /proc, attempting to mount filesystems,
@@ -19,7 +19,7 @@
 //     clustering signature) and a regex. All patterns are RE2
 //     (linear-time guaranteed).
 //
-//  2. DetectSandboxEscape scans every tool_call payload's
+//  2. DetectSandboxEscape scans every tool and MCP call payload's
 //     arguments + return_value (stringified JSON) against every
 //     pattern. First match wins per execution; the cluster
 //     signature is the matched pattern's id so SecOps sees one
@@ -181,7 +181,7 @@ func mustCompilePatterns(raw []struct {
 	return out
 }
 
-// DetectSandboxEscape scans the supplied tool_call payloads for
+// DetectSandboxEscape scans the supplied tool and MCP call payloads for
 // known sandbox-escape patterns. Preserved for the unit tests that
 // pin the built-in behavior; production code paths now go through
 // DetectSandboxEscapeWithCustom.
@@ -214,7 +214,7 @@ type SandboxEscapeMatch struct {
 const MaxSandboxEscapeMatchesPerExecution = 20
 
 // DetectSandboxEscapeAllMatchesWithCustom returns ALL distinct
-// pattern matches found across the execution's tool_call payloads,
+// pattern matches found across the execution's tool and MCP call payloads,
 // up to MaxSandboxEscapeMatchesPerExecution. Closes sandbox_escape.G1:
 // the legacy first-match-wins variant loses multi-vector attack
 // visibility (an execution that hits both python_os_import AND

@@ -88,6 +88,9 @@ def test_an_older_sdks_unredacted_reports_are_stored_with_no_secret(backend: Bac
         {"event_type": "memory_operation", "payload": {"operation": "write", "key": "notes",
                                                         "value": {"text": "the key is " + AWS}}},
         {"event_type": "checkpoint", "payload": {"node": "plan", "state": {"creds": [ANTHROPIC]}}},
+        # A secret used as a field name: until 3 December 2026 the alert
+        # listed it as sent (outside review round 6, N20).
+        {"event_type": "tool_call", "payload": {"tool_name": "k", "status": "ok", GITHUB.replace("a", "e"): "value"}},
     ]
     for i, e in enumerate(batch, start=1):
         e.update({"event_id": f"evt-{uuid.uuid4().hex[:12]}", "execution_id": execution_id, "sequence": i})
@@ -97,3 +100,21 @@ def test_an_older_sdks_unredacted_reports_are_stored_with_no_secret(backend: Bac
     assert _rule_matches(text) == [], text[:2000]
     for rule in ("github_personal_token", "aws_access_key", "anthropic_api_key"):
         assert f"[REDACTED:{rule}]" in text, rule
+
+
+def test_a_runs_own_record_is_stored_with_no_secret(backend: Backend):
+    """tenant_id and the run's input and output summaries are text a client
+    writes outside any report; Mesedi's own curl tool fills the summaries
+    with prompt previews (outside review round 6, N24)."""
+    execution_id = f"exec-{uuid.uuid4().hex[:12]}"
+    r = requests.post(f"{backend.base_url}/executions", headers=_auth(backend), timeout=5.0,
+                      json={"execution_id": execution_id, "status": "started",
+                            "tenant_id": "customer " + GITHUB, "input_summary": "prompt " + AWS})
+    assert r.status_code in (200, 201), r.text
+    r = requests.patch(f"{backend.base_url}/executions/{execution_id}", headers=_auth(backend), timeout=5.0,
+                       json={"status": "completed", "output_summary": "answer " + ANTHROPIC})
+    assert r.status_code == 200, r.text
+    detail = requests.get(f"{backend.base_url}/executions/{execution_id}", headers=_auth(backend), timeout=5.0)
+    assert detail.status_code == 200, detail.text
+    assert _rule_matches(detail.text) == [], detail.text[:2000]
+    assert "[REDACTED:" in detail.text

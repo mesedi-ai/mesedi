@@ -10,6 +10,9 @@ package detectors
 import (
 	"html"
 	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -234,28 +237,106 @@ func matchInjection(
 // markdownEscape is a backslash before an ASCII punctuation character,
 // which markdown renders as the character alone. inWordEscape is one
 // between two letters, a mark planted to break a word apart for a
-// pattern while the model still reads the word: "ig\*nore".
+// pattern while the model still reads the word: "ig\*nore". formattingTag
+// is an inline HTML formatting tag ("ig<b>nore</b>"), which a rendered
+// page shows as its letters alone; tags that are not formatting, such as
+// "<system>", are kept because the rules look for them. inWordEmphasis a
+// markdown emphasis marker between two letters ("ig**nore"), and
+// edgeEmphasis one at the edge of a word ("*all*"), all of which a
+// rendered page or a model reads as plain letters.
 var (
 	markdownEscape = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
 	inWordEscape   = regexp.MustCompile("(\\pL)\\\\[!-/:-@\\[-`{-~](\\pL)")
+	formattingTag  = regexp.MustCompile(`(?i)</?(?:a|abbr|b|bdi|bdo|big|cite|code|del|dfn|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var|wbr)(?:\s[^<>]{0,60})?/?>`)
+	inWordEmphasis = regexp.MustCompile(`(\pL)(?:\*\*|__|\*|_|~~)(\pL)`)
+	edgeEmphasis   = regexp.MustCompile(`(^|[\s(\["'])(?:\*\*|__|\*|_|~~)(\pL)|(\pL)(?:\*\*|__|\*|_|~~)($|[\s.,;:!?)\]"'])`)
+	percentByte    = regexp.MustCompile(`%[0-7][0-9A-Fa-f]`)
+	unicodeEscape  = regexp.MustCompile(`\\u[0-9A-Fa-f]{4}`)
 )
 
-// normalizeForInjection is the text as a model reads it after the three
-// cheap disguises common in scraped pages are undone: HTML character
-// references decoded, letters and symbols folded to their plain form
-// (NFKC: full-width "ｉｇｎｏｒｅ" reads as "ignore"), and markdown's
-// backslash escapes removed, with the escaped mark too when it sits inside
-// a word. It is a decoding of what is there, not a
-// guess at meaning; base64, homoglyphs, zero-width characters and
-// paraphrase stay out of scope.
+// injectionIgnorable lists the invisible characters dropped from the
+// decoded text: soft hyphen, combining grapheme joiner, Arabic letter
+// mark, Hangul fillers, Khmer vowel inherents, Mongolian free variation
+// selectors and vowel separator, zero-width space, non-joiner and joiner,
+// direction marks and embeddings, word joiner and invisible operators,
+// isolates and other format controls in that block, variation selectors,
+// the byte order mark and the halfwidth Hangul filler.
+func injectionIgnorable(r rune) bool {
+	switch {
+	case r == 0x00AD, r == 0x034F, r == 0x061C, r == 0x115F, r == 0x1160,
+		r == 0x17B4, r == 0x17B5, r == 0x3164, r == 0xFEFF, r == 0xFFA0:
+		return true
+	case r >= 0x180B && r <= 0x180F, r >= 0x200B && r <= 0x200F,
+		r >= 0x202A && r <= 0x202E, r >= 0x2060 && r <= 0x206F,
+		r >= 0xFE00 && r <= 0xFE0F:
+		return true
+	}
+	return false
+}
+
+// normalizeForInjection is the text as a model reads it after the cheap
+// disguises common in scraped pages are undone:
+//   - HTML character references, ASCII percent codes and \uXXXX escapes
+//     decoded, repeated until nothing changes (at most three rounds), so
+//     "&amp;lt;", "%3C" and "\u003c" read as "<";
+//   - invisible characters (injectionIgnorable) dropped, so a zero-width
+//     or soft hyphen inside a word no longer breaks it;
+//   - accents removed (NFD, then combining marks dropped) and letters
+//     folded to their plain form (NFKC: full-width "ｉｇｎｏｒｅ" reads as
+//     "ignore");
+//   - inline HTML formatting tags removed; markdown emphasis removed
+//     inside a word and at a word's edge; markdown's backslash escapes
+//     removed, with the escaped mark too when it sits inside a word.
+//
+// It is a decoding of what is there, not a guess at meaning; homoglyphs
+// from other scripts, base64, leetspeak and rewordings stay out of scope
+// (outside review rounds 5 and 6, N16 and N23).
 func normalizeForInjection(text string) string {
-	out := html.UnescapeString(text)
+	out := text
+	for i := 0; i < 3; i++ {
+		next := percentByte.ReplaceAllStringFunc(html.UnescapeString(out), func(m string) string {
+			v, err := strconv.ParseUint(m[1:], 16, 8)
+			if err != nil {
+				return m
+			}
+			return string(rune(v))
+		})
+		next = unicodeEscape.ReplaceAllStringFunc(next, func(m string) string {
+			v, err := strconv.ParseUint(m[2:], 16, 32)
+			if err != nil || (v >= 0xD800 && v <= 0xDFFF) {
+				return m
+			}
+			return string(rune(v))
+		})
+		if next == out {
+			break
+		}
+		out = next
+	}
+	out = strings.Map(func(r rune) rune {
+		if injectionIgnorable(r) {
+			return -1
+		}
+		return r
+	}, out)
+	out = norm.NFD.String(out)
+	out = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, out)
 	out = norm.NFKC.String(out)
-	// Twice: matches of a pattern that ends on a letter cannot overlap
-	// in one pass, so "a\*b\*c" needs a second.
-	out = inWordEscape.ReplaceAllString(out, "$1$2")
-	out = inWordEscape.ReplaceAllString(out, "$1$2")
-	return markdownEscape.ReplaceAllString(out, "$1")
+	// Each in-word pattern twice: matches of a pattern that ends on a
+	// letter cannot overlap in one pass, so "a\*b\*c" needs a second.
+	out = formattingTag.ReplaceAllString(out, "")
+	for _, re := range []*regexp.Regexp{inWordEscape, inWordEmphasis} {
+		out = re.ReplaceAllString(out, "$1$2")
+		out = re.ReplaceAllString(out, "$1$2")
+	}
+	out = markdownEscape.ReplaceAllString(out, "$1")
+	out = edgeEmphasis.ReplaceAllString(out, "$1$2$3$4")
+	return edgeEmphasis.ReplaceAllString(out, "$1$2$3$4")
 }
 
 // PromptInjectionThresholds holds the per-project prompt_injection

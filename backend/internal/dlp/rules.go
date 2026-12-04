@@ -96,29 +96,30 @@ var builtinRules = []Rule{
 		// pattern `\bsk-...` would otherwise also match Anthropic
 		// keys; ordering this rule first lets mergeOverlapping
 		// keep the more-specific match.
-		Pattern:  `\bsk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\b`,
+		Pattern:  `sk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:       "aws_access_key",
 		Label:    "AWS access key ID",
-		Pattern:  `\bAKIA[0-9A-Z]{16}\b`,
+		Pattern:  `AKIA[0-9A-Z]{16}\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:       "aws_temporary_token",
 		Label:    "AWS temporary credentials token",
-		Pattern:  `\bASIA[0-9A-Z]{16}\b`,
+		Pattern:  `ASIA[0-9A-Z]{16}\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:    "credit_card_pan",
 		Label: "Credit card primary account number",
-		// 13-19 digits with optional separators. Tuned for VISA / MC
-		// / AMEX / Discover prefixes; the upstream consumer should
-		// Luhn-validate to suppress false positives on coincidental
-		// digit runs (e.g. SKU numbers). For now this is opt-in
-		// only, see Severity=High.
+		// 16 digits in four groups of four, optionally separated by a
+		// space or dash, starting with a Visa (4), Mastercard (51 to
+		// 55), American Express (34, 37) or Discover (6011) prefix.
+		// No Luhn check is applied, so a 16-digit number with one of
+		// those prefixes matches whether or not it is a valid card;
+		// Severity=High keeps it out of the default promotion.
 		Pattern:  `\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6011)[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b`,
 		Severity: SeverityHigh,
 	},
@@ -141,7 +142,7 @@ var builtinRules = []Rule{
 		// prefix is unique enough that this rule has near-zero
 		// false-positive rate. Same Critical severity as other
 		// provider-key patterns.
-		Pattern:  `\bAIza[A-Za-z0-9_-]{35}\b`,
+		Pattern:  `AIza[A-Za-z0-9_-]{35}\b`,
 		Severity: SeverityCritical,
 	},
 	{
@@ -150,13 +151,25 @@ var builtinRules = []Rule{
 		// Covers ghp_ (classic) and github_pat_ (fine-grained). PEM
 		// quotes the prefix list because both variants are present
 		// in production today.
-		Pattern:  `\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\b`,
+		Pattern:  `(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:       "github_oauth_token",
 		Label:    "GitHub OAuth user token",
-		Pattern:  `\b(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b`,
+		Pattern:  `(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b`,
+		Severity: SeverityCritical,
+	},
+	{
+		ID:    "huggingface_token",
+		Label: "Hugging Face access token (hf_) or organization API token (api_org_)",
+		// Hugging Face publishes no length or character set; its docs
+		// show "hf_..." only. gitleaks and trufflehog both match 34
+		// characters after hf_ or api_org_ (one letters only, one
+		// letters and digits); 30 or more letters or digits catches
+		// both and a longer future format (owner decision, 3 December
+		// 2026).
+		Pattern:  `(?:hf_|api_org_)[A-Za-z0-9]{30,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
@@ -166,7 +179,7 @@ var builtinRules = []Rule{
 		// segment must start with "eyJ" (base64 of {"). This
 		// constraint cuts the false-positive rate dramatically vs
 		// matching three generic base64 segments.
-		Pattern:  `\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`,
+		Pattern:  `eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
@@ -187,7 +200,7 @@ var builtinRules = []Rule{
 	{
 		ID:       "slack_token",
 		Label:    "Slack token",
-		Pattern:  `\bxox[baprs]-[A-Za-z0-9-]{10,}\b`,
+		Pattern:  `xox[baprs]-[A-Za-z0-9-]{10,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
@@ -202,19 +215,19 @@ var builtinRules = []Rule{
 	{
 		ID:       "stripe_live_publishable_key",
 		Label:    "Stripe live publishable key",
-		Pattern:  `\bpk_live_[0-9a-zA-Z]{24,}\b`,
+		Pattern:  `pk_live_[0-9a-zA-Z]{24,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:       "stripe_live_restricted_key",
 		Label:    "Stripe live restricted key",
-		Pattern:  `\brk_live_[0-9a-zA-Z]{24,}\b`,
+		Pattern:  `rk_live_[0-9a-zA-Z]{24,}\b`,
 		Severity: SeverityCritical,
 	},
 	{
 		ID:       "stripe_live_secret_key",
 		Label:    "Stripe live secret key",
-		Pattern:  `\bsk_live_[0-9a-zA-Z]{24,}\b`,
+		Pattern:  `sk_live_[0-9a-zA-Z]{24,}\b`,
 		Severity: SeverityCritical,
 	},
 }

@@ -169,6 +169,10 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	if projectName == "" {
 		projectName = "Default project"
 	}
+	// A secret typed into the project name is removed before the
+	// project exists; the audit entry is written once it does (outside
+	// review round 6, N24).
+	projectName, nameSecretHits := h.cleanRecordText(r.Context(), "", projectName)
 	if len(projectName) > 80 {
 		writeError(w, http.StatusBadRequest, "project name must be 80 characters or fewer")
 		return
@@ -361,6 +365,10 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 			"error", tokenErr.Error(), "project_id", projectID)
 	}
 	h.sendWelcomeEmailWithVerify(email, projectName, prefix, verifyURL)
+	if len(nameSecretHits) > 0 {
+		h.recordAuditEventForProject(r.Context(), projectID, email, "secret_removed", "field", "project_name",
+			map[string]any{"field": "project_name", "rules": hitRuleIDs(nameSecretHits)})
+	}
 
 	// 7. Feed the suspicious-signup detector. Many signups from a
 	//    single IP in a short window fire an abuse signal.

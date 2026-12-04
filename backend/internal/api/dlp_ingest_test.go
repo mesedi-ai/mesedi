@@ -345,3 +345,30 @@ func mustScanner(t *testing.T) *dlp.Scanner {
 	}
 	return s
 }
+
+// A secret sent as a field's name is removed from the report, and the
+// alert names that field by its mark: before 3 December 2026 the alert
+// listed the name as sent, so the record of the removal stored the secret
+// (outside review round 6, N20).
+func Test_applyDLPToBatch_ASecretFieldNameIsListedByItsMark(t *testing.T) {
+	token := "gh" + "p_" + strings.Repeat("f", 36)
+	payload := []byte(`{"tool_name":"k","status":"ok","` + token + `":"value","n":1}`)
+	h := &Handlers{Logger: quietLogger(), Store: &stubDLPStore{}, DLPScanner: mustScanner(t)}
+	sent := events.Event{EventID: "evt_k", ExecutionID: "exec_k", EventType: events.EventTypeToolCall, Sequence: 1, Payload: payload}
+	out, _ := h.applyDLPToBatch(context.Background(), "proj_test", []events.Event{sent})
+	if len(out) != 2 {
+		t.Fatalf("want the report and its alert; got %v", eventTypes(out))
+	}
+	for _, e := range out {
+		if bytes.Contains(e.Payload, []byte(token)) {
+			t.Fatalf("%s stores the secret: %s", e.EventType, e.Payload)
+		}
+	}
+	var p events.DLPScanResultPayload
+	if err := json.Unmarshal(out[1].Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p.Fields, []string{"[REDACTED:github_personal_token]"}) {
+		t.Errorf("alert fields %v; want the mark", p.Fields)
+	}
+}

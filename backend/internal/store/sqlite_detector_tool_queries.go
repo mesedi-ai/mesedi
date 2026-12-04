@@ -311,9 +311,9 @@ func (s *SQLiteStore) ListToolNamesInExecution(
 	return out, rows.Err()
 }
 
-// ListAllToolCallPayloads returns every tool_call event payload on
-// the execution in sequence order, including failed calls. Used by
-// the sandbox_escape detector.
+// ListAllToolCallPayloads returns every tool and MCP call payload on
+// the execution (the tool_events view, migration 065) in sequence
+// order, including failed calls. Used by the sandbox_escape detector.
 func (s *SQLiteStore) ListAllToolCallPayloads(
 	ctx context.Context,
 	executionID string,

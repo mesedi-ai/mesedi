@@ -146,6 +146,7 @@ func (h *Handlers) HandleCreatePatternConfig(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, validationErr)
 		return
 	}
+	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
 	// Enforce PROJECT_PATTERN_MAX before insert.
 	count, err := h.Store.CountProjectPatterns(r.Context(), authProjectID, detector)
 	if err != nil {
@@ -231,6 +232,7 @@ func (h *Handlers) HandleUpdatePatternConfig(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, validationErr)
 		return
 	}
+	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
 	enabled := true
 	if body.Enabled != nil {
 		enabled = *body.Enabled

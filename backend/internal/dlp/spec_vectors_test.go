@@ -70,7 +70,7 @@ func TestTheScannerReproducesEverySharedVector(t *testing.T) {
 		// Many runs: the exact-tie case once came out either way.
 		for i := 0; i < 50; i++ {
 			text, want := strings.Join(v.TextParts, ""), strings.Join(v.RedactedParts, "")
-			redacted, hits := s.ScanAndRedact(text)
+			redacted, hits := s.ScanAndRedactDecoded(text)
 			ids := []string{}
 			for _, h := range hits {
 				ids = append(ids, h.RuleID)

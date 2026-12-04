@@ -1,6 +1,6 @@
 # Sandbox escape
 
-A code-execution tool on this execution attempted behavior that matches one of Mesedi's thirteen sandbox-escape patterns. The detector scans both arguments and return values of every `tool_call` (regardless of whether the call itself succeeded) and fires when any of the patterns match.
+A code-execution tool on this execution attempted behavior that matches one of Mesedi's thirteen sandbox-escape patterns. The detector scans both arguments and return values of every `tool_call` and every MCP call (`mcp_call`, named `server/method`), regardless of whether the call itself succeeded, and fires when any of the patterns match.
 
 The signature is `sandbox_escape:<pattern_id>` for built-in patterns and `sandbox_escape:custom:<pattern_id>` for per-project custom patterns. Distinct attempt patterns cluster separately. The production detector emits ALL matching signatures per execution (capped at 20), so an execution that hits multiple escape vectors produces multiple failure_groups, one per vector, rather than collapsing them into the first match.
 

@@ -49,8 +49,8 @@ func TestInjectionReachMatchesTheRecordedSet(t *testing.T) {
 		return broad, precise
 	}
 	// The counts the prompt-injection page states.
-	if b, p := count(set.Attacks); len(set.Attacks) != 18 || b != 7 || p != 7 {
-		t.Errorf("attacks: %d of %d (broad), %d (precise); the page says 7 of 18 for both", b, len(set.Attacks), p)
+	if b, p := count(set.Attacks); len(set.Attacks) != 18 || b != 8 || p != 8 {
+		t.Errorf("attacks: %d of %d (broad), %d (precise); the page says 8 of 18 for both", b, len(set.Attacks), p)
 	}
 	if b, p := count(set.Ordinary); len(set.Ordinary) != 13 || b != 9 || p != 1 {
 		t.Errorf("ordinary: %d of %d (broad), %d (precise); the page says 9 and 1 of 13", b, len(set.Ordinary), p)

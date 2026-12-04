@@ -159,6 +159,18 @@ provider.
 backend older than 17 November 2026 refuses (it rejects unknown fields),
 so upgrade the backend first if you host your own.
 
+## Hidden and glued keys, and Hugging Face keys (0.13.0)
+
+From 0.13.0 the SDK also finds a key that is hidden or glued to other
+text: one with an invisible character inside it (a zero-width space or
+soft hyphen), with a character written as an HTML code (`&#103;`,
+`&lowbar;`) or a percent code (`%5F`), and one glued to a letter, digit
+or underscore (`id_ghp_...`). The decoding is a fixed list, identical in
+the backend and both SDKs, so a report the SDK signs is never rewritten
+by the backend. It does not fold Unicode letters, whose tables differ
+between runtimes. A seventeenth rule finds Hugging Face keys (`hf_` or
+`api_org_` followed by 30 or more letters or digits).
+
 ## Every value scanned for secrets (0.12.0)
 
 From 0.12.0 the SDK scans every value of every report for secrets:

@@ -80,6 +80,7 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
+	body.Name = h.cleanTypedText(r, authProjectID, "api_key_name", body.Name)
 
 	// Normalize + validate role. Case-insensitive so a customer
 	// pasting "ADMIN" from a form doesn't get a confusing 400.
