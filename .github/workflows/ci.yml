@@ -174,10 +174,17 @@ jobs:
       # mesedi-web's Guard tests workflow; its tests run here.
       - name: Dashboard failure-class tiers (tests)
         run: python3 tools/test_check_dashboard_failure_classes.py
+      # Same arrangement: the check needs mesedi-web, its tests run here.
+      - name: Settings page names every setting (tests)
+        run: python3 tools/test_check_settings_page.py
       # The gate itself runs with the integration suite; its file and
       # class readers are tested here (added 2026-11-16).
       - name: Detector coverage gate (tests)
         run: python3 tools/test_check_detector_test_coverage.py
+      # The detector audit reads every handler and detector test file;
+      # its readers are tested here.
+      - name: Detector audit file readers (tests)
+        run: python3 tools/test_audit_detectors.py
       - name: Install SDK + test deps
         working-directory: sdk-python
         run: |

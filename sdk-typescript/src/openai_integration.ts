@@ -30,7 +30,6 @@
  * is testable without installing the actual openai package.
  */
 
-import { truncateClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import {
@@ -38,21 +37,45 @@ import {
   extractHttpStatus,
   extractRetryAfter,
 } from "./errors.js";
-import { Event, EventType, utcNowRfc3339 } from "./events.js";
+import { EventType, utcNowRfc3339 } from "./events.js";
 import { _maybeEmitThrottlingEvent } from "./observe.js";
+import {
+  ChatMessage,
+  ChatCompletionResponse,
+  CreateFn,
+  MAX_RESPONSE,
+  MAX_SYSTEM,
+  MAX_USER_MSG,
+  PROVIDER,
+  ResponsesCreateArgs,
+  ResponsesResponse,
+  _patched,
+  buildFailureEvent,
+  extractChatResponseFields,
+  extractFirstSystemMessage,
+  extractLastUserMessage,
+  extractResponsesFields,
+  extractResponsesInput,
+  truncate,
+} from "./openai_helpers.js";
+import {
+  EndpointClassLike,
+  patchAudioSpeech,
+  patchAudioTranscriptions,
+  patchAudioTranslations,
+  patchEmbeddings,
+  patchImages,
+} from "./openai_non_chat.js";
 
-const MAX_SYSTEM = 1000;
-const MAX_USER_MSG = 1000;
-const MAX_RESPONSE = 1000;
-const MAX_EXC_MSG = 500;
+// Moved to openai_non_chat.ts on 17 December 2026; still exported here.
+export {
+  patchAudioSpeech,
+  patchAudioTranscriptions,
+  patchAudioTranslations,
+  patchEmbeddings,
+  patchImages,
+};
 
-/** Stable lowercase provider identifier. Backend detectors cluster
- * cross-tenant signals on (provider, error_class), so this string
- * must NOT change between SDK versions without a coordinated
- * backend change. */
-const PROVIDER = "openai";
-
-const _patched = new WeakSet<object>();
 
 export interface CompletionsClassLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,30 +86,11 @@ export interface ResponsesClassLike {
   prototype: { create: (...args: any[]) => Promise<any> };
 }
 
-type CreateFn = (this: unknown, ...args: unknown[]) => Promise<unknown>;
-
-interface ChatMessage {
-  role?: string;
-  content?: string | Array<{ type?: string; text?: string }>;
-}
 interface ChatCompletionArgs {
   model?: string;
   messages?: ChatMessage[];
 }
-interface ChatCompletionResponse {
-  choices?: Array<{ message?: { content?: string } }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-}
-interface ResponsesCreateArgs {
-  model?: string;
-  instructions?: string;
-  input?: string | ChatMessage[];
-}
-interface ResponsesResponse {
-  output_text?: string;
-  output?: Array<{ content?: Array<{ text?: string }> }>;
-  usage?: { input_tokens?: number; output_tokens?: number };
-}
+
 
 /**
  * Patch the OpenAI SDK's chat.completions.create and
@@ -357,349 +361,3 @@ function patchResponses(cls: ResponsesClassLike): void {
 
   _patched.add(cls);
 }
-
-interface FailureEventArgs {
-  eventId: string;
-  executionId: string;
-  sequence: number;
-  durationMs: number;
-  model: string;
-  systemText: string;
-  userMessage: string;
-  err: unknown;
-  surface?: string;
-}
-
-function buildFailureEvent(args: FailureEventArgs): Event {
-  const failurePayload: Record<string, unknown> = {
-    provider: PROVIDER,
-    surface: args.surface ?? "chat",
-    model: args.model,
-    system_prompt: truncate(args.systemText, MAX_SYSTEM),
-    user_message: truncate(args.userMessage, MAX_USER_MSG),
-    status: "failed",
-    error_class: classifyOpenAIException(args.err),
-    exception_type:
-      args.err instanceof Error && args.err.constructor.name
-        ? args.err.constructor.name
-        : typeof args.err,
-    exception_message: truncate(
-      args.err instanceof Error ? args.err.message : String(args.err),
-      MAX_EXC_MSG,
-    ),
-  };
-  const httpStatus = extractHttpStatus(args.err);
-  if (httpStatus !== undefined) failurePayload.http_status = httpStatus;
-  const retryAfter = extractRetryAfter(args.err);
-  if (retryAfter !== undefined) failurePayload.retry_after_seconds = retryAfter;
-  return {
-    event_id: args.eventId,
-    execution_id: args.executionId,
-    event_type: EventType.LLM_CALL,
-    sequence: args.sequence,
-    timestamp: utcNowRfc3339(),
-    duration_ms: args.durationMs,
-    payload: failurePayload,
-  };
-}
-
-function extractFirstSystemMessage(messages: ChatMessage[]): string {
-  for (const m of messages) {
-    if (m?.role !== "system") continue;
-    return contentToString(m.content);
-  }
-  return "";
-}
-
-function extractLastUserMessage(messages: ChatMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (!m || m.role !== "user") continue;
-    return contentToString(m.content);
-  }
-  return "";
-}
-
-function extractResponsesInput(input: ResponsesCreateArgs["input"]): {
-  userMessage: string;
-  systemFromInput: string;
-} {
-  if (typeof input === "string") {
-    return { userMessage: input, systemFromInput: "" };
-  }
-  if (Array.isArray(input)) {
-    return {
-      userMessage: extractLastUserMessage(input),
-      systemFromInput: extractFirstSystemMessage(input),
-    };
-  }
-  return { userMessage: "", systemFromInput: "" };
-}
-
-function contentToString(content: ChatMessage["content"]): string {
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    const parts: string[] = [];
-    for (const block of content) {
-      if (block && block.type === "text" && typeof block.text === "string") {
-        parts.push(block.text);
-      }
-    }
-    return parts.join("\n");
-  }
-  return "";
-}
-
-function extractChatResponseFields(response: ChatCompletionResponse): {
-  responseText: string;
-  inputTokens: number;
-  outputTokens: number;
-} {
-  let responseText = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
-  try {
-    const text = response?.choices?.[0]?.message?.content;
-    if (typeof text === "string") responseText = text;
-  } catch {
-    /* best-effort; leave empty */
-  }
-  try {
-    if (response?.usage) {
-      inputTokens = Number(response.usage.prompt_tokens ?? 0) || 0;
-      outputTokens = Number(response.usage.completion_tokens ?? 0) || 0;
-    }
-  } catch {
-    /* best-effort; leave zero */
-  }
-  return { responseText, inputTokens, outputTokens };
-}
-
-function extractResponsesFields(response: ResponsesResponse): {
-  responseText: string;
-  inputTokens: number;
-  outputTokens: number;
-} {
-  let responseText = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
-  try {
-    if (typeof response?.output_text === "string") {
-      responseText = response.output_text;
-    } else if (Array.isArray(response?.output)) {
-      const parts: string[] = [];
-      for (const block of response.output) {
-        for (const cb of block?.content ?? []) {
-          if (typeof cb?.text === "string") parts.push(cb.text);
-        }
-      }
-      responseText = parts.join("\n");
-    }
-  } catch {
-    /* best-effort */
-  }
-  try {
-    if (response?.usage) {
-      inputTokens = Number(response.usage.input_tokens ?? 0) || 0;
-      outputTokens = Number(response.usage.output_tokens ?? 0) || 0;
-    }
-  } catch {
-    /* best-effort */
-  }
-  return { responseText, inputTokens, outputTokens };
-}
-
-function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return truncateClean(s, max);
-}
-
-// ── non-chat surfaces (TS twin) ────────────────────────────────
-
-interface EndpointClassLike {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  prototype: { create: (...args: any[]) => Promise<any> };
-}
-
-/** Factory: build a patch function for any non-chat OpenAI surface
- * whose method signature is `create(args, options?)` returning a
- * Promise. Each call site supplies the surface tag, the
- * infrastructure_event endpoint string, request/response field
- * extractors, and a constant response-text sentinel (image / audio
- * responses are binary/URL blobs we don't store verbatim). */
-function makeNonChatPatcher(opts: {
-  surface: string;
-  endpoint: string;
-  extractUserMessage: (args: Record<string, unknown>) => string;
-  extractInputTokens: (response: unknown) => number;
-  responseText: string;
-}): (cls: EndpointClassLike) => void {
-  return function patch(cls: EndpointClassLike): void {
-    if (_patched.has(cls)) return;
-    const originalCreate = cls.prototype.create as CreateFn;
-
-    cls.prototype.create = async function patchedCreate(
-      this: unknown,
-      ...args: unknown[]
-    ): Promise<unknown> {
-      const ctx = currentExecutionContext();
-      if (!ctx) return originalCreate.apply(this, args);
-      ctx.checkBudget();
-      if (ctx.budgetTracker) ctx.budgetTracker.incrementSteps();
-
-      const client = getClient();
-      const sequence = ctx.nextSequence();
-      const eventId = newEventId();
-
-      const firstArg = (args[0] ?? {}) as Record<string, unknown>;
-      const model = (firstArg.model as string) ?? "unknown";
-      const userMessage = opts.extractUserMessage(firstArg);
-
-      const start = performance.now();
-      try {
-        const response = await originalCreate.apply(this, args);
-        const durationMs = Math.round(performance.now() - start);
-        const inputTokens = opts.extractInputTokens(response);
-        if (ctx.budgetTracker) {
-          ctx.budgetTracker.addTokens(inputTokens, 0);
-        }
-        client.submitEvent({
-          event_id: eventId,
-          execution_id: ctx.executionId,
-          event_type: EventType.LLM_CALL,
-          sequence,
-          timestamp: utcNowRfc3339(),
-          duration_ms: durationMs,
-          payload: {
-            provider: PROVIDER,
-            surface: opts.surface,
-            model,
-            user_message: truncate(userMessage, MAX_USER_MSG),
-            response_text: opts.responseText,
-            status: "ok",
-            input_tokens: inputTokens,
-            output_tokens: 0,
-          },
-        });
-        return response;
-      } catch (err) {
-        const durationMs = Math.round(performance.now() - start);
-        client.submitEvent(
-          buildFailureEvent({
-            eventId,
-            executionId: ctx.executionId,
-            sequence,
-            durationMs,
-            model,
-            systemText: "",
-            userMessage,
-            err,
-            surface: opts.surface,
-          }),
-        );
-        _maybeEmitThrottlingEvent({
-          provider: PROVIDER,
-          errorClass: classifyOpenAIException(err),
-          httpStatus: extractHttpStatus(err),
-          retryAfterSeconds: extractRetryAfter(err),
-          endpoint: opts.endpoint,
-        });
-        throw err;
-      }
-    } as CreateFn;
-
-    _patched.add(cls);
-  };
-}
-
-// Per-surface extractors.
-
-function extractEmbeddingsInput(args: Record<string, unknown>): string {
-  const input = args.input;
-  if (typeof input === "string") return input;
-  if (Array.isArray(input)) {
-    if (input.length > 0 && typeof input[0] === "string") {
-      return input.map((x) => String(x)).join("\n");
-    }
-    return `<${input.length} token-id input(s)>`;
-  }
-  return String(input ?? "");
-}
-
-function extractImagePrompt(args: Record<string, unknown>): string {
-  const prompt = args.prompt;
-  return typeof prompt === "string" ? prompt : String(prompt ?? "");
-}
-
-function extractAudioInputFile(args: Record<string, unknown>): string {
-  const f = args.file;
-  if (typeof f === "string") return `<audio input: ${f}>`;
-  return "<audio input>";
-}
-
-function extractAudioSpeechInput(args: Record<string, unknown>): string {
-  const input = args.input;
-  return typeof input === "string" ? input : String(input ?? "");
-}
-
-function noTokens(_response: unknown): number {
-  return 0;
-}
-
-function extractEmbeddingsTokens(response: unknown): number {
-  try {
-    const r = response as { usage?: { prompt_tokens?: number } };
-    return Number(r?.usage?.prompt_tokens ?? 0) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function extractAudioTokens(response: unknown): number {
-  try {
-    const r = response as { usage?: { input_tokens?: number } };
-    return Number(r?.usage?.input_tokens ?? 0) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-export const patchEmbeddings = makeNonChatPatcher({
-  surface: "embeddings",
-  endpoint: "/v1/embeddings",
-  extractUserMessage: extractEmbeddingsInput,
-  extractInputTokens: extractEmbeddingsTokens,
-  responseText: "<embedding vectors>",
-});
-
-export const patchImages = makeNonChatPatcher({
-  surface: "image",
-  endpoint: "/v1/images/generations",
-  extractUserMessage: extractImagePrompt,
-  extractInputTokens: noTokens,
-  responseText: "<image output>",
-});
-
-export const patchAudioTranscriptions = makeNonChatPatcher({
-  surface: "audio_stt",
-  endpoint: "/v1/audio/transcriptions",
-  extractUserMessage: extractAudioInputFile,
-  extractInputTokens: extractAudioTokens,
-  responseText: "<audio transcription>",
-});
-
-export const patchAudioTranslations = makeNonChatPatcher({
-  surface: "audio_stt",
-  endpoint: "/v1/audio/translations",
-  extractUserMessage: extractAudioInputFile,
-  extractInputTokens: extractAudioTokens,
-  responseText: "<audio translation>",
-});
-
-export const patchAudioSpeech = makeNonChatPatcher({
-  surface: "audio_tts",
-  endpoint: "/v1/audio/speech",
-  extractUserMessage: extractAudioSpeechInput,
-  extractInputTokens: noTokens,
-  responseText: "<audio output>",
-});
