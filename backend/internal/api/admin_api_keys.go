@@ -51,7 +51,7 @@ func (h *Handlers) HandleAdminCreateAPIKey(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	name := strings.TrimSpace(req.Name)
+	name := h.cleanText(r.Context(), strings.TrimSpace(req.Name))
 	if name == "" {
 		writeError(w, http.StatusBadRequest, "name required")
 		return

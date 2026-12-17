@@ -94,6 +94,10 @@ func (h *Handlers) prepareReportChain(
 		return pub
 	}
 	refuse := func(e events.Event, reason string) {
+		// A reason can quote the key id the report named, which the
+		// client chose; it is cleaned like any client text before it is
+		// returned or logged (batch 12 attack review).
+		reason = h.cleanText(ctx, reason)
 		refused = append(refused, ingestRefusal{EventID: e.EventID, Reason: reason})
 		h.Logger.Warn("report refused",
 			"project_id", projectID, "execution_id", e.ExecutionID,
@@ -144,6 +148,17 @@ func (h *Handlers) prepareReportChain(
 		rows = append(rows, row)
 	}
 	return kept, rows, refused
+}
+
+// endSignatureWellFormed reports whether a declared end's signature has
+// the forms a report signature must have: a key id of 1 to 64 letters,
+// digits, dots, underscores or hyphens, and a base64 Ed25519 signature.
+func endSignatureWellFormed(sig *events.ReportSignature) bool {
+	if !signingKeyID.MatchString(sig.KeyID) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(sig.Sig)
+	return err == nil && len(raw) == ed25519.SignatureSize
 }
 
 func verifyReportSignature(
@@ -209,11 +224,21 @@ func (h *Handlers) runReportChainCheck(
 	}
 	row := store.ReportChainStatusRow{ExecutionID: executionID, ProjectID: projectID}
 	endHash := ""
+	endMalformed := false
 	if end != nil && hexFingerprint.MatchString(end.Hash) {
 		endHash = end.Hash
 		row.EndHash = end.Hash
+		// The end's key id and signature are kept only in their own
+		// forms: a registered-style key id that does not look like a key,
+		// and a base64 Ed25519 signature. Anything else was stored and
+		// exported as sent (batch 12 attack review); it is dropped, and a
+		// signed run then reads as having a malformed end.
 		if end.Signature != nil {
-			row.EndKeyID, row.EndSignature = end.Signature.KeyID, end.Signature.Sig
+			if endSignatureWellFormed(end.Signature) && !h.keyShapedID(r.Context(), projectID, end.Signature.KeyID) {
+				row.EndKeyID, row.EndSignature = end.Signature.KeyID, end.Signature.Sig
+			} else {
+				endMalformed = true
+			}
 		}
 	}
 	v := attest.VerifyReportChain(executionID, links, unchained, endHash)
@@ -226,6 +251,8 @@ func (h *Handlers) runReportChainCheck(
 		switch {
 		case endHash == "":
 			endUnsigned = "this signed run declared no end, so its last reports could be missing unseen"
+		case endMalformed:
+			endUnsigned = "the signature on this signed run's declared end is malformed, so it was not kept"
 		case row.EndSignature == "":
 			endUnsigned = "this signed run's declared end is unsigned"
 		default:
@@ -354,6 +381,12 @@ func (h *Handlers) HandleCreateReportSigningKey(w http.ResponseWriter, r *http.R
 	}
 	if !signingKeyID.MatchString(body.KeyID) {
 		writeError(w, http.StatusBadRequest, "key_id must be 1 to 64 letters, digits, dot, underscore or hyphen")
+		return
+	}
+	// Reports and run ends name this id, so one that looks like a key is
+	// refused, as run and report ids are (owner decision G7).
+	if h.keyShapedID(r.Context(), projectID, body.KeyID) {
+		writeError(w, http.StatusBadRequest, keyShapedIDMessage)
 		return
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body.PublicKey))

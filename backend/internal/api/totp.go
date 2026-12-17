@@ -578,7 +578,7 @@ func (h *Handlers) HandleTwoFactorVerify(w http.ResponseWriter, r *http.Request)
 		CreatedAt:       now,
 		ExpiresAt:       sessionExpiresAt,
 		LastUsedAt:      now,
-		UserAgent:       req.UserAgent,
+		UserAgent:       h.sessionUserAgent(r.Context(), req.UserAgent),
 		IPAddress:       req.IPAddress,
 		PassedTwoFactor: true,
 	}

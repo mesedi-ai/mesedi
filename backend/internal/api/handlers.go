@@ -19,6 +19,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -493,10 +494,15 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 // writeError is a convenience wrapper for the standard error response shape.
+//
+// The message is cleaned of key shapes with the built-in rules: many
+// handlers add a decoding error, which quotes the client's own field
+// names and values ("json: unknown field ..."), so a reply could repeat a
+// key from the request (batch 12 attack review, third pass).
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]any{
 		"ok":    false,
-		"error": message,
+		"error": cleanLogText(message),
 	})
 }
 
@@ -741,8 +747,49 @@ func scanForInjection(
 	evts []*events.Event,
 	custom []*detectors.CustomPattern,
 ) (signature, matchedPatternID string, found bool) {
+	return scanForInjectionWithin(evts, custom, 0)
+}
+
+// scanPromptsForInjection is scanForInjection with the project's custom
+// patterns and its work limit for them, read from its settings.
+func (h *Handlers) scanPromptsForInjection(
+	ctx context.Context,
+	projectID string,
+	evts []*events.Event,
+) (signature, matchedPatternID string, found bool) {
+	custom, _ := h.loadCustomPatternsForDetector(ctx, projectID, "prompt_injection")
+	return scanForInjectionWithin(evts, custom, h.injectionScanSettings(ctx, projectID).CustomRuleWorkSteps())
+}
+
+// scanForInjectionWithin is scanForInjection with the project's work
+// limit for custom rules, in steps (zero: none; see
+// detectors.DetectInjectionSpanWithin). A text the limit left not fully
+// checked ranks below any real match in the run: the rest is still
+// scanned, so padding one message cannot hide an attack in another
+// behind a signature the project may have muted (batch 12 attack review,
+// ninth pass).
+func scanForInjectionWithin(
+	evts []*events.Event,
+	custom []*detectors.CustomPattern,
+	workLimit int64,
+) (signature, matchedPatternID string, found bool) {
+	var unchecked string
+	// take reports a real match; a text not fully checked is kept aside.
+	take := func(sig string) bool {
+		if strings.HasSuffix(sig, detectors.CustomRulesNotFullyChecked) {
+			if unchecked == "" {
+				unchecked = sig
+			}
+			return false
+		}
+		return true
+	}
+	scan := func(text string) (string, string, bool) {
+		sig, pid, _, _, fired, _ := detectors.DetectInjectionSpanWithin(text, custom, false, workLimit)
+		return sig, pid, fired && take(sig)
+	}
 	for _, e := range evts {
-		if sig, ok := toolOutputInjectionSignature(e); ok {
+		if sig, ok := toolOutputInjectionSignature(e); ok && take(sig) {
 			return sig, "", true
 		}
 		if e == nil || e.EventType != events.EventTypeLLMCall {
@@ -758,16 +805,15 @@ func scanForInjection(
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			continue
 		}
-		if sig, pid, fired := detectors.DetectInjectionWithCustom(
-			p.UserMessage, custom,
-		); fired {
+		if sig, pid, fired := scan(p.UserMessage); fired {
 			return sig, pid, true
 		}
-		if sig, pid, fired := detectors.DetectInjectionWithCustom(
-			p.SystemPrompt, custom,
-		); fired {
+		if sig, pid, fired := scan(p.SystemPrompt); fired {
 			return sig, pid, true
 		}
+	}
+	if unchecked != "" {
+		return unchecked, "", true
 	}
 	return "", "", false
 }

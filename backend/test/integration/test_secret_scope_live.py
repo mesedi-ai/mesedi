@@ -111,10 +111,19 @@ def test_a_runs_own_record_is_stored_with_no_secret(backend: Backend):
                       json={"execution_id": execution_id, "status": "started",
                             "tenant_id": "customer " + GITHUB, "input_summary": "prompt " + AWS})
     assert r.status_code in (200, 201), r.text
+    # A crash signature with a key in it, as Mesedi's curl tool used to
+    # send (outside review round 7, N26).
     r = requests.patch(f"{backend.base_url}/executions/{execution_id}", headers=_auth(backend), timeout=5.0,
-                       json={"status": "completed", "output_summary": "answer " + ANTHROPIC})
+                       json={"status": "crashed", "output_summary": "answer " + ANTHROPIC,
+                             "crash_signature": "connection_error: url /v1?key=" + GITHUB})
     assert r.status_code == 200, r.text
     detail = requests.get(f"{backend.base_url}/executions/{execution_id}", headers=_auth(backend), timeout=5.0)
     assert detail.status_code == 200, detail.text
     assert _rule_matches(detail.text) == [], detail.text[:2000]
     assert "[REDACTED:" in detail.text
+    groups = requests.get(f"{backend.base_url}/failure-groups?limit=50", headers=_auth(backend), timeout=5.0)
+    assert groups.status_code == 200, groups.text
+    assert _rule_matches(groups.text) == [], groups.text[:2000]
+    runs = requests.get(f"{backend.base_url}/executions?limit=20", headers=_auth(backend), timeout=5.0)
+    assert runs.status_code == 200, runs.text
+    assert _rule_matches(runs.text) == [], runs.text[:2000]

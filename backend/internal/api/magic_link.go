@@ -140,7 +140,7 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 	project, err := h.Store.GetMostRecentProjectByOwnerEmail(r.Context(), email)
 	if errors.Is(err, store.ErrNotFound) {
 		h.Logger.Info("magic-link: no account for email (silent 202)",
-			"email", email, "ip", ip)
+			"email", cleanLogText(email), "ip", ip)
 		magicLinkRecordIPHit(ip)
 		writeJSON(w, http.StatusAccepted, MagicLinkStartResponse{
 			OK:      true,
@@ -150,7 +150,7 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 	}
 	if err != nil {
 		h.Logger.Error("magic-link: lookup project failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to look up account: "+err.Error())
 		return
@@ -175,7 +175,7 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := h.Store.CreateMagicLinkToken(r.Context(), tokenRecord); err != nil {
 		h.Logger.Error("magic-link: persist token failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to persist sign-in token: "+err.Error())
 		return
@@ -210,13 +210,13 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 			ExpiresAt: tokenRecord.ExpiresAt,
 		}); err != nil {
 			h.Logger.Warn("magic-link: send email failed (token persisted, customer will not receive link)",
-				"error", err.Error(), "email", email)
+				"error", err.Error(), "email", cleanLogText(email))
 		}
 	}()
 
 	magicLinkRecordIPHit(ip)
 	h.Logger.Info("magic-link: sent",
-		"email", email,
+		"email", cleanLogText(email),
 		"project_id", project.ProjectID,
 		"token_id", tokenRecord.TokenID,
 		"ip", ip,
@@ -294,12 +294,12 @@ func (h *Handlers) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Request)
 	// must not block the sign-in handoff about to happen.
 	if err := h.Store.MarkEmailVerified(r.Context(), record.Email, "magic_link"); err != nil {
 		h.Logger.Warn("magic-link verify: mark email verified failed (sign-in still proceeds)",
-			"error", err.Error(), "email", record.Email)
+			"error", err.Error(), "email", cleanLogText(record.Email))
 	}
 
 	h.Logger.Info("magic-link verify ok",
 		"token_id", record.TokenID,
-		"email", record.Email,
+		"email", cleanLogText(record.Email),
 	)
 	writeJSON(w, http.StatusOK, MagicLinkVerifyResponse{
 		OK:    true,

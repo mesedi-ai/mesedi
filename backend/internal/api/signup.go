@@ -199,14 +199,14 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	//     is created (a duplicate never leaves an orphan project).
 	existing, err := h.Store.GetMostRecentProjectByOwnerEmail(r.Context(), email)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		h.Logger.Error("signup: existing-project check failed", "error", err.Error(), "email", email)
+		h.Logger.Error("signup: existing-project check failed", "error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError, "could not check account status, please retry")
 		return
 	}
 	if existing != nil {
 		verified, verr := h.Store.IsEmailVerified(r.Context(), email)
 		if verr != nil {
-			h.Logger.Error("signup: verified-email check failed", "error", verr.Error(), "email", email)
+			h.Logger.Error("signup: verified-email check failed", "error", verr.Error(), "email", cleanLogText(email))
 			writeError(w, http.StatusInternalServerError, "could not check account status, please retry")
 			return
 		}
@@ -227,7 +227,7 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:  now,
 	}
 	if err := h.Store.CreateProject(r.Context(), project); err != nil {
-		h.Logger.Error("signup: create project failed", "error", err.Error(), "email", email)
+		h.Logger.Error("signup: create project failed", "error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError, "failed to create project: "+err.Error())
 		return
 	}
@@ -306,7 +306,7 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("signup ok",
 		"project_id", projectID,
 		"key_prefix", prefix,
-		"email", email,
+		"email", cleanLogText(email),
 		"ip", ip,
 	)
 
@@ -433,7 +433,7 @@ func (h *Handlers) sendWelcomeEmailWithVerify(
 		if err := h.Mailer.SendWelcome(ctx, in); err != nil {
 			h.Logger.Warn("signup: welcome email failed",
 				"error", err.Error(),
-				"to", toEmail,
+				"to", cleanLogText(toEmail),
 			)
 		}
 	}()

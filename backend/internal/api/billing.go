@@ -2315,7 +2315,7 @@ func (h *Handlers) sendDowngradeEmailBestEffort(
 	); mailErr != nil {
 		h.Logger.Warn("downgrade scheduled email send failed",
 			"project_id", p.ProjectID,
-			"to_email", p.OwnerEmail,
+			"to_email", cleanLogText(p.OwnerEmail),
 			"error", mailErr.Error())
 	}
 }
@@ -2394,7 +2394,7 @@ func (h *Handlers) HandleCloseAccount(w http.ResponseWriter, r *http.Request) {
 		); mailErr != nil {
 			h.Logger.Warn("account closed email send failed",
 				"project_id", projectID,
-				"to_email", p.OwnerEmail,
+				"to_email", cleanLogText(p.OwnerEmail),
 				"error", mailErr.Error())
 		}
 	}
@@ -2442,7 +2442,7 @@ func (h *Handlers) HandleCloseAccount(w http.ResponseWriter, r *http.Request) {
 
 	h.Logger.Warn("project hard-deleted via close-account flow",
 		"project_id", projectID,
-		"owner_email", p.OwnerEmail,
+		"owner_email", cleanLogText(p.OwnerEmail),
 		"tier", p.Tier)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,

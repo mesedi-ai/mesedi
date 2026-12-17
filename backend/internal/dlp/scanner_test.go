@@ -53,8 +53,8 @@ func Test_Scanner_PositiveExamples(t *testing.T) {
 	}{
 		{"aws_access_key", awsAKIA + "IOSFODNN7EXAMPLE"},
 		{"aws_temporary_token", awsASIA + "IOSFODNN7EXAMPLE"},
-		{"openai_api_key", skPrefix + "fake-openai-key-not-real-do-not-use"},
-		{"openai_api_key", skProjPrefix + "fake-project-key-not-real"},
+		{"openai_api_key", skPrefix + "fake-openai-T3BlbkFJ-not-real-do-not-use"},
+		{"openai_api_key", skProjPrefix + "fake-project-T3BlbkFJ-not-real"},
 		{"github_personal_token", ghpPrefix + "fakefakefakefakefakefakefakefakefake"},
 		{"github_oauth_token", ghoPrefix + "fakefakefakefakefakefakefakefakefake"},
 		{"slack_token", xoxbPrefix + "1234567890-1234567890-fakeslacktoken1234"},
@@ -152,7 +152,7 @@ func Test_Scanner_MultipleDistinctHits(t *testing.T) {
 	scanner, _ := NewScanner(nil)
 	input := strings.Join([]string{
 		"AKIA" + "IOSFODNN7EXAMPLE",
-		"sk-" + "fake-openai-key-not-real-do-not-use",
+		"sk-" + "fake-openai-T3BlbkFJ-not-real-do-not-use",
 		"ghp_" + "fakefakefakefakefakefakefakefakefake",
 	}, " | ")
 	hits := scanner.Scan(input)
@@ -167,7 +167,7 @@ func Test_Scanner_MultipleDistinctHits(t *testing.T) {
 
 func Test_Scanner_Summarize_DeterministicOrder(t *testing.T) {
 	scanner, _ := NewScanner(nil)
-	input := "AKIA" + "IOSFODNN7EXAMPLE and AKIA" + "IOSFODNN8EXAMPLE and sk-" + "fake-openai-key-not-real"
+	input := "AKIA" + "IOSFODNN7EXAMPLE and AKIA" + "IOSFODNN8EXAMPLE and sk-" + "fake-openai-T3BlbkFJ-not-real"
 	hits := scanner.Scan(input)
 	summary := Summarize(hits)
 	// Two distinct rule_ids expected: aws_access_key + openai_api_key.

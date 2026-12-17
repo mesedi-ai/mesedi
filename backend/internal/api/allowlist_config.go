@@ -138,6 +138,11 @@ func (h *Handlers) HandleCreateAllowlist(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	// Allowlist text is cleaned of secrets like every typed field. The
+	// key is cleaned before it is checked, so it still equals the
+	// cleaned signature it is meant to match (owner decision G2).
+	body.AllowlistKey = h.cleanTypedText(r, authProjectID, "allowlist_key", body.AllowlistKey)
+	body.Reason = h.cleanTypedText(r, authProjectID, "allowlist_reason", body.Reason)
 	key, validationErr := sanitizeAllowlistKey(body.AllowlistKey)
 	if validationErr != "" {
 		writeError(w, http.StatusBadRequest, validationErr)
@@ -244,6 +249,11 @@ func (h *Handlers) HandleUpdateAllowlist(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	// Allowlist text is cleaned of secrets like every typed field. The
+	// key is cleaned before it is checked, so it still equals the
+	// cleaned signature it is meant to match (owner decision G2).
+	body.AllowlistKey = h.cleanTypedText(r, authProjectID, "allowlist_key", body.AllowlistKey)
+	body.Reason = h.cleanTypedText(r, authProjectID, "allowlist_reason", body.Reason)
 	key, validationErr := sanitizeAllowlistKey(body.AllowlistKey)
 	if validationErr != "" {
 		writeError(w, http.StatusBadRequest, validationErr)

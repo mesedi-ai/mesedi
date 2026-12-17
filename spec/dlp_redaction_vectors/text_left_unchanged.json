@@ -1,0 +1,209 @@
+{
+  "about": "Text no rule may change. Text cases of the shared secret redaction spec; see ../dlp_redaction_test_vectors.json, which holds the rules, lists these files and states their total.",
+  "vectors": [
+    {
+      "name": "no secret",
+      "text_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
+      "redacted_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
+      "rule_ids": []
+    },
+    {
+      "name": "too short for a Hugging Face key",
+      "text_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
+      "redacted_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
+      "rule_ids": []
+    },
+    {
+      "name": "ordinary words ending in sk- stay",
+      "text_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
+      "redacted_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
+      "rule_ids": []
+    },
+    {
+      "name": "percent codes with no key stay",
+      "text_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
+      "redacted_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
+      "rule_ids": []
+    },
+    {
+      "name": "a longer digit run is not a card",
+      "text_parts": ["order ", "411111", "111111", "11112 ", "ok"],
+      "redacted_parts": ["order ", "411111", "111111", "11112 ", "ok"],
+      "rule_ids": []
+    },
+    {
+      "name": "ordinary word: task-ant-colony",
+      "text_parts": ["see ta", "sk-ant", "-colon", "y-opti", "mizati", "on-v2 ", "for th", "e meth", "od"],
+      "redacted_parts": ["see ta", "sk-ant", "-colon", "y-opti", "mizati", "on-v2 ", "for th", "e meth", "od"],
+      "rule_ids": []
+    },
+    {
+      "name": "ordinary word: highs_ and 36 letters",
+      "text_parts": ["highs_", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", " in th", "e log"],
+      "redacted_parts": ["highs_", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", " in th", "e log"],
+      "rule_ids": []
+    },
+    {
+      "name": "GitHub OAuth shape of letters only glued to a letter is skipped",
+      "text_parts": ["xghs_q", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqq"],
+      "redacted_parts": ["xghs_q", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqqq", "qqqqq"],
+      "rule_ids": []
+    },
+    {
+      "name": "a backslash before other text stays",
+      "text_parts": ["path C", ":\\\\Use", "rs\\\\x ", "and a\\", "nb"],
+      "redacted_parts": ["path C", ":\\\\Use", "rs\\\\x ", "and a\\", "nb"],
+      "rule_ids": []
+    },
+    {
+      "name": "a service-account type with a non-breaking space is not JSON and stays",
+      "text_parts": ["{\"type", "\":\u00a0\"se", "rvice_", "accoun", "t\"}"],
+      "redacted_parts": ["{\"type", "\":\u00a0\"se", "rvice_", "accoun", "t\"}"],
+      "rule_ids": []
+    },
+    {
+      "name": "a service-account type with a vertical tab is not JSON and stays",
+      "text_parts": ["{\"type", "\":\u000b\"se", "rvice_", "accoun", "t\"}"],
+      "redacted_parts": ["{\"type", "\":\u000b\"se", "rvice_", "accoun", "t\"}"],
+      "rule_ids": []
+    },
+    {
+      "name": "four layers of percent codes are not read",
+      "text_parts": ["ghp%25", "25255F", "A1b2C3", "d4E5f6", "G7h8I9", "j0K1l2", "M3n4O5", "p6Q7r8"],
+      "redacted_parts": ["ghp%25", "25255F", "A1b2C3", "d4E5f6", "G7h8I9", "j0K1l2", "M3n4O5", "p6Q7r8"],
+      "rule_ids": []
+    },
+    {
+      "name": "escapes in ordinary text stay",
+      "text_parts": ["C:\\Use", "rs\\x\\n", "ew \\U ", "and \\u", "00e9t\\", "u00e9 ", "cost 1", "00%E2 ", "\\777 &", "#xZZ; ", "&#"],
+      "redacted_parts": ["C:\\Use", "rs\\x\\n", "ew \\U ", "and \\u", "00e9t\\", "u00e9 ", "cost 1", "00%E2 ", "\\777 &", "#xZZ; ", "&#"],
+      "rule_ids": []
+    },
+    {
+      "name": "card digits after a decimal point stay",
+      "text_parts": ["score ", "0.2550", "690257", "394217", " ok"],
+      "redacted_parts": ["score ", "0.2550", "690257", "394217", " ok"],
+      "rule_ids": []
+    },
+    {
+      "name": "card as the whole part of a decimal stays",
+      "text_parts": ["x=4111", "411141", "114111", ".5"],
+      "redacted_parts": ["x=4111", "411141", "114111", ".5"],
+      "rule_ids": []
+    },
+    {
+      "name": "UUID-shaped id stays",
+      "text_parts": ["497834", "29-762", "9-4749", "-bc78-", "56feaa", "bcba2a"],
+      "redacted_parts": ["497834", "29-762", "9-4749", "-bc78-", "56feaa", "bcba2a"],
+      "rule_ids": []
+    },
+    {
+      "name": "upper-case UUID-shaped id stays",
+      "text_parts": ["497834", "29-762", "9-4749", "-BC78-", "56FEAA", "BCBA2A"],
+      "redacted_parts": ["497834", "29-762", "9-4749", "-BC78-", "56FEAA", "BCBA2A"],
+      "rule_ids": []
+    },
+    {
+      "name": "OpenAI-shaped name with no digit stays",
+      "text_parts": ["sk-lea", "rn_pip", "eline_", "with_s", "tandar", "d_scal", "er_ok"],
+      "redacted_parts": ["sk-lea", "rn_pip", "eline_", "with_s", "tandar", "d_scal", "er_ok"],
+      "rule_ids": []
+    },
+    {
+      "name": "Hugging Face token glued to a letter stays",
+      "text_parts": ["xhf_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "ABCDEF", "GH"],
+      "redacted_parts": ["xhf_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "ABCDEF", "GH"],
+      "rule_ids": []
+    },
+    {
+      "name": "Hugging Face token glued to a digit stays",
+      "text_parts": ["9hf_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "ABCDEF", "GH"],
+      "redacted_parts": ["9hf_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "ABCDEF", "GH"],
+      "rule_ids": []
+    },
+    {
+      "name": "a card before an exponent stays",
+      "text_parts": ["x=4111", "411141", "114111", ".5e10"],
+      "redacted_parts": ["x=4111", "411141", "114111", ".5e10"],
+      "rule_ids": []
+    },
+    {
+      "name": "a card straight after a list number and a point is read as a decimal",
+      "text_parts": ["1.4111", "411141", "114111"],
+      "redacted_parts": ["1.4111", "411141", "114111"],
+      "rule_ids": []
+    },
+    {
+      "name": "a name that is not read without a semicolon stays",
+      "text_parts": ["a&lowb", "arb &a", "mpere ", "&#0; &", "#x; &#", "000000", "00; ok"],
+      "redacted_parts": ["a&lowb", "arb &a", "mpere ", "&#0; &", "#x; &#", "000000", "00; ok"],
+      "rule_ids": []
+    },
+    {
+      "name": "two ssns glued together read as one long number and stay",
+      "text_parts": ["123-45", "-67891", "23-45-", "6789"],
+      "redacted_parts": ["123-45", "-67891", "23-45-", "6789"],
+      "rule_ids": []
+    },
+    {
+      "name": "two card numbers glued together read as one long number and stay",
+      "text_parts": ["411111", "111111", "111141", "111111", "111111", "11"],
+      "redacted_parts": ["411111", "111111", "111141", "111111", "111111", "11"],
+      "rule_ids": []
+    },
+    {
+      "name": "a flag emoji written with tag characters is left alone",
+      "text_parts": ["go 🏴\udb40\udc67\udb40\udc62", "\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f t", "eam"],
+      "redacted_parts": ["go 🏴\udb40\udc67\udb40\udc62", "\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f t", "eam"],
+      "rule_ids": []
+    },
+    {
+      "name": "two_glued_ssns_stay_one_number",
+      "text_parts": ["id 123", "-45-67", "89123-", "45-678", "9 end"],
+      "redacted_parts": ["id 123", "-45-67", "89123-", "45-678", "9 end"],
+      "rule_ids": []
+    },
+    {
+      "name": "glued_pair_after_a_word_is_kept",
+      "text_parts": ["word12", "3-45-6", "789sk-", "proj-A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1"],
+      "redacted_parts": ["word12", "3-45-6", "789sk-", "proj-A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1"],
+      "rule_ids": []
+    },
+    {
+      "name": "glued_ssn_then_key_without_its_digit_is_kept",
+      "text_parts": ["ssn 12", "3-45-6", "789sk-", "proj-A", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAA en", "d"],
+      "redacted_parts": ["ssn 12", "3-45-6", "789sk-", "proj-A", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAA en", "d"],
+      "rule_ids": []
+    },
+    {
+      "name": "glued_decimal_then_huggingface_token_is_kept",
+      "text_parts": ["rate 0", ".41111", "111111", "11111h", "f_cccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", " end"],
+      "redacted_parts": ["rate 0", ".41111", "111111", "11111h", "f_cccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", " end"],
+      "rule_ids": []
+    },
+    {
+      "name": "glued_chain_ending_in_a_word_is_kept",
+      "text_parts": ["id 123", "-45-67", "89gho_", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "123-45", "-6789x", " end"],
+      "redacted_parts": ["id 123", "-45-67", "89gho_", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "123-45", "-6789x", " end"],
+      "rule_ids": []
+    },
+    {
+      "name": "two_spaced_decimals_running_together_are_kept",
+      "text_parts": ["pos 21", "93.253", "069905", "997 41", "08.039", "726951", "99 m"],
+      "redacted_parts": ["pos 21", "93.253", "069905", "997 41", "08.039", "726951", "99 m"],
+      "rule_ids": []
+    },
+    {
+      "name": "two_decimals_in_an_amex_shape_are_kept",
+      "text_parts": ["985791", ".34964", "61856 ", "42760.", "548660", "71528"],
+      "redacted_parts": ["985791", ".34964", "61856 ", "42760.", "548660", "71528"],
+      "rule_ids": []
+    },
+    {
+      "name": "glued_chain_starting_after_a_word_is_kept",
+      "text_parts": ["id x12", "3-45-6", "789gho", "_aaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "a123-4", "5-6789", "gho_aa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaa12", "3-45-6", "789 en", "d"],
+      "redacted_parts": ["id x12", "3-45-6", "789gho", "_aaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "a123-4", "5-6789", "gho_aa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaa12", "3-45-6", "789 en", "d"],
+      "rule_ids": []
+    }
+  ]
+}

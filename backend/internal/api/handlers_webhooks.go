@@ -258,7 +258,7 @@ func (h *Handlers) HandleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("webhook created",
 		"webhook_id", webhookID,
 		"project_id", authProjectID,
-		"url", body.URL,
+		"url", webhooks.HostOnly(body.URL),
 		"enabled", enabled,
 		"class_filter_count", len(body.EnabledClasses),
 		"severity_filter", body.SeverityFilter,
@@ -268,9 +268,15 @@ func (h *Handlers) HandleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	// audit log: webhook create. URL captured because rotating
 	// a delivery target is a meaningful security event the customer
 	// will want to verify against their own change-management.
+	// By default the audit entry shows the address as scheme and host
+	// only; a project can keep the full address there (owner decision G8).
+	auditURL := webhooks.HostOnly(body.URL)
+	if h.projectBool(r.Context(), authProjectID, "data_leakage", "full_webhook_url_in_audit") {
+		auditURL = body.URL
+	}
 	h.recordAuditEvent(r, AuditWebhookCreate, "webhook", webhookID, map[string]any{
 		"name":                      body.Name,
-		"url":                       body.URL,
+		"url":                       auditURL,
 		"enabled":                   enabled,
 		"enabled_classes":           body.EnabledClasses,
 		"severity_filter":           body.SeverityFilter,

@@ -7,7 +7,10 @@
 
 package detectors
 
-import "regexp"
+import (
+	"regexp"
+	"sync"
+)
 
 // CustomPattern is one customer-defined detector rule.
 type CustomPattern struct {
@@ -28,4 +31,15 @@ type CustomPattern struct {
 	// compiles each pattern once per load; the scan path matches
 	// many inputs against it.
 	Compiled *regexp.Regexp
+
+	// marked is Compiled with each break mark of the marked injection
+	// readings read as a space or as nothing, made once (markedPattern).
+	markOnce sync.Once
+	marked   *regexp.Regexp
+
+	// plainSize and markedSize are the sizes of Compiled and marked as
+	// compiled programs, the most steps either takes per byte of text,
+	// worked out once (see workOn).
+	sizeOnce              sync.Once
+	plainSize, markedSize int64
 }

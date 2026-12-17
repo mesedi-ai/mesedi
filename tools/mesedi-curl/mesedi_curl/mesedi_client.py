@@ -27,6 +27,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from mesedi_curl.providers import cut_at_space
+
 try:
     import requests
 except ImportError:  # pragma: no cover, install-time guard
@@ -88,8 +90,11 @@ class CapturedCall:
     shape and POSTs it.
     """
 
-    execution_id: str = field(default_factory=lambda: str(uuid.uuid4()))
-    event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # The SDKs' form, a prefix and hex with no dashes: a dashed UUID can
+    # hold 16 digits in the shape of a card number, and Mesedi refuses a
+    # run id that looks like a secret (batch 12 attack review).
+    execution_id: str = field(default_factory=lambda: "exec-" + uuid.uuid4().hex)
+    event_id: str = field(default_factory=lambda: "evt-" + uuid.uuid4().hex)
     started_at: float = field(default_factory=time.time)
     ended_at: float = 0.0
     method: str = "GET"
@@ -104,6 +109,10 @@ class CapturedCall:
     response_preview: str = ""
     is_streaming: bool = False
     error: str = ""  # Set if the underlying curl call failed.
+    # The kind of failure and curl's exit code, e.g. "connection_error"
+    # and 7: what the run's crash signature is built from.
+    error_kind: str = ""
+    curl_code: int = 0
 
     @property
     def latency_ms(self) -> int:
@@ -169,7 +178,16 @@ def _build_execution_body(config: MesediConfig, call: CapturedCall) -> dict[str,
     crash_signature = ""
     if call.crashed:
         status = "crashed"
-        crash_signature = call.error or f"HTTP {call.status_code}"
+        # The signature is the kind of failure and curl's exit code, never
+        # the error text: that text quotes the request address, which can
+        # carry an API key (a Gemini key in the query string), and every
+        # distinct address made its own group (outside review round 7,
+        # N26; owner decision G1). The error text, cleaned by Mesedi on
+        # arrival, goes to the run's output summary instead.
+        if call.error:
+            crash_signature = f"{call.error_kind or 'request_failed'}:{call.curl_code}"
+        else:
+            crash_signature = f"HTTP {call.status_code}"
 
     body: dict[str, Any] = {
         "execution_id": call.execution_id,
@@ -185,9 +203,11 @@ def _build_execution_body(config: MesediConfig, call: CapturedCall) -> dict[str,
     if crash_signature:
         body["crash_signature"] = crash_signature[:256]
     if call.user_prompt_preview:
-        body["input_summary"] = call.user_prompt_preview[:512]
+        body["input_summary"] = cut_at_space(call.user_prompt_preview, 512)
     if call.response_preview:
-        body["output_summary"] = call.response_preview[:512]
+        body["output_summary"] = cut_at_space(call.response_preview, 512)
+    elif call.error:
+        body["output_summary"] = cut_at_space(call.error, 512)
     if config.project_id:
         body["project_id"] = config.project_id
     return body

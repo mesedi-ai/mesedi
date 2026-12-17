@@ -50,10 +50,25 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	if authKeyID, hasKey := APIKeyIDFromContext(r.Context()); hasKey && authKeyID != "" {
 		k := authKeyID
 		exec.APIKeyID = &k
+	} else {
+		// A session has no API key: a body-supplied value is never kept,
+		// or a client could name another key as the run's source.
+		exec.APIKeyID = nil
 	}
 
 	if exec.Status == "" {
 		exec.Status = events.StatusStarted
+	}
+	if !validExecutionStatus(exec.Status) {
+		writeError(w, http.StatusBadRequest, "status must be one of started, awaiting_human, completed, crashed, halted, timeout, validation_failed")
+		return
+	}
+	// Identifiers other records point to are refused, not rewritten,
+	// when a key rule matches them (owner decision G7).
+	if h.keyShapedID(r.Context(), exec.ProjectID, exec.ExecutionID) ||
+		(exec.ParentExecutionID != nil && h.keyShapedID(r.Context(), exec.ProjectID, *exec.ParentExecutionID)) {
+		writeError(w, http.StatusBadRequest, keyShapedIDMessage)
+		return
 	}
 	if exec.StartedAt.IsZero() {
 		exec.StartedAt = time.Now().UTC()
@@ -179,7 +194,9 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// First pass: validate and defaulting. Reject malformed events
 	// individually so a single bad event in a batch doesn't poison the
 	// whole transaction.
-	accepted, refused := validateIngestBatch(batch, h.Logger)
+	accepted, refused := validateIngestBatch(batch, h.Logger, func(id string) bool {
+		return h.keyShapedID(r.Context(), authProjectID, id)
+	})
 
 	// Report chaining and signing, before anything rewrites a payload:
 	// each chained report is fingerprinted exactly as received, and a

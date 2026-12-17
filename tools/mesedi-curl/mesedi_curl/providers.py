@@ -52,6 +52,23 @@ class ProviderParseResult:
 PREVIEW_CHARS = 4000
 
 
+def cut_at_space(text: str, limit: int) -> str:
+    """text cut to at most limit characters at the last space before the
+    limit, so a word that crosses it (a URL or a key) is dropped whole.
+    Mesedi removes secrets from what it receives, but a key cut in half
+    no longer matches any rule (batch 12 attack review). Text with no
+    space in its first limit characters is not sent."""
+    if len(text) <= limit:
+        return text
+    if text[limit].isspace():
+        return text[:limit].rstrip()
+    cut = text[:limit]
+    for i in range(len(cut) - 1, -1, -1):
+        if cut[i].isspace():
+            return cut[:i].rstrip()
+    return ""
+
+
 def _host_matches(host: str, domain: str) -> bool:
     """True iff `host` is `domain` exactly or a subdomain of `domain`.
 
@@ -132,21 +149,17 @@ def parse_request_body(provider: str, body: Optional[bytes]) -> dict[str, Any]:
         # user-role message is the "user_prompt" for our purposes.
         for msg in reversed(data.get("messages", []) or []):
             if isinstance(msg, dict) and msg.get("role") == "user":
-                out["user_prompt_preview"] = _flatten_content(msg.get("content", ""))[
-                    :PREVIEW_CHARS
-                ]
+                out["user_prompt_preview"] = cut_at_space(_flatten_content(msg.get("content", "")), PREVIEW_CHARS)
                 break
     elif provider == "openai":
         # OpenAI chat completions: messages: [{role, content}, ...]
         for msg in reversed(data.get("messages", []) or []):
             if isinstance(msg, dict) and msg.get("role") == "user":
-                out["user_prompt_preview"] = _flatten_content(msg.get("content", ""))[
-                    :PREVIEW_CHARS
-                ]
+                out["user_prompt_preview"] = cut_at_space(_flatten_content(msg.get("content", "")), PREVIEW_CHARS)
                 break
         # OpenAI also has legacy completions: prompt: "..."
         if not out["user_prompt_preview"] and "prompt" in data:
-            out["user_prompt_preview"] = str(data["prompt"])[:PREVIEW_CHARS]
+            out["user_prompt_preview"] = cut_at_space(str(data["prompt"]), PREVIEW_CHARS)
     elif provider == "gemini":
         # Gemini generateContent: contents: [{role, parts: [{text}, ...]}, ...]
         for content in reversed(data.get("contents", []) or []):
@@ -155,7 +168,7 @@ def parse_request_body(provider: str, body: Optional[bytes]) -> dict[str, Any]:
                 text_parts = [
                     p.get("text", "") for p in parts if isinstance(p, dict)
                 ]
-                out["user_prompt_preview"] = " ".join(text_parts)[:PREVIEW_CHARS]
+                out["user_prompt_preview"] = cut_at_space(" ".join(text_parts), PREVIEW_CHARS)
                 if out["user_prompt_preview"]:
                     break
 
@@ -196,7 +209,7 @@ def parse_response_body(
         # Non-JSON response (HTML error page, plain-text 429, etc.).
         # Record a preview of the raw body so the user can see what
         # happened in the dashboard.
-        out["response_preview"] = _safe_decode(body)[:PREVIEW_CHARS]
+        out["response_preview"] = cut_at_space(_safe_decode(body), PREVIEW_CHARS)
         return out
     if not isinstance(data, dict):
         return out
@@ -207,9 +220,7 @@ def parse_response_body(
         out["output_tokens"] = int(usage.get("output_tokens", 0) or 0)
         out["finish_reason"] = str(data.get("stop_reason", "") or "")
         # content: [{type: "text", text: "..."}, ...]
-        out["response_preview"] = _flatten_content(data.get("content", ""))[
-            :PREVIEW_CHARS
-        ]
+        out["response_preview"] = cut_at_space(_flatten_content(data.get("content", "")), PREVIEW_CHARS)
     elif provider == "openai":
         usage = data.get("usage", {}) or {}
         out["input_tokens"] = int(usage.get("prompt_tokens", 0) or 0)
@@ -219,9 +230,7 @@ def parse_response_body(
             choice = choices[0]
             out["finish_reason"] = str(choice.get("finish_reason", "") or "")
             msg = choice.get("message", {}) or {}
-            out["response_preview"] = _flatten_content(msg.get("content", ""))[
-                :PREVIEW_CHARS
-            ]
+            out["response_preview"] = cut_at_space(_flatten_content(msg.get("content", "")), PREVIEW_CHARS)
     elif provider == "gemini":
         # usageMetadata: {promptTokenCount, candidatesTokenCount, ...}
         usage = data.get("usageMetadata", {}) or {}
@@ -234,10 +243,10 @@ def parse_response_body(
             content = cand.get("content", {}) or {}
             parts = content.get("parts", []) or []
             text_parts = [p.get("text", "") for p in parts if isinstance(p, dict)]
-            out["response_preview"] = " ".join(text_parts)[:PREVIEW_CHARS]
+            out["response_preview"] = cut_at_space(" ".join(text_parts), PREVIEW_CHARS)
     else:
         # Generic provider: just capture a preview.
-        out["response_preview"] = _safe_decode(body)[:PREVIEW_CHARS]
+        out["response_preview"] = cut_at_space(_safe_decode(body), PREVIEW_CHARS)
 
     return out
 
@@ -321,7 +330,7 @@ def _parse_streaming_response(
 
     if text_chunks:
         joined = "".join(text_chunks)
-        out["response_preview"] = joined[:PREVIEW_CHARS]
+        out["response_preview"] = cut_at_space(joined, PREVIEW_CHARS)
     return out
 
 

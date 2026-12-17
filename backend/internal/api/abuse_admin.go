@@ -125,7 +125,7 @@ func (h *Handlers) HandleAdminResolveAbuseSignal(w http.ResponseWriter, r *http.
 	}
 
 	now := time.Now().UTC()
-	if err := h.Store.ResolveAbuseSignal(r.Context(), signalID, "admin", req.Note, now); err != nil {
+	if err := h.Store.ResolveAbuseSignal(r.Context(), signalID, "admin", h.cleanText(r.Context(), req.Note), now); err != nil {
 		writeError(w, http.StatusInternalServerError, "resolve abuse signal: "+err.Error())
 		return
 	}

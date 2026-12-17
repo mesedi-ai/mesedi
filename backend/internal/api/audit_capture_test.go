@@ -154,22 +154,6 @@ func (s *auditCaptureStubStore) GetProjectRetentionDays(_ context.Context, _ str
 	return nil, nil
 }
 
-// --- Batch 2 session-related stubs ---------------------------
-//
-// The embedded store.Store is nil, so the new session methods on the
-// Store interface fall through to a nil interface and panic at
-// runtime. These stubs return zero-values so the existing handler
-// paths (HandleRevokeAPIKey, HandleRemoveMember, HandleSignin) can
-// call them without segfaulting in the tests.
-
-func (s *auditCaptureStubStore) CreateSession(_ context.Context, _ *store.Session) error {
-	return nil
-}
-
-func (s *auditCaptureStubStore) DeleteSessionsByUserID(_ context.Context, _ string) (int, error) {
-	return 0, nil
-}
-
 func (s *auditCaptureStubStore) GetProject(_ context.Context, _ string) (*store.Project, error) {
 	if s.project == nil {
 		return &store.Project{ProjectID: "proj-test"}, nil
@@ -414,8 +398,11 @@ func Test_HandleCreateWebhook_FiresAuditEvent(t *testing.T) {
 	if err := json.Unmarshal([]byte(s.captured.MetadataJSON), &meta); err != nil {
 		t.Fatalf("metadata_json not valid JSON: %v", err)
 	}
-	if meta["url"] != "https://example.com/webhook" {
-		t.Errorf("metadata.url: got %v, want https://example.com/webhook", meta["url"])
+	// The audit entry shows the address as scheme and host only by
+	// default: services such as Slack put a token in the path (owner
+	// decision G8, 3 December 2026).
+	if meta["url"] != "https://example.com/..." {
+		t.Errorf("metadata.url: got %v, want https://example.com/...", meta["url"])
 	}
 }
 

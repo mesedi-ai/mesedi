@@ -547,3 +547,91 @@ func TestEveryRefusalHasAReason(t *testing.T) {
 		t.Fatalf("refused %+v", refused)
 	}
 }
+
+// A declared end's key id and signature are kept only in their own forms:
+// a key-shaped key id or a signature that is not base64 Ed25519 was stored
+// and exported as sent (batch 12 attack review). Each is now dropped, and
+// a signed run reads as having a malformed end.
+func TestAMalformedOrKeyShapedEndSignatureIsNotKept(t *testing.T) {
+	good := func(c *chainHarness) string {
+		return base64.StdEncoding.EncodeToString(ed25519.Sign(c.priv, attest.ReportChainEndMessage(c.exec, c.prev)))
+	}
+	cases := map[string]func(c *chainHarness) map[string]string{
+		"key-shaped key id": func(c *chainHarness) map[string]string {
+			return map[string]string{"key_id": "CHAINSECRET_ABCDEFGH", "sig": good(c)}
+		},
+		"text for a signature": func(c *chainHarness) map[string]string {
+			return map[string]string{"key_id": "harness-1", "sig": "note CHAINSECRET_ABCDEFGH"}
+		},
+		"malformed key id": func(c *chainHarness) map[string]string {
+			return map[string]string{"key_id": "has spaces in it", "sig": good(c)}
+		},
+	}
+	for name, sig := range cases {
+		c := newChainHarness(t)
+		c.registerKey()
+		c.ingest(c.next(`{"tool_name":"a"}`, true))
+		raw, _ := json.Marshal(map[string]any{"status": "completed",
+			"report_chain_end": map[string]any{"hash": c.prev, "signature": sig(c)}})
+		req := httptest.NewRequest("PATCH", "/executions/"+c.exec, bytes.NewReader(raw))
+		req.SetPathValue("id", c.exec)
+		req = req.WithContext(context.WithValue(req.Context(), ctxKeyProjectID, c.project))
+		rec := httptest.NewRecorder()
+		c.h.HandleUpdateExecution(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("%s: PATCH returned %d: %s", name, rec.Code, rec.Body.String())
+		}
+		row, err := c.st.GetReportChainStatus(context.Background(), c.exec)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if row.EndKeyID != "" || row.EndSignature != "" {
+			t.Errorf("%s: kept key id %q and signature %q", name, row.EndKeyID, row.EndSignature)
+		}
+		if row.Status != store.ReportChainBroken || !strings.Contains(row.Detail, "declared end is malformed") {
+			t.Errorf("%s: status %q (%s)", name, row.Status, row.Detail)
+		}
+	}
+	// A well-formed signed end is still kept and verifies.
+	c := newChainHarness(t)
+	c.registerKey()
+	c.ingest(c.next(`{"tool_name":"a"}`, true))
+	if status, detail, _ := c.complete(); status != store.ReportChainSigned {
+		t.Fatalf("a good signed end: status %q (%s)", status, detail)
+	}
+}
+
+// A signing key id that looks like a key is refused when it is
+// registered, as run and report ids are (owner decision G7), and a
+// refusal reason quoting a key id the report named is cleaned.
+func TestKeyShapedSigningKeyIDsAreRefused(t *testing.T) {
+	c := newChainHarness(t)
+	pub := base64.StdEncoding.EncodeToString(c.priv.Public().(ed25519.PublicKey))
+	req := httptest.NewRequest("POST", "/me/report-signing-keys",
+		strings.NewReader(`{"key_id":"CHAINSECRET_ABCDEFGH","public_key":"`+pub+`"}`))
+	ctx := context.WithValue(req.Context(), ctxKeyProjectID, c.project)
+	ctx = context.WithValue(ctx, ctxKeyUserID, "owner@example.invalid")
+	rec := httptest.NewRecorder()
+	c.h.HandleCreateReportSigningKey(rec, req.WithContext(ctx))
+	if rec.Code != 400 || strings.Contains(rec.Body.String(), "CHAINSECRET") {
+		t.Fatalf("key-shaped key id: %d %s", rec.Code, rec.Body.String())
+	}
+
+	e := c.next(`{"tool_name":"a"}`, true)
+	e.Signature.KeyID = "unregistered.CHAINSECRET_ABCDEFGH"
+	refused := c.ingestReply(e)
+	if len(refused) != 1 || strings.Contains(refused[0].Reason, "CHAINSECRET") {
+		t.Fatalf("refusals %+v", refused)
+	}
+
+	// With key-shaped ids allowed, the report reaches the signature
+	// check, whose reason names the unregistered key id: cleaned.
+	if err := c.st.SetProjectDetectorThreshold(context.Background(), c.project, "data_leakage", "allow_key_shaped_ids", "true"); err != nil {
+		t.Fatal(err)
+	}
+	refused = c.ingestReply(e)
+	if len(refused) != 1 || strings.Contains(refused[0].Reason, "CHAINSECRET") ||
+		!strings.Contains(refused[0].Reason, "not registered") {
+		t.Fatalf("refusals with ids allowed %+v", refused)
+	}
+}

@@ -41,8 +41,10 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"mesedi/backend/internal/dlp"
 	"mesedi/backend/internal/store"
 )
 
@@ -108,7 +110,7 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 			APIKeyID:   keyID,
 			IPAddress:  clientIP(r),
 			Method:     r.Method,
-			Path:       r.URL.Path,
+			Path:       cleanPath(r.URL.Path),
 			StatusCode: crw.status,
 			ReceivedAt: time.Now().UTC(),
 		}
@@ -117,7 +119,7 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 				"project_id", projectID,
 				"api_key_id", keyID,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", cleanPath(r.URL.Path),
 				"error", err.Error())
 			return
 		}
@@ -142,21 +144,55 @@ func (w *captureResponseWriter) WriteHeader(code int) {
 // behind Fly's proxy. Fly-Client-IP is set by the proxy on every
 // inbound request; fall back to X-Forwarded-For's first entry, then
 // to RemoteAddr's host portion.
+//
+// Each header value is kept only when it is an IP address: off Fly a
+// client sets both headers, and any text in them was stored in the
+// request log as sent (batch 12 attack review).
 func clientIP(r *http.Request) string {
-	if v := r.Header.Get("Fly-Client-IP"); v != "" {
+	if v := strings.TrimSpace(r.Header.Get("Fly-Client-IP")); net.ParseIP(v) != nil {
 		return v
 	}
 	if v := r.Header.Get("X-Forwarded-For"); v != "" {
 		// First entry is the original client; subsequent entries are
 		// intermediate proxies.
 		if i := strings.IndexByte(v, ','); i >= 0 {
-			return strings.TrimSpace(v[:i])
+			v = v[:i]
 		}
-		return strings.TrimSpace(v)
+		if v = strings.TrimSpace(v); net.ParseIP(v) != nil {
+			return v
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// pathScanner removes secrets from request paths before they are stored
+// or logged: a path can carry a tool name or an id a client chose (owner
+// decision G2, 3 December 2026). Built-in rules only; a path belongs to
+// no single project's custom patterns.
+var pathScanner = sync.OnceValue(func() *dlp.Scanner {
+	s, err := dlp.NewScanner(nil)
+	if err != nil {
+		return nil
+	}
+	return s
+})
+
+// cleanLogText returns client-supplied text bound for a log line (an
+// email address, a client header) with any secret replaced by its mark.
+// An address such as "ghp_...@example.com" passes the email check and
+// was logged as sent (batch 12 attack review).
+func cleanLogText(t string) string { return cleanPath(t) }
+
+// cleanPath returns the path with any secret replaced by its mark.
+func cleanPath(p string) string {
+	s := pathScanner()
+	if s == nil {
+		return p
+	}
+	cleaned, _ := s.ScanAndRedactDecoded(p)
+	return cleaned
 }

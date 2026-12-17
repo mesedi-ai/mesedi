@@ -83,8 +83,8 @@ func (h *Handlers) scanToolOutputForInjection(
 	if !batchHasToolCalls(batch) {
 		return batch, nil
 	}
-	enabled, precise := h.toolOutputScanSettings(ctx, projectID)
-	if !enabled {
+	settings := h.injectionScanSettings(ctx, projectID)
+	if !settings.ScanToolOutput {
 		return batch, nil
 	}
 	custom, _ := h.loadCustomPatternsForDetector(ctx, projectID, "prompt_injection")
@@ -94,7 +94,7 @@ func (h *Handlers) scanToolOutputForInjection(
 	for i := range batch {
 		evt := batch[i]
 		out = append(out, evt)
-		finding, ok := findInjectionInToolEventWith(evt, custom, precise)
+		finding, ok := findInjectionInToolEventWith(evt, custom, settings.ToolOutputPrecise, settings.CustomRuleWorkSteps())
 		if !ok {
 			continue
 		}
@@ -123,43 +123,36 @@ func batchHasToolCalls(batch []events.Event) bool {
 	return false
 }
 
-// toolOutputScanSettings reads the two settings this pass needs, rather
-// than every detector's, because it runs on every ingest batch: whether
-// to scan, and with the precise rules. A read or parse failure keeps
-// the defaults (scan, broad rules): failing open here would silently
-// stop a security check or narrow it.
-func (h *Handlers) toolOutputScanSettings(ctx context.Context, projectID string) (enabled, precise bool) {
-	def := detectors.DefaultPromptInjectionThresholds()
-	enabled, precise = def.ScanToolOutput, def.ToolOutputPrecise
+// injectionScanSettings reads the project's prompt_injection settings,
+// rather than every detector's, because it runs on every ingest batch:
+// whether to scan tool answers, with the precise rules, and the work
+// limit for custom rules. A read or parse failure keeps the defaults
+// (scan, broad rules, no limit): failing open here would silently stop a
+// security check or narrow it.
+func (h *Handlers) injectionScanSettings(ctx context.Context, projectID string) detectors.PromptInjectionThresholds {
+	out := detectors.DefaultPromptInjectionThresholds()
 	rows, err := h.Store.ListProjectDetectorThresholds(ctx, projectID, "prompt_injection")
 	if err != nil {
-		h.Logger.Warn("tool output injection: setting read failed; scanning",
+		h.Logger.Warn("injection scan: setting read failed; scanning with defaults",
 			"project_id", projectID, "error", err.Error())
-		return enabled, precise
+		return out
 	}
 	for _, row := range rows {
-		if row.ThresholdKey != "scan_tool_output" && row.ThresholdKey != "tool_output_precise" {
-			continue
-		}
 		spec, ok := LookupDetectorThresholdSpec("prompt_injection", row.ThresholdKey)
 		if !ok {
 			continue
 		}
 		v, perr := spec.Parse(row.ValueJSON, "")
 		if perr != nil {
-			h.Logger.Warn("tool output injection: setting unreadable; scanning",
-				"project_id", projectID, "error", perr.Error())
+			h.Logger.Warn("injection scan: setting unreadable; scanning with its default",
+				"project_id", projectID, "key", row.ThresholdKey, "error", perr.Error())
 			continue
 		}
-		if b, ok := v.(bool); ok {
-			if row.ThresholdKey == "scan_tool_output" {
-				enabled = b
-			} else {
-				precise = b
-			}
-		}
+		agg := ProjectDetectorThresholds{PromptInjection: out}
+		applyDetectorThresholdValue(&agg, "prompt_injection", row.ThresholdKey, v)
+		out = agg.PromptInjection
 	}
-	return enabled, precise
+	return out
 }
 
 type toolInjectionFinding struct {
@@ -177,19 +170,20 @@ func findInjectionInToolEvent(
 	evt events.Event,
 	custom []*detectors.CustomPattern,
 ) (toolInjectionFinding, bool) {
-	return findInjectionInToolEventWith(evt, custom, false)
+	return findInjectionInToolEventWith(evt, custom, false, 0)
 }
 
 // findInjectionInToolEventWith is findInjectionInToolEvent with the rule
-// set the project chose: precise when true.
+// set the project chose, precise when true, and its work limit for custom
+// rules in steps (zero: none).
 func findInjectionInToolEventWith(
 	evt events.Event,
 	custom []*detectors.CustomPattern,
 	precise bool,
+	workLimit int64,
 ) (toolInjectionFinding, bool) {
-	detect := detectors.DetectInjectionSpan
-	if precise {
-		detect = detectors.DetectInjectionSpanPrecise
+	detect := func(text string, custom []*detectors.CustomPattern) (string, string, int, int, bool, string) {
+		return detectors.DetectInjectionSpanWithin(text, custom, precise, workLimit)
 	}
 	if evt.EventType != events.EventTypeToolCall && evt.EventType != events.EventTypeMCPCall {
 		return toolInjectionFinding{}, false
@@ -201,19 +195,32 @@ func findInjectionInToolEventWith(
 	if err := json.Unmarshal(evt.Payload, &pm); err != nil {
 		return toolInjectionFinding{}, false
 	}
+	// A field the work limit left not fully checked ranks below a real
+	// match in any other field (batch 12 attack review, ninth pass).
+	var unchecked *toolInjectionFinding
 	for _, f := range toolOutputScanFields {
 		text := fieldText(pm[f.key])
 		sig, pid, start, end, fired, scanned := detect(text, custom)
 		if !fired {
 			continue
 		}
-		return toolInjectionFinding{
+		finding := toolInjectionFinding{
 			layer:     f.layer,
 			signature: sig,
 			patternID: pid,
 			source:    toolSourceName(evt.EventType, pm),
 			excerpt:   excerptAround(scanned, start, end, injectionExcerptRunes),
-		}, true
+		}
+		if sig == detectors.CustomRulesNotFullyChecked {
+			if unchecked == nil {
+				unchecked = &finding
+			}
+			continue
+		}
+		return finding, true
+	}
+	if unchecked != nil {
+		return *unchecked, true
 	}
 	return toolInjectionFinding{}, false
 }

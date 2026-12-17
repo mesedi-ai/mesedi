@@ -144,7 +144,7 @@ func (h *Handlers) HandleAdminMarkKeyCompromised(w http.ResponseWriter, r *http.
 		"key_id":        key.KeyID,
 		"key_prefix":    key.KeyPrefix,
 		"key_name":      key.Name,
-		"customer_note": req.CustomerNote,
+		"customer_note": h.cleanText(r.Context(), req.CustomerNote),
 		"reported_at":   now.Format(time.RFC3339),
 	})
 	signalID := fmt.Sprintf("abuse_%d_key_compromised", now.UnixNano())

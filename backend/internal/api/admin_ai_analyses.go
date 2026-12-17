@@ -417,7 +417,7 @@ func (h *Handlers) HandleAdminCreateAnthropicCreditSnapshot(w http.ResponseWrite
 		BalanceUSD:    body.BalanceUSD,
 		SnapshottedAt: time.Now().UTC(),
 		ActorEmail:    strings.TrimSpace(body.ActorEmail),
-		Note:          strings.TrimSpace(body.Note),
+		Note:          h.cleanText(r.Context(), strings.TrimSpace(body.Note)),
 	}
 	if err := h.Store.CreateAnthropicCreditSnapshot(r.Context(), snap); err != nil {
 		writeError(w, http.StatusInternalServerError,
@@ -427,7 +427,7 @@ func (h *Handlers) HandleAdminCreateAnthropicCreditSnapshot(w http.ResponseWrite
 	h.Logger.Info("anthropic credit snapshot recorded",
 		"snapshot_id", snap.SnapshotID,
 		"balance_usd", snap.BalanceUSD,
-		"actor_email", snap.ActorEmail)
+		"actor_email", cleanLogText(snap.ActorEmail))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"snapshot_id": snap.SnapshotID,

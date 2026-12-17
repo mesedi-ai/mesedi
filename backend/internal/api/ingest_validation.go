@@ -34,7 +34,7 @@ type ingestRefusal struct {
 }
 
 func validateIngestBatch(
-	batch []events.Event, logger *slog.Logger,
+	batch []events.Event, logger *slog.Logger, keyShaped func(string) bool,
 ) (accepted []events.Event, refused []ingestRefusal) {
 	accepted = make([]events.Event, 0, len(batch))
 
@@ -42,13 +42,31 @@ func validateIngestBatch(
 		evt := &batch[i]
 
 		if evt.EventID == "" || evt.ExecutionID == "" || evt.EventType == "" {
-			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: "event_id, execution_id and event_type are required"})
+			// A key-shaped id is not repeated here either (owner
+			// decision G7; batch 12 attack review, second pass).
+			echo := evt.EventID
+			if keyShaped != nil && keyShaped(echo) {
+				echo = ""
+			}
+			refused = append(refused, ingestRefusal{EventID: echo, Reason: "event_id, execution_id and event_type are required"})
+			// Which fields were present, not their values: a client's
+			// id or type can hold anything (batch 12 attack review).
 			logger.Warn("event rejected: required field missing",
 				"event_index", i,
-				"event_id", evt.EventID,
-				"execution_id", evt.ExecutionID,
-				"event_type", evt.EventType,
+				"has_event_id", evt.EventID != "",
+				"has_execution_id", evt.ExecutionID != "",
+				"has_event_type", evt.EventType != "",
 			)
+			continue
+		}
+
+		// Identifiers and report types that look like a key are refused,
+		// not rewritten, because other records point to them (owner
+		// decision G7). Neither the reply nor the log repeats them.
+		if keyShaped != nil && (keyShaped(evt.EventID) || keyShaped(evt.ExecutionID) || keyShaped(string(evt.EventType)) ||
+			(evt.Signature != nil && keyShaped(evt.Signature.KeyID))) {
+			refused = append(refused, ingestRefusal{EventID: "", Reason: keyShapedIDMessage})
+			logger.Warn("event rejected: key-shaped id or type", "event_index", i)
 			continue
 		}
 

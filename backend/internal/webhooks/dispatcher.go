@@ -216,7 +216,7 @@ func Deliver(
 				GroupID:      payload.GroupID,
 				Attempt:      attempt,
 				Status:       "failed",
-				Error:        "build request: " + err.Error(),
+				Error:        HideURL(webhook.URL, "build request: "+err.Error()),
 				DurationMs:   time.Since(attemptStart).Milliseconds(),
 			}
 			attempts = append(attempts, rec)
@@ -247,20 +247,20 @@ func Deliver(
 				GroupID:      payload.GroupID,
 				Attempt:      attempt,
 				Status:       "failed",
-				Error:        err.Error(),
+				Error:        HideURL(webhook.URL, err.Error()),
 				DurationMs:   duration,
 			}
 			attempts = append(attempts, rec)
 			lastResult = DeliveryResult{
 				Status:     "failed",
 				Attempts:   attempt,
-				Error:      err.Error(),
+				Error:      HideURL(webhook.URL, err.Error()),
 				DurationMs: duration,
 			}
 			logger.Warn("webhook delivery transport error",
 				"webhook_id", webhook.WebhookID,
 				"attempt", attempt,
-				"error", err.Error(),
+				"error", HideURL(webhook.URL, err.Error()),
 			)
 			if attempt < MaxAttempts {
 				select {

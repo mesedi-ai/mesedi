@@ -168,7 +168,7 @@ func (h *Handlers) IssueAndSendVerifyEmail(
 		defer cancel()
 		if err := h.Mailer.SendWelcome(ctxBG, in); err != nil {
 			h.Logger.Warn("email-verify: send failed",
-				"error", err.Error(), "to", email)
+				"error", err.Error(), "to", cleanLogText(email))
 		}
 	}()
 	return nil
@@ -231,7 +231,7 @@ func (h *Handlers) HandleEmailVerifyConfirm(w http.ResponseWriter, r *http.Reque
 		r.Context(), record.Email, "email_link",
 	); err != nil {
 		h.Logger.Error("email-verify confirm: mark verified failed",
-			"error", err.Error(), "email", record.Email)
+			"error", err.Error(), "email", cleanLogText(record.Email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to mark email verified: "+err.Error())
 		return
@@ -243,11 +243,11 @@ func (h *Handlers) HandleEmailVerifyConfirm(w http.ResponseWriter, r *http.Reque
 		// best-effort. Log + continue so the customer gets the
 		// success they earned.
 		h.Logger.Warn("email-verify confirm: mark token used failed (verification still recorded)",
-			"error", err.Error(), "email", record.Email)
+			"error", err.Error(), "email", cleanLogText(record.Email))
 	}
 
 	h.Logger.Info("email-verify confirm ok",
-		"email", record.Email, "project_id", record.ProjectID)
+		"email", cleanLogText(record.Email), "project_id", record.ProjectID)
 	writeJSON(w, http.StatusOK, EmailVerifyConfirmResponse{
 		OK: true, Email: record.Email,
 	})
@@ -295,7 +295,7 @@ func (h *Handlers) HandleEmailVerifyResend(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		h.Logger.Error("email-verify resend: lookup project failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to look up account: "+err.Error())
 		return
@@ -306,7 +306,7 @@ func (h *Handlers) HandleEmailVerifyResend(w http.ResponseWriter, r *http.Reques
 	verified, err := h.Store.IsEmailVerified(r.Context(), email)
 	if err != nil {
 		h.Logger.Error("email-verify resend: read verified failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to check verified state: "+err.Error())
 		return
@@ -321,14 +321,14 @@ func (h *Handlers) HandleEmailVerifyResend(w http.ResponseWriter, r *http.Reques
 		r.Context(), email, project.ProjectID, project.Name,
 	); err != nil {
 		h.Logger.Error("email-verify resend: issue token failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to issue verification token: "+err.Error())
 		return
 	}
 	resendEmailVerifyRecordHit(email)
 	h.Logger.Info("email-verify resend ok",
-		"email", email, "project_id", project.ProjectID)
+		"email", cleanLogText(email), "project_id", project.ProjectID)
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte(`{"ok":true,"sent":true}`))
 }

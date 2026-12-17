@@ -510,7 +510,7 @@ func (h *Handlers) HandleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Store.CreateOrganizationInvite(r.Context(), inv); err != nil {
 		h.Logger.Error("create invite failed",
-			"org_id", orgID, "email", body.Email, "error", err.Error())
+			"org_id", orgID, "email", cleanLogText(body.Email), "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not save invite")
 		return
 	}
@@ -541,7 +541,7 @@ func (h *Handlers) HandleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("invite created",
 		"invite_id", inviteID,
 		"org_id", orgID,
-		"email", body.Email,
+		"email", cleanLogText(body.Email),
 		"role", body.Role,
 		"expires_at", expiresAt.Format(time.RFC3339))
 	// step C, invite-create is the moment a new email is granted
@@ -791,7 +791,7 @@ func (h *Handlers) HandleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("invite accepted",
 		"invite_id", inv.InviteID,
 		"org_id", inv.OrgID,
-		"email", body.Email,
+		"email", cleanLogText(body.Email),
 		"role", inv.Role)
 
 	resp := map[string]any{

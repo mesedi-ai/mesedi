@@ -300,6 +300,10 @@ func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 	if body.Reason == "" {
 		body.Reason = "halt requested via API"
 	}
+	// The reason is text a person typed; it reaches the agent and a log
+	// line, so it is cleaned of secrets first.
+	haltProject, _ := ProjectIDFromContext(r.Context())
+	body.Reason, _ = h.cleanRecordText(r.Context(), haltProject, body.Reason)
 
 	notified := h.HaltSubs.publish(executionID, body.Reason)
 	if notified == 0 {

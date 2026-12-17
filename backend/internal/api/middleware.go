@@ -178,7 +178,7 @@ func requestLogMiddleware(logger *slog.Logger) Middleware {
 			durationMS := time.Since(start).Milliseconds()
 			attrs := []any{
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", cleanPath(r.URL.Path),
 				"status", rec.status,
 				"duration_ms", durationMS,
 				"remote", r.RemoteAddr,

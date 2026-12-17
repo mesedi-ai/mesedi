@@ -45,6 +45,7 @@ import (
 
 	"mesedi/backend/internal/mail"
 	"mesedi/backend/internal/store"
+	"mesedi/backend/internal/webhooks"
 )
 
 // BudgetCeilingScheduler ticks every tickInterval and evaluates every
@@ -234,7 +235,7 @@ func (s *BudgetCeilingScheduler) fireBreachNotifications(
 			}); err != nil {
 				s.Logger.Warn("budget_ceiling_scheduler: email send failed",
 					"owner_user_id", c.OwnerUserID,
-					"recipient", recipient,
+					"recipient", cleanLogText(recipient),
 					"error", err.Error())
 			}
 		}
@@ -261,7 +262,7 @@ func (s *BudgetCeilingScheduler) fireBreachNotifications(
 		req, err := http.NewRequestWithContext(ctx, "POST", c.NotifyWebhookURL, bytes.NewReader(buf))
 		if err != nil {
 			s.Logger.Warn("budget_ceiling_scheduler: webhook request failed",
-				"url", c.NotifyWebhookURL, "error", err.Error())
+				"url", webhooks.HostOnly(c.NotifyWebhookURL), "error", webhooks.HideURL(c.NotifyWebhookURL, err.Error()))
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -269,13 +270,13 @@ func (s *BudgetCeilingScheduler) fireBreachNotifications(
 		resp, err := s.WebhookHTTP.Do(req)
 		if err != nil {
 			s.Logger.Warn("budget_ceiling_scheduler: webhook send failed",
-				"url", c.NotifyWebhookURL, "error", err.Error())
+				"url", webhooks.HostOnly(c.NotifyWebhookURL), "error", webhooks.HideURL(c.NotifyWebhookURL, err.Error()))
 			return
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode >= 400 {
 			s.Logger.Warn("budget_ceiling_scheduler: webhook returned error",
-				"url", c.NotifyWebhookURL, "status", resp.StatusCode)
+				"url", webhooks.HostOnly(c.NotifyWebhookURL), "status", resp.StatusCode)
 		}
 	}
 }

@@ -177,6 +177,13 @@ func (h *Handlers) HandleSetToolContractPin(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "tool_name is required")
 		return
 	}
+	// A pin is found again by its tool name, so a name that looks like a
+	// key is refused, as run ids are (owner decision G7); it was stored
+	// as sent (batch 12 attack review).
+	if h.keyShapedID(r.Context(), authProjectID, toolName) {
+		writeError(w, http.StatusBadRequest, keyShapedIDMessage)
+		return
+	}
 	if !validPinKind(kind) {
 		writeError(w, http.StatusBadRequest,
 			"kind must be 'definition' or 'description'")

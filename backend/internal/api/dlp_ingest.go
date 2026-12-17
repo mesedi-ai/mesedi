@@ -43,8 +43,9 @@ import (
 // fixed list of fields per report kind was scanned, so a secret in any
 // other field (a tool's result_summary, a memory write, a checkpoint) was
 // stored in clear while the alert said it had been removed (outside
-// review round 5, N13). spec/dlp_redaction_test_vectors.json holds the
-// shared cases the SDKs and this file must all pass.
+// review round 5, N13). spec/dlp_redaction_test_vectors.json, with the
+// case files it lists, holds the shared cases the SDKs and this file must
+// all pass.
 
 // applyDLPToBatch is the orchestrator. For each event in batch:
 //   - Decode the payload and clean every value in it (payloadCleaner):
@@ -126,6 +127,9 @@ func (h *Handlers) applyDLPToBatch(
 	customPatterns, _ := h.loadCustomPatternsForDetector(
 		ctx, projectID, "data_leakage",
 	)
+	// The project's choice of the wider-matching settings, read once per
+	// batch.
+	scanner := h.projectScanner(ctx, projectID)
 	// Track every pattern_id that fires so the caller can increment
 	// match_count once per match. De-dup'd at the caller to avoid
 	// over-counting when the same custom pattern fires in multiple
@@ -139,7 +143,7 @@ func (h *Handlers) applyDLPToBatch(
 			out = append(out, evt)
 			continue
 		}
-		c := payloadCleaner{h: h, custom: customPatterns}
+		c := payloadCleaner{h: h, custom: customPatterns, scanner: scanner}
 		cleaned, mutated, ok := c.cleanPayload(evt.Payload)
 		if !ok {
 			// Malformed JSON, pass through unmodified. The event will

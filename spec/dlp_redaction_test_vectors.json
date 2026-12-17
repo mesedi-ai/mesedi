@@ -1,320 +1,185 @@
 {
-  "about": "Secret redaction shared by the backend (backend/internal/dlp, backend/internal/api/dlp_ingest.go) and both SDKs. From 30 November 2026 the SDKs remove secrets with these rules before they fingerprint and sign a report, so a redacted report's fingerprint matches what Mesedi stores. Each matched range becomes [REDACTED:<rule id>]; overlapping matches keep the longer, and on an exact tie the rule listed first. From 1 December 2026 (backend after 8e52b59, Python SDK 0.12.0, TypeScript SDK 0.14.0) every value of every report kind is scanned: every string, every object key and every number (as its JSON text; a number with a secret in it becomes its redacted text), at any depth; then each top-level field holding an object or a list is scanned as its JSON text (keys sorted, no spaces), and when something is still found there, for a secret that spans several values, the field is replaced by its redacted text. Until then only a fixed list of fields per report kind was scanned (outside review round 5, finding N13). vectors test the text rules; payload_vectors test whole reports: payload_parts joined is the report's payload as JSON, redacted_parts joined is the payload after redaction (compared as JSON values, not as text), and rule_ids lists the rule of every mark, sorted. The backend's tests fail if its rules or results differ from this file, and each SDK's tests fail if its own do. Each sample text, and its redacted result, is stored in pieces of at most six characters that the tests join, so no file holds a whole key-shaped string: GitHub's secret scanning refuses those even when they are made up.",
+  "about": "Secret redaction shared by the backend (backend/internal/dlp, backend/internal/api/dlp_ingest.go) and both SDKs. From 30 November 2026 the SDKs remove secrets with these rules before they fingerprint and sign a report, so a redacted report's fingerprint matches what Mesedi stores. Each matched range becomes [REDACTED:<rule id>]; overlapping matches keep the longer, and on an exact tie the rule listed first. From 1 December 2026 (backend after 8e52b59, Python SDK 0.12.0, TypeScript SDK 0.14.0) every value of every report kind is scanned: every string, every object key and every number (as its JSON text; a number with a secret in it becomes its redacted text), at any depth; then each top-level field holding an object or a list is scanned as its JSON text (keys sorted, no spaces), and when something is still found there, for a secret that spans several values, the field is replaced by its redacted text. Until then only a fixed list of fields per report kind was scanned (outside review round 5, finding N13). vectors test the text rules: they sit in the files vector_files lists (the folder dlp_redaction_vectors, grouped by kind of secret), and vector_count is their total, which every test suite checks along with the folder listing, so a missing, extra or unlisted case fails all three; payload_vectors test whole reports: payload_parts joined is the report's payload as JSON, redacted_parts joined is the payload after redaction (compared as JSON values, not as text), and rule_ids lists the rule of every mark, sorted. The backend's tests fail if its rules or results differ from these files, and each SDK's tests fail if its own do. Each sample text, and its redacted result, is stored in pieces of at most six characters that the tests join, so no file holds a whole key-shaped string: GitHub's secret scanning refuses those even when they are made up. ordinary_texts is ordinary text no rule may match, in any of the three implementations (outside review round 7, N29; owner decision G3, 3 December 2026).",
   "rules": [
     {
       "id": "anthropic_api_key",
       "label": "Anthropic API key",
-      "pattern": "sk-ant-(?:api03-)?[A-Za-z0-9_-]{20,}\\b",
-      "severity": "critical"
+      "pattern": "sk-ant-(?:api03-|admin01-)?[A-Za-z0-9_-]{20,}",
+      "severity": "critical",
+      "guard": true,
+      "keep_if": "^sk-ant-(?:api03|admin01)-",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "aws_access_key",
       "label": "AWS access key ID",
-      "pattern": "AKIA[0-9A-Z]{16}\\b",
-      "severity": "critical"
+      "pattern": "AKIA[0-9A-Z]{16}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "aws_temporary_token",
       "label": "AWS temporary credentials token",
-      "pattern": "ASIA[0-9A-Z]{16}\\b",
-      "severity": "critical"
+      "pattern": "ASIA[0-9A-Z]{16}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "credit_card_pan",
       "label": "Credit card primary account number",
-      "pattern": "\\b(?:4\\d{3}|5[1-5]\\d{2}|3[47]\\d{2}|6011)[ -]?\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b",
-      "severity": "high"
+      "pattern": "(?:(?:4\\d{3}|5[1-5]\\d{2}|2(?:22[1-9]|2[3-9]\\d|[3-6]\\d{2}|7[01]\\d|720)|3[47]\\d{2}|6011|65\\d{2})[ \u00a0-]?\\d{4}[ \u00a0-]?\\d{4}[ \u00a0-]?\\d{4}|3[47]\\d{2}[ \u00a0-]?\\d{6}[ \u00a0-]?\\d{5})",
+      "severity": "high",
+      "guard": true,
+      "keep_if": "",
+      "skip_in_number": true,
+      "need": ""
     },
     {
       "id": "gcp_service_account_json",
       "label": "GCP service-account JSON key fragment",
-      "pattern": "\"type\"\\s*:\\s*\"service_account\"",
-      "severity": "critical"
+      "pattern": "\"type\"[\\t\\n\\f\\r ]*:[\\t\\n\\f\\r ]*\"service_account\"",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "gemini_api_key",
       "label": "Google AI / Gemini API key",
-      "pattern": "AIza[A-Za-z0-9_-]{35}\\b",
-      "severity": "critical"
+      "pattern": "AIza[A-Za-z0-9_-]{35}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "github_personal_token",
       "label": "GitHub personal access token (classic / fine-grained)",
-      "pattern": "(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\\b",
-      "severity": "critical"
+      "pattern": "(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "github_oauth_token",
       "label": "GitHub OAuth user token",
-      "pattern": "(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\\b",
-      "severity": "critical"
+      "pattern": "(?:gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}",
+      "severity": "critical",
+      "guard": true,
+      "keep_if": "_(?:[A-Za-z]+[0-9]|[0-9]+[A-Za-z])",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "huggingface_token",
       "label": "Hugging Face access token (hf_) or organization API token (api_org_)",
-      "pattern": "(?:hf_|api_org_)[A-Za-z0-9]{30,}\\b",
-      "severity": "critical"
+      "pattern": "(?:hf_|api_org_)[A-Za-z0-9]{30,}",
+      "severity": "critical",
+      "guard": true,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "jwt",
       "label": "JSON Web Token (JWT)",
-      "pattern": "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b",
-      "severity": "critical"
+      "pattern": "eyJ[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]{8,}){2,}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "openai_api_key",
       "label": "OpenAI API key",
-      "pattern": "\\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\\b",
-      "severity": "critical"
+      "pattern": "sk-(?:proj-)?[A-Za-z0-9_-]{20,}",
+      "severity": "critical",
+      "guard": true,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": "[0-9]"
     },
     {
       "id": "private_key_pem",
-      "label": "Private key (PEM header)",
-      "pattern": "-----BEGIN (?:RSA |DSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----",
-      "severity": "critical"
+      "label": "Private key (PEM, SSH2 or PuTTY)",
+      "pattern": "(?:-{4,5}[ +]?BEGIN[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}[^-]*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[^ +B-]|[ +](?:[^B-]|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))[^-]*)*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[ +]?(?:B(?:E(?:GI?)?)?)?))?-{4,5}[ +]?END[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}|-{4,5}[ +]?BEGIN[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}(?:[A-Za-z0-9+/]+={0,2})?(?:(?:(?:(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)|\\\\*[\"']\\\\*[\"'](?:\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)?)(?:(?:[A-Za-z0-9+/]{20,}={0,2}|(?:[A-Za-z0-9+/]{2})*(?:==|[A-Za-z0-9+/]=))|(?:[Pp][Rr][Oo][Cc]-[Tt][Yy][Pp][Ee]|[Dd][Ee][Kk]-[Ii][Nn][Ff][Oo]|[Cc][Oo][Mm][Mm][Ee][Nn][Tt]|[Vv][Ee][Rr][Ss][Ii][Oo][Nn]|[Cc][Hh][Aa][Rr][Ss][Ee][Tt]|[Hh][Aa][Ss][Hh]|[Mm][Ee][Ss][Ss][Aa][Gg][Ee][Ii][Dd]|[Ss][Uu][Bb][Jj][Ee][Cc][Tt]|[Xx]-[A-Za-z0-9-]+):(?:-{4,5}[ +]?BEGIN[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}[^-]*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[^ +B-]|[ +](?:[^B-]|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))[^-]*)*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[ +]?(?:B(?:E(?:GI?)?)?)?))?-{4,5}[ +]?END[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}|[^\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|<*\\\\+(?:[^\\\\<rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])))*(?:\\\\+(?:\\r\\n|[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)(?:-{0,3}(?:[^\\\\<\\r\\n\u2028\u2029\u0085\\v\\f-]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|<*\\\\+(?:[^\\\\<rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])))(?:-{4,5}[ +]?BEGIN[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}[^-]*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[^ +B-]|[ +](?:[^B-]|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))|B(?:[^E-]|E(?:[^G-]|G(?:[^I-]|I[^N-]))))[^-]*)*(?:-(?:(?:[ +]?(?:B(?:E(?:GI?)?)?)?)-)*(?:[ +]?(?:B(?:E(?:GI?)?)?)?))?-{4,5}[ +]?END[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5}|[^\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|<*\\\\+(?:[^\\\\<rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|<+(?:/(?:/|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])|[^/BbPpDdLlTt\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Bb][^Rr\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Dd][Ii][^Vv\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Ll][^Ii\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|[Tt][^RrDdHh\\\\<\\r\\n\u2028\u2029\u0085\\v\\f]|(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])[^\\t\\n\\f\\r />\\\\<\\r\\n\u2028\u2029\u0085\\v\\f])))*)?)?))*(?:(?:(?:(?:(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)|\\\\*[\"']\\\\*[\"'](?:\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)?)(?:[A-Za-z0-9+/]{1,19}={0,2}(?:(?:(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)|\\\\*[\"']\\\\*[\"'](?:\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)?))?(?:=[A-Za-z0-9+/]{4}(?:(?:(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)|\\\\*[\"']\\\\*[\"'](?:\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)?))?)?-{4,5}[ +]?END[ +](?:[A-Z0-9]+[ +])*PRIVATE[ +]KEY(?:[ +]BLOCK)?[ +]?-{4,5})?|Private-Lines:[\\t ]*[0-9]+(?:(?:(?:(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)|\\\\*[\"']\\\\*[\"'](?:\\\\*[\"'])?(?:(?:<+/?(?:[Bb][Rr]?|[Pp]|[Dd](?:[Ii][Vv]?)?|[Ll][Ii]?|[Tt][RrDdHh]?)?)?(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*)?(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|\\\\+(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>))(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*,(?:[\\r\\n\u2028\u2029\u0085\\v\\f\\t >,\"'\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[rnvf\"'\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|\\\\+[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>|=(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])*(?:[\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\+[rnvf\\r\\n\u2028\u2029\u0085\\v\\f]|\\\\*</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)|</?(?:[Bb][Rr]|[Pp]|[Dd][Ii][Vv]|[Ll][Ii]|[Tt][RrDdHh])(?:[\\t\\n\\f\\r /][\\t\\n\\f\\r -;=?-~]{0,40})?>)*|(?:\\\\*[\\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000])+(?:\\\\*[\"'])?)?)[A-Za-z0-9+/]*[0-9+/][A-Za-z0-9+/]*={0,2})+)",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "slack_token",
       "label": "Slack token",
-      "pattern": "xox[baprs]-[A-Za-z0-9-]{10,}\\b",
-      "severity": "critical"
+      "pattern": "xox[baprs]-[A-Za-z0-9-]{10,}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "ssn_us",
       "label": "US Social Security Number",
-      "pattern": "\\b\\d{3}-\\d{2}-\\d{4}\\b",
-      "severity": "high"
+      "pattern": "\\d{3}-\\d{2}-\\d{4}",
+      "severity": "high",
+      "guard": true,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "stripe_live_publishable_key",
       "label": "Stripe live publishable key",
-      "pattern": "pk_live_[0-9a-zA-Z]{24,}\\b",
-      "severity": "critical"
+      "pattern": "pk_live_[0-9a-zA-Z]{24,}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "stripe_live_restricted_key",
       "label": "Stripe live restricted key",
-      "pattern": "rk_live_[0-9a-zA-Z]{24,}\\b",
-      "severity": "critical"
+      "pattern": "rk_live_[0-9a-zA-Z]{24,}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     },
     {
       "id": "stripe_live_secret_key",
       "label": "Stripe live secret key",
-      "pattern": "sk_live_[0-9a-zA-Z]{24,}\\b",
-      "severity": "critical"
+      "pattern": "sk_live_[0-9a-zA-Z]{24,}",
+      "severity": "critical",
+      "guard": false,
+      "keep_if": "",
+      "skip_in_number": false,
+      "need": ""
     }
   ],
-  "vectors": [
-    {
-      "name": "no secret",
-      "text_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
-      "redacted_parts": ["just a", " norma", "l sent", "ence w", "ith sk", "- and ", "AKIA i", "n it"],
-      "rule_ids": []
-    },
-    {
-      "name": "anthropic key, which the OpenAI rule also matches",
-      "text_parts": ["key sk", "-ant-a", "pi03-A", "BCDEFG", "HIJKLM", "NOPQRS", "TUVWXY", "Z01234", "5 end"],
-      "redacted_parts": ["key [R", "EDACTE", "D:anth", "ropic_", "api_ke", "y] end"],
-      "rule_ids": ["anthropic_api_key"]
-    },
-    {
-      "name": "openai key",
-      "text_parts": ["token=", "sk-pro", "j-abcd", "efghij", "klmnop", "qrstuv", "wxyz01", "23"],
-      "redacted_parts": ["token=", "[REDAC", "TED:op", "enai_a", "pi_key", "]"],
-      "rule_ids": ["openai_api_key"]
-    },
-    {
-      "name": "aws access key",
-      "text_parts": ["AKIAAB", "CDEFGH", "IJKLMN", "OP"],
-      "redacted_parts": ["[REDAC", "TED:aw", "s_acce", "ss_key", "]"],
-      "rule_ids": ["aws_access_key"]
-    },
-    {
-      "name": "aws temporary token",
-      "text_parts": ["creds ", "ASIAAB", "CDEFGH", "IJKLMN", "OP."],
-      "redacted_parts": ["creds ", "[REDAC", "TED:aw", "s_temp", "orary_", "token]", "."],
-      "rule_ids": ["aws_temporary_token"]
-    },
-    {
-      "name": "credit card",
-      "text_parts": ["card 4", "111 11", "11 111", "1 1111", " exp"],
-      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "] exp"],
-      "rule_ids": ["credit_card_pan"]
-    },
-    {
-      "name": "gcp service account",
-      "text_parts": ["{\"type", "\": \"se", "rvice_", "accoun", "t\", \"p", "roject", "_id\": ", "\"x\"}"],
-      "redacted_parts": ["{[REDA", "CTED:g", "cp_ser", "vice_a", "ccount", "_json]", ", \"pro", "ject_i", "d\": \"x", "\"}"],
-      "rule_ids": ["gcp_service_account_json"]
-    },
-    {
-      "name": "gemini key",
-      "text_parts": ["AIzaSy", "A12345", "67890a", "bcdefg", "hijklm", "nopqrs", "tuv"],
-      "redacted_parts": ["[REDAC", "TED:ge", "mini_a", "pi_key", "]"],
-      "rule_ids": ["gemini_api_key"]
-    },
-    {
-      "name": "github personal token",
-      "text_parts": ["ghp_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
-      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "github oauth token",
-      "text_parts": ["gho_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
-      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken]"],
-      "rule_ids": ["github_oauth_token"]
-    },
-    {
-      "name": "jwt",
-      "text_parts": ["Bearer", " eyJhb", "GciOiJ", "IUzI1N", "iJ9.ey", "JzdWIi", "OiIxMj", "M0NTY3", "ODkwIn", "0.dozj", "gNryP4", "J3jVmN", "Hl0w5N", "_XgL0n", "3I9PlF", "UP0THs", "R8U"],
-      "redacted_parts": ["Bearer", " [REDA", "CTED:j", "wt]"],
-      "rule_ids": ["jwt"]
-    },
-    {
-      "name": "private key",
-      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nMIIE"],
-      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nMII", "E"],
-      "rule_ids": ["private_key_pem"]
-    },
-    {
-      "name": "slack token",
-      "text_parts": ["xoxb-1", "234567", "890-ab", "cdefgh", "ij"],
-      "redacted_parts": ["[REDAC", "TED:sl", "ack_to", "ken]"],
-      "rule_ids": ["slack_token"]
-    },
-    {
-      "name": "us ssn",
-      "text_parts": ["ssn 12", "3-45-6", "789."],
-      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us]."],
-      "rule_ids": ["ssn_us"]
-    },
-    {
-      "name": "stripe publishable",
-      "text_parts": ["pk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
-      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_pu", "blisha", "ble_ke", "y]"],
-      "rule_ids": ["stripe_live_publishable_key"]
-    },
-    {
-      "name": "stripe restricted",
-      "text_parts": ["rk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
-      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_re", "strict", "ed_key", "]"],
-      "rule_ids": ["stripe_live_restricted_key"]
-    },
-    {
-      "name": "stripe secret",
-      "text_parts": ["sk_liv", "e_abcd", "efghij", "klmnop", "qrstuv", "wx"],
-      "redacted_parts": ["[REDAC", "TED:st", "ripe_l", "ive_se", "cret_k", "ey]"],
-      "rule_ids": ["stripe_live_secret_key"]
-    },
-    {
-      "name": "two secrets",
-      "text_parts": ["a AKIA", "ABCDEF", "GHIJKL", "MNOP b", " 123-4", "5-6789", " c"],
-      "redacted_parts": ["a [RED", "ACTED:", "aws_ac", "cess_k", "ey] b ", "[REDAC", "TED:ss", "n_us] ", "c"],
-      "rule_ids": ["aws_access_key", "ssn_us"]
-    },
-    {
-      "name": "next to a non-ASCII letter",
-      "text_parts": ["\u00e9 AKIA", "ABCDEF", "GHIJKL", "MNOP \u00e9"],
-      "redacted_parts": ["\u00e9 [RED", "ACTED:", "aws_ac", "cess_k", "ey] \u00e9"],
-      "rule_ids": ["aws_access_key"]
-    },
-    {
-      "name": "glued to a letter: caught since the distinctive prefixes dropped the word boundary",
-      "text_parts": ["xAKIAA", "BCDEFG", "HIJKLM", "NOP"],
-      "redacted_parts": ["x[REDA", "CTED:a", "ws_acc", "ess_ke", "y]"],
-      "rule_ids": ["aws_access_key"]
-    },
-    {
-      "name": "already redacted",
-      "text_parts": ["token ", "[REDAC", "TED:aw", "s_acce", "ss_key", "] here"],
-      "redacted_parts": ["token ", "[REDAC", "TED:aw", "s_acce", "ss_key", "] here"],
-      "rule_ids": []
-    },
-    {
-      "name": "a key glued to an underscore",
-      "text_parts": ["user i", "d_ghp_", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", " logge", "d in"],
-      "redacted_parts": ["user i", "d_[RED", "ACTED:", "github", "_perso", "nal_to", "ken] l", "ogged ", "in"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "a key glued to a digit and letters",
-      "text_parts": ["KEY9AK", "IAQWER", "TYUIOP", "ASDFGH", " in th", "e env ", "dump"],
-      "redacted_parts": ["KEY9[R", "EDACTE", "D:aws_", "access", "_key] ", "in the", " env d", "ump"],
-      "rule_ids": ["aws_access_key"]
-    },
-    {
-      "name": "a Hugging Face personal key",
-      "text_parts": ["token=", "hf_aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "x"],
-      "redacted_parts": ["token=", "[REDAC", "TED:hu", "ggingf", "ace_to", "ken]"],
-      "rule_ids": ["huggingface_token"]
-    },
-    {
-      "name": "a Hugging Face key glued to a word",
-      "text_parts": ["my_hf_", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3aB3", "aB3x e", "nd"],
-      "redacted_parts": ["my_[RE", "DACTED", ":huggi", "ngface", "_token", "] end"],
-      "rule_ids": ["huggingface_token"]
-    },
-    {
-      "name": "a Hugging Face organisation key",
-      "text_parts": ["org ke", "y api_", "org_Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9Zq9Zq", "9y"],
-      "redacted_parts": ["org ke", "y [RED", "ACTED:", "huggin", "gface_", "token]"],
-      "rule_ids": ["huggingface_token"]
-    },
-    {
-      "name": "too short for a Hugging Face key",
-      "text_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
-      "redacted_parts": ["see hf", "_abc12", "3 and ", "hf_mod", "el_nam", "e"],
-      "rule_ids": []
-    },
-    {
-      "name": "ordinary words ending in sk- stay",
-      "text_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
-      "redacted_parts": ["run ta", "sk-man", "agemen", "t-dash", "board-", "servic", "e-v2 a", "nd dis", "k-encr", "yption", "-key-r", "otatio", "n-plan"],
-      "rule_ids": []
-    },
-    {
-      "name": "a zero-width space inside a key",
-      "text_parts": ["key: g", "hp_ccc", "ccc\u200bcc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
-      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "a soft hyphen inside a key",
-      "text_parts": ["key AK", "IAZX\u00adC", "VBNMAS", "DFGHJK", "L"],
-      "redacted_parts": ["key [R", "EDACTE", "D:aws_", "access", "_key]"],
-      "rule_ids": ["aws_access_key"]
-    },
-    {
-      "name": "%5F for the underscore",
-      "text_parts": ["url?t=", "ghp%5F", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "&x=1"],
-      "redacted_parts": ["url?t=", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]&x=1"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "&#103; for the first letter",
-      "text_parts": ["token ", "&#103;", "hp_ccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "ccc en", "d"],
-      "redacted_parts": ["token ", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] end"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "&lowbar; for the underscore, beside an emoji",
-      "text_parts": ["\ud83d\udd11 ghp&", "lowbar", ";ccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "c \ud83d\udd11"],
-      "redacted_parts": ["\ud83d\udd11 [RED", "ACTED:", "github", "_perso", "nal_to", "ken] \ud83d\udd11"],
-      "rule_ids": ["github_personal_token"]
-    },
-    {
-      "name": "percent codes with no key stay",
-      "text_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
-      "redacted_parts": ["path%2", "0with%", "2Fslas", "hes an", "d 100%", " sure"],
-      "rule_ids": []
-    },
-    {
-      "name": "an encoded key next to a plain one",
-      "text_parts": ["ghp_cc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc a", "nd ghp", "&#95;d", "dddddd", "dddddd", "dddddd", "dddddd", "dddddd", "ddddd"],
-      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] and", " [REDA", "CTED:g", "ithub_", "person", "al_tok", "en]"],
-      "rule_ids": ["github_personal_token", "github_personal_token"]
-    }
+  "vector_count": 370,
+  "vector_files": [
+    "dlp_redaction_vectors/private_keys_1.json",
+    "dlp_redaction_vectors/private_keys_2.json",
+    "dlp_redaction_vectors/github_tokens.json",
+    "dlp_redaction_vectors/card_and_ssn_numbers.json",
+    "dlp_redaction_vectors/other_keys_and_tokens.json",
+    "dlp_redaction_vectors/text_left_unchanged.json"
   ],
   "payload_vectors": [
     {
@@ -393,6 +258,61 @@
       "payload_parts": ["{\"tool", "_name\"", ":\"t\",\"", "AKIAAB", "CDEFGH", "IJKLMN", "OP\":\"v", "\"}"],
       "redacted_parts": ["{\"tool", "_name\"", ":\"t\",\"", "[REDAC", "TED:aw", "s_acce", "ss_key", "]\":\"v\"", "}"],
       "rule_ids": ["aws_access_key"]
+    },
+    {
+      "name": "two secret field names keep both values",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"k\",\"", "ghp_aa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaa\":", "\"first", "\",\"ghp", "_bbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "b\":\"se", "cond\"}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"k\",\"", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]\":\"f", "irst\",", "\"[REDA", "CTED:g", "ithub_", "person", "al_tok", "en]#2\"", ":\"seco", "nd\"}"],
+      "rule_ids": ["github_personal_token", "github_personal_token"]
+    },
+    {
+      "name": "repeats numbered inside a nested object",
+      "event_type": "checkpoint",
+      "payload_parts": ["{\"stat", "e\":{\"g", "hp_bbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbb\":1", ",\"ghp_", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "\":2,\"A", "KIAZZZ", "ZYYYYX", "XXXWWW", "W\":3}}"],
+      "redacted_parts": ["{\"stat", "e\":{\"[", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "]#2\":1", ",\"[RED", "ACTED:", "github", "_perso", "nal_to", "ken]\":", "2,\"[RE", "DACTED", ":aws_a", "ccess_", "key]\":", "3}}"],
+      "rule_ids": ["aws_access_key", "github_personal_token", "github_personal_token"]
+    },
+    {
+      "name": "a key already named like the mark keeps its name",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"[RED", "ACTED:", "github", "_perso", "nal_to", "ken]\":", "\"liter", "al\",\"g", "hp_aaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaa\":\"", "secret", "\"}"],
+      "redacted_parts": ["{\"[RED", "ACTED:", "github", "_perso", "nal_to", "ken]\":", "\"liter", "al\",\"[", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "]#2\":\"", "secret", "\"}"],
+      "rule_ids": ["github_personal_token", "github_personal_token"]
+    },
+    {
+      "name": "an HTML code inside a structured field is read the same way by all three",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"t\",\"", "argume", "nts\":{", "\"type\"", ":\"serv", "ice&lo", "wbar;a", "ccount", "\"}}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"t\",\"", "argume", "nts\":\"", "{[REDA", "CTED:g", "cp_ser", "vice_a", "ccount", "_json]", "}\"}"],
+      "rule_ids": ["gcp_service_account_json"]
+    },
+    {
+      "name": "characters JSON escapes differently in each language stay as they are",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ":\"t\",\"", "argume", "nts\":{", "\"a<b>&", "c\":\"x\\", "u2028y", "\\u0001", "z\"}}"],
+      "redacted_parts": ["{\"tool", "_name\"", ":\"t\",\"", "argume", "nts\":{", "\"a<b>&", "c\":\"x\\", "u2028y", "\\u0001", "z\"}}"],
+      "rule_ids": []
+    },
+    {
+      "name": "escaping and key order inside a field whose text is redacted are the same in all three",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ": \"t\",", " \"argu", "ments\"", ": {\"no", "te\": \"", "a<b&c\u2028", "dé\", \"", "type\":", " \"serv", "ice_ac", "count\"", ", \"｡\":", " \"1\", ", "\"😀\": \"", "2\"}}"],
+      "redacted_parts": ["{\"tool", "_name\"", ": \"t\",", " \"argu", "ments\"", ": \"{\\\"", "note\\\"", ":\\\"a<b", "&c\u2028dé\\", "\",[RED", "ACTED:", "gcp_se", "rvice_", "accoun", "t_json", "],\\\"｡\\", "\":\\\"1\\", "\",\\\"😀\\", "\":\\\"2\\", "\"}\"}"],
+      "rule_ids": ["gcp_service_account_json"]
+    },
+    {
+      "name": "a value that needs a second round is cleaned in full",
+      "event_type": "tool_call",
+      "payload_parts": ["{\"tool", "_name\"", ": \"t\",", " \"argu", "ments\"", ": {\"no", "te\": \"", "x\u200b123-", "45-678", "9AKIA\u200b", "ABCDEF", "GHIJKL", "MNOP\",", " \"quer", "y\": \"0", "74-51-", "58\\\\06", "39.378", "218473", "471516", "%41\"},", " \"resu", "lt\": \"", "card x", "\u200b41111", "111111", "11111g", "hp\u200b_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789 &", "#65;12", "3-45-6", "789AKI", "A&#173", ";ABCDE", "FGHIJK", "LMNOP\"", "}"],
+      "redacted_parts": ["{\"tool", "_name\"", ": \"t\",", " \"argu", "ments\"", ": {\"no", "te\": \"", "x\u200b[RED", "ACTED:", "ssn_us", "][REDA", "CTED:a", "ws_acc", "ess_ke", "y]\", \"", "query\"", ": \"[RE", "DACTED", ":ssn_u", "s].[RE", "DACTED", ":credi", "t_card", "_pan]%", "41\"}, ", "\"resul", "t\": \"c", "ard x\u200b", "[REDAC", "TED:cr", "edit_c", "ard_pa", "n][RED", "ACTED:", "github", "_perso", "nal_to", "ken] &", "#65;[R", "EDACTE", "D:ssn_", "us][RE", "DACTED", ":aws_a", "ccess_", "key]\"}"],
+      "rule_ids": ["aws_access_key", "aws_access_key", "credit_card_pan", "credit_card_pan", "github_personal_token", "ssn_us", "ssn_us", "ssn_us"]
     }
-  ]
+  ],
+  "ordinary_texts": [
+    "sk-learn_pipeline_with_standard_scaler_ok",
+    "p = 0.2550690257394217",
+    "request 49783429-7629-4749-bc78-56feaabcba2a done","run task-management-dashboard-service-v2 and disk-encryption-key-rotation-plan", "see task-ant-colony-optimization-v2 for the method", "the highs_and_lows_of_the_quarter_report_section_two_final", "ask-question-about-the-weekly-planning-meeting-notes", "order 41111111111111112 shipped", "version 1.2.3-45-6789abc build", "phone 555-123-4567 and zip 12345-6789", "risk-ant-hill-simulation-parameters-final-v3", "the function getUserTokenByIdentifierOrFallback returns null", "AKIA is a prefix AWS uses; this sentence has no key", "https://example.com/path%20with%2Fslashes and 100% sure", "Tom &amp; Jerry &lt;3 the show", "a_b_c_d_e_f_g_h_i_j_k_l_m_n_o_p_q_r_s_t_u_v_w_x_y_z", "sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "uuid 123e4567-e89b-12d3-a456-426614174000", "JSON {\"type\": \"user\", \"id\": 42}",
+    "C:\\new\\table\\report_2026.txt",
+    "printf(\\\"total:\\t%d\\n\\\", n); // 4096\\n"]
 }

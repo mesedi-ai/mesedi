@@ -5,7 +5,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"mesedi/backend/internal/store"
 )
@@ -98,6 +100,20 @@ func (h *Handlers) HandleUpsertBudgetCeiling(w http.ResponseWriter, r *http.Requ
 	if body.BreachAction != "warn" && body.BreachAction != "halt" {
 		writeError(w, http.StatusBadRequest, "breach_action must be 'warn' or 'halt'")
 		return
+	}
+	// The alert email and address are checked like every other email
+	// and address the product takes (owner decision G9).
+	body.NotifyEmail = strings.TrimSpace(body.NotifyEmail)
+	body.NotifyWebhookURL = strings.TrimSpace(body.NotifyWebhookURL)
+	if body.NotifyEmail != "" && (len(body.NotifyEmail) > 254 || !emailRegex.MatchString(body.NotifyEmail)) {
+		writeError(w, http.StatusBadRequest, "notify_email is not a valid email address")
+		return
+	}
+	if body.NotifyWebhookURL != "" {
+		if u, perr := url.Parse(body.NotifyWebhookURL); perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			writeError(w, http.StatusBadRequest, "notify_webhook_url must be an http or https address")
+			return
+		}
 	}
 
 	c := &store.TenantBudgetCeiling{

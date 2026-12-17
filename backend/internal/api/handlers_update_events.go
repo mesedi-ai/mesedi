@@ -197,13 +197,10 @@ func (h *Handlers) runEventsPostProcessing(r *http.Request, executionID, authPro
 			// The failure_group_id idempotency short-circuit means an
 			// injection-classified execution skips cost-velocity even
 			// if it would otherwise have matched.
-			//  load per-project custom prompt-injection
-			// patterns and union with built-ins at scan time.
-			customPatterns, _ := h.loadCustomPatternsForDetector(
-				r.Context(), authProjectID, "prompt_injection",
-			)
-			if pattern, matchedPatternID, found := scanForInjection(
-				evts, customPatterns,
+			// The project's custom prompt-injection patterns run after
+			// the built-ins, within its work limit if it set one.
+			if pattern, matchedPatternID, found := h.scanPromptsForInjection(
+				r.Context(), authProjectID, evts,
 			); found {
 				isNew, gErr := h.Store.GroupPromptInjection(r.Context(), executionID, authProjectID, pattern)
 				if gErr != nil {

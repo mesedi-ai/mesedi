@@ -37,6 +37,12 @@ type stubDLPStore struct {
 	store.Store
 }
 
+func (s *stubDLPStore) ListProjectDetectorThresholds(
+	_ context.Context, _, _ string,
+) ([]*store.DetectorThreshold, error) {
+	return nil, nil
+}
+
 func (s *stubDLPStore) ListProjectPatterns(
 	_ context.Context, _ string, _ string, _ bool,
 ) ([]*store.ProjectPattern, error) {
@@ -272,6 +278,55 @@ func TestIngestRedactsEverySharedPayloadVector(t *testing.T) {
 		sort.Strings(ids)
 		if !reflect.DeepEqual(ids, v.RuleIDs) {
 			t.Errorf("%s: alert rules %v; spec %v", v.Name, ids, v.RuleIDs)
+		}
+	}
+}
+
+// A report already cleaned is stored unchanged when it is cleaned again, and
+// its alert counts only the marks it already holds, as for a report an SDK
+// cleaned (batch 12 third attack pass). The SDKs run the same check.
+func TestIngestLeavesACleanedPayloadVectorAlone(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "dlp_redaction_test_vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		PayloadVectors []struct {
+			Name          string   `json:"name"`
+			EventType     string   `json:"event_type"`
+			RedactedParts []string `json:"redacted_parts"`
+		} `json:"payload_vectors"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	scanner, err := dlp.NewScanner(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handlers{Logger: quietLogger(), Store: &stubDLPStore{}, DLPScanner: scanner}
+	for _, v := range spec.PayloadVectors {
+		once := []byte(strings.Join(v.RedactedParts, ""))
+		sent := events.Event{
+			EventID: "evt_vec", ExecutionID: "exec_vec", EventType: events.EventType(v.EventType), Sequence: 1,
+			Payload: json.RawMessage(once),
+		}
+		out, _ := h.applyDLPToBatch(context.Background(), "proj_test", []events.Event{sent})
+		if !reflect.DeepEqual(jsonValue(t, out[0].Payload), jsonValue(t, once)) {
+			t.Errorf("%s: cleaned again it became %s", v.Name, out[0].Payload)
+		}
+		counted := 0
+		if len(out) == 2 {
+			var p events.DLPScanResultPayload
+			if err := json.Unmarshal(out[1].Payload, &p); err != nil {
+				t.Fatal(err)
+			}
+			for _, hit := range p.Hits {
+				counted += hit.Count
+			}
+		}
+		if marks := strings.Count(string(once), "[REDACTED:"); counted != marks {
+			t.Errorf("%s: the alert counts %d; the report holds %d marks", v.Name, counted, marks)
 		}
 	}
 }

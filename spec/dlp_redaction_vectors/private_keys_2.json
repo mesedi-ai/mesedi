@@ -1,0 +1,539 @@
+{
+  "about": "Private keys, second half: PEM, OpenSSH and PuTTY keys, whole and cut off, in any layout. Text cases of the shared secret redaction spec; see ../dlp_redaction_test_vectors.json, which holds the rules, lists these files and states their total.",
+  "vectors": [
+    {
+      "name": "text_after_a_cut_off_key_with_a_header_and_backslash_breaks_is_kept",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\\\nCom", "ment: ", "x\\\nQUJ", "DREVGR", "0hJSkt", "MTU5PU", "FFSU1R", "VVldYW", "VphYmN", "kZWZna", "Glqa2x", "tbm9wc", "XJzdHV", "2\\\nnex", "t: \"a\"", " line"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\\\nne", "xt: \"a", "\" line"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_continued_with_no_closing_quote_does_not_run_on",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nComme", "nt: \"o", "pen\\\nQ", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2d3h", "5ej\nne", "xt lin", "e"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nnex", "t line"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "text_after_a_pgp_key_joined_by_br_tags_with_a_header_is_kept",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-<br>V", "ersion", ": GnuP", "G v2<b", "r><br>", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2<b", "r>=QUJ", "D<br>-", "----EN", "D PGP ", "PRIVAT", "E KEY ", "BLOCK-", "----<b", "r>Than", "ks, Bo", "b"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]<br>", "Thanks", ", Bob"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_joined_by_br_tags_with_email_addresses_in_a_comment",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-<br>C", "omment", ": Alic", "e <ali", "ce@exa", "mple.c", "om>, <", "bob@ex", "ample.", "com>, ", "<Tom@x", ".y>, <", "div.x@", "y>, <p", "@q>, <", "/x><br", "><br>Q", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2<br", ">-----", "END PG", "P PRIV", "ATE KE", "Y BLOC", "K-----", "<br>Th", "anks"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]<br>", "Thanks"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_body_lines_with_a_blank_line_of_backslash_br_tags",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\\<br>", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\\<", "br>\\<b", "r>QUJD", "REVGR0", "hJSktM", "TU5PUF", "FSU1RV", "VldYWV", "phYmNk", "ZWZnaG", "lqa2xt", "bm9wcX", "JzdHV2", "\\<br>-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "the_line_after_a_header_ending_in_a_backslash_is_part_of_the_header",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\\\nCom", "ment: ", "x\\\nnex", "t: a l", "ine"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quoted_comment_starting_with_a_slash",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nC", "omment", ": \\\"/h", "ome/al", "ice/.s", "sh/id_", "rsa\\\"\\", "nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\\", "n---- ", "END SS", "H2 ENC", "RYPTED", " PRIVA", "TE KEY", " ----\"", "}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quoted_comment_then_more_text",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nC", "omment", ": \\\"rs", "a-key\\", "\", old", "\\nQUJD", "REVGR0", "hJSktM", "TU5PUF", "FSU1RV", "VldYWV", "phYmNk", "ZWZnaG", "lqa2xt", "bm9wcX", "JzdHV2", "\\n----", " END S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quoted_comment_written_as_codes",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nC", "omment", ": \\\"\\u", "00e9t\\", "u00e9 ", "[1] @x", " ~\\\"\\n", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\\n", "---- E", "ND SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quote_inside_a_quoted_comment",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nC", "omment", ": \\\"a ", "\\\\\\\"b\\", "\\\\\" c\\", "\"\\nQUJ", "DREVGR", "0hJSkt", "MTU5PU", "FFSU1R", "VVldYW", "VphYmN", "kZWZna", "Glqa2x", "tbm9wc", "XJzdHV", "2\\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_a_stray_less_than_sign",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: a", "<<b\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n---", "--END ", "RSA PR", "IVATE ", "KEY---", "--"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_ending_in_a_less_than_sign",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " <\nQUJ", "DREVGR", "0hJSkt", "MTU5PU", "FFSU1R", "VVldYW", "VphYmN", "kZWZna", "Glqa2x", "tbm9wc", "XJzdHV", "2\n----", "-END R", "SA PRI", "VATE K", "EY----", "-"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_ending_in_an_unfinished_tag",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", "<br\nVe", "rsion:", " y </\n", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\n-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_with_a_header_and_an_equals_line_between_tags",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-<br>V", "ersion", ": x<br", ">=<br>", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2<b", "r>----", "-END P", "GP PRI", "VATE K", "EY BLO", "CK----", "-"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_with_an_equals_sign_and_a_space_before_a_break",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-\nVers", "ion: x", "= \n= \n", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\n-", "----EN", "D PGP ", "PRIVAT", "E KEY ", "BLOCK-", "----"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_header_names_in_lower_and_upper_case",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\ncomme", "nt: \"r", "sa-key", "-1\"\nX-", "PRIVAT", "E: y\nQ", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2\n--", "-- END", " SSH2 ", "ENCRYP", "TED PR", "IVATE ", "KEY --", "--"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_line_holding_a_quote_after_a_header_ending_in_a_backslash_is_part_of_the_header",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", "\\\nThen", " Bob s", "aid \"h", "i\" to ", "me\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_written_line_separator_in_a_header_value_is_part_of_the_value",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-\nComm", "ent: h", "ttps:/", "/gnupg", ".org\\u", "2028Th", "anks, ", "see yo", "u\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_in_json_after_an_unclosed_quote_runs_to_the_line_end",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nP", "roc-Ty", "pe: \\\"", "a \\\\\\\\", "\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "json_string_end_after_a_header_continued_onto_the_end_line_is_kept",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\nD", "EK-Inf", "o: \\\"a", " \\\\\\n-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_in_json_with_a_single_quote_runs_to_the_line_end",
+      "text_parts": ["{\"key\"", ": \"---", "--BEGI", "N RSA ", "PRIVAT", "E KEY-", "----\\n", "Commen", "t: 'x\"", "}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "one_line_key_with_an_unclosed_quote_then_a_single_quoted_header_ends_at_its_end_line",
+      "text_parts": ["{\"key\"", ": \"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "--- Pr", "oc-Typ", "e: \\\"u", "ntermi", "nated ", "X-Foo:", " 'q'  ", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2 -", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]\"", "}"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_in_json_with_quotes_and_more_text_runs_to_the_line_end",
+      "text_parts": ["{\"key\"", ": \"---", "--BEGI", "N RSA ", "PRIVAT", "E KEY-", "----\\n", "Commen", "t: \\\"x", "\\\" y\"}"],
+      "redacted_parts": ["{\"key\"", ": \"[RE", "DACTED", ":priva", "te_key", "_pem]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_in_a_code_string_runs_to_the_line_end",
+      "text_parts": ["k = \"-", "----BE", "GIN RS", "A PRIV", "ATE KE", "Y-----", "\\nComm", "ent: \\", "\"x\\\" y", "\"); f(", "k);"],
+      "redacted_parts": ["k = \"[", "REDACT", "ED:pri", "vate_k", "ey_pem", "]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_runs_of_less_than_signs_mid_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: s", "ee <<n", "otes>>", " and <", "//x> h", "ere\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n---", "--END ", "RSA PR", "IVATE ", "KEY---", "--"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_whole_key_in_a_list_of_quoted_lines_on_one_line_ends_at_its_end_line",
+      "text_parts": ["[\"----", "-BEGIN", " RSA P", "RIVATE", " KEY--", "---\", ", "\"Comme", "nt: x\"", ", \"QUJ", "DREVGR", "0hJSkt", "MTU5PU", "FFSU1R", "VVldYW", "VphYmN", "kZWZna", "Glqa2x", "tbm9wc", "XJzdHV", "2\", \"-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----\",", " \"afte", "r text", "\"]"],
+      "redacted_parts": ["[\"[RED", "ACTED:", "privat", "e_key_", "pem]\",", " \"afte", "r text", "\"]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_begin_line_ended_by_an_equals_sign_and_a_space",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-= \nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n---", "--END ", "PGP PR", "IVATE ", "KEY BL", "OCK---", "--"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_windows_paths_with_backslash_codes",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: C", ":\\keys", "\\1 C:\\", "Users\\", "U D:\\s", "sh\\id_", "rsa\\0 ", "\\\\srv\\", "x\nQUJD", "REVGR0", "hJSktM", "TU5PUF", "FSU1RV", "VldYWV", "phYmNk", "ZWZnaG", "lqa2xt", "bm9wcX", "JzdHV2", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_backslash_codes_the_decoding_refuses",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " \\ud83", "d y \\u", "0000 \\", "x00 \\U", "001100", "00 \\u{", "} \\u{1", "F600\nQ", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2\n--", "---END", " RSA P", "RIVATE", " KEY--", "---"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_encoded_twice_with_an_emoji_in_its_comment",
+      "text_parts": ["\"\\\"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\\n", "Commen", "t: \\\\\\", "\"alice", " \\\\ud8", "3d\\\\ud", "e00\\\\\\", "\"\\\\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\\\\n-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\"\""],
+      "redacted_parts": ["\"\\\"[RE", "DACTED", ":priva", "te_key", "_pem]\\", "\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_header_with_an_apostrophe_then_double_quotes",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nComme", "nt: O'", "Neil \"", "x\", Bo", "b's \"w", "ork\" k", "ey, '5", "\" flop", "py'\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_an_escaped_apostrophe_in_its_comment",
+      "text_parts": ["\"---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\nCom", "ment: ", "'it\\\\'", "s'\\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\\n--", "-- END", " SSH2 ", "ENCRYP", "TED PR", "IVATE ", "KEY --", "--\""],
+      "redacted_parts": ["\"[REDA", "CTED:p", "rivate", "_key_p", "em]\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_header_with_empty_quotes_and_quotes_before_punctuation",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nComme", "nt: na", "me=\"\";", " host=", "x \"\" (", "none),", " a 5\",", " 10\" p", "air\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quoted_name_in_angle_brackets",
+      "text_parts": ["\"---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\nCom", "ment: ", "<\\\"ali", "ce\\\"@e", "xample", ".com>\\", "nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\\", "n---- ", "END SS", "H2 ENC", "RYPTED", " PRIVA", "TE KEY", " ----\""],
+      "redacted_parts": ["\"[REDA", "CTED:p", "rivate", "_key_p", "em]\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_on_one_html_line_with_a_continued_quoted_comment",
+      "text_parts": ["<p>---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---<br", ">Comme", "nt: \"a", " long ", "commen", "t\\<br>", "contin", "ued\"<b", "r>QUJD", "REVGR0", "hJSktM", "TU5PUF", "FSU1RV", "VldYWV", "phYmNk", "ZWZnaG", "lqa2xt", "bm9wcX", "JzdHV2", "<br>--", "-- END", " SSH2 ", "ENCRYP", "TED PR", "IVATE ", "KEY --", "--</p>"],
+      "redacted_parts": ["<p>[RE", "DACTED", ":priva", "te_key", "_pem]<", "/p>"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_encoded_four_times_with_quotes_inside_its_comment",
+      "text_parts": ["\"\\\"\\\\\\", "\"\\\\\\\\\\", "\\\\\"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\\\\", "\\\\\\\\\\n", "Commen", "t: \\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\"a \\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\"b", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\" c\\\\", "\\\\\\\\\\\\", "\\\\\\\\\\\\", "\\\"\\\\\\\\", "\\\\\\\\nQ", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2\\\\\\", "\\\\\\\\\\n", "---- E", "ND SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----\\\\", "\\\\\\\\\\\"", "\\\\\\\"\\\"", "\""],
+      "redacted_parts": ["\"\\\"\\\\\\", "\"\\\\\\\\\\", "\\\\\"[RE", "DACTED", ":priva", "te_key", "_pem]\\", "\\\\\\\\\\\\", "\"\\\\\\\"\\", "\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "text_on_the_end_line_after_a_header_in_json_encoded_twice_is_kept",
+      "text_parts": ["\"\\\"---", "--BEGI", "N PGP ", "PRIVAT", "E KEY ", "BLOCK-", "----\\\\", "nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\\", "\\nComm", "ent: b", "\\\\n---", "--END ", "PGP PR", "IVATE ", "KEY BL", "OCK---", "-- Tha", "nks, B", "ob\\\"\""],
+      "redacted_parts": ["\"\\\"[RE", "DACTED", ":priva", "te_key", "_pem] ", "Thanks", ", Bob\\", "\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_a_backslash_before_a_less_than_sign",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: A", "lice \\", "<alice", "@examp", "le.com", "\\> key", "\nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\n", "-----E", "ND RSA", " PRIVA", "TE KEY", "-----"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_second_continued_ssh2_header_in_json_encoded_twice_is_removed",
+      "text_parts": ["\"\\\"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\\n", "Subjec", "t: ali", "ce\\\\nC", "omment", ": \\\\\\\"", "a long", " comme", "nt \\\\\\", "\\\\\\nco", "ntinue", "d\\\\\\\"\\", "\\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\\\\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\\"\""],
+      "redacted_parts": ["\"\\\"[RE", "DACTED", ":priva", "te_key", "_pem]\\", "\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_second_continued_ssh2_header_in_json_encoded_three_times_is_removed",
+      "text_parts": ["\"\\\"\\\\\\", "\"---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\\\\\\\n", "Subjec", "t: ali", "ce\\\\\\\\", "nComme", "nt: \\\\", "\\\\\\\\\\\"", "a long", " comme", "nt \\\\\\", "\\\\\\\\\\\\", "\\\\\\nco", "ntinue", "d\\\\\\\\\\", "\\\\\"\\\\\\", "\\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\\\\\\\\n-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\\\\", "\"\\\"\""],
+      "redacted_parts": ["\"\\\"\\\\\\", "\"[REDA", "CTED:p", "rivate", "_key_p", "em]\\\\\\", "\"\\\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_second_continued_ssh2_header_with_a_backslash_at_every_line_end_is_removed",
+      "text_parts": ["KEY=\"-", "--- BE", "GIN SS", "H2 ENC", "RYPTED", " PRIVA", "TE KEY", " ----\\", "\nSubje", "ct: al", "ice\\\nC", "omment", ": \"a l", "ong co", "mment ", "\\\\\ncon", "tinued", "\"\\\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\\\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\""],
+      "redacted_parts": ["KEY=\"[", "REDACT", "ED:pri", "vate_k", "ey_pem", "]\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "the_rfc_4716_example_layout_in_json_encoded_twice_is_removed",
+      "text_parts": ["\"\\\"---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\\\\n", "Subjec", "t: me\\", "\\nComm", "ent: \\", "\\\\\"102", "4-bit ", "rsa, c", "reated", " by me", "@examp", "le.com", " Mon J", "an 15 ", "\\\\\\\\\\\\", "n08:31", ":24 20", "01\\\\\\\"", "\\\\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\\\\n--", "-- END", " SSH2 ", "ENCRYP", "TED PR", "IVATE ", "KEY --", "--\\\"\""],
+      "redacted_parts": ["\"\\\"[RE", "DACTED", ":priva", "te_key", "_pem]\\", "\"\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "key_lines_split_by_a_br_tag_and_a_line_break_are_removed",
+      "text_parts": ["pre --", "-- BEG", "IN SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----<b", "r />\nC", "omment", ": \"my ", "long c", "omment", " \\<br ", "/>\ncon", "tinued", " here\"", "<br />", "\nAQIDB", "AUGBwg", "JCgsMD", "Q4PEBE", "SExQVF", "hcYGRo", "bHB0eH", "yAhIiM", "kJSYnK", "CkqKyw", "tLi8w<", "br />\n", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g<b", "r />\n-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---<br", " />\nAF", "TER"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", "<br />", "\nAFTER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "key_lines_split_by_closing_and_opening_paragraphs_are_removed",
+      "text_parts": ["pre --", "-- BEG", "IN SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----</", "p><p>C", "omment", ": \"my ", "long c", "omment", " \\</p>", "<p>con", "tinued", " here\"", "</p><p", ">AQIDB", "AUGBwg", "JCgsMD", "Q4PEBE", "SExQVF", "hcYGRo", "bHB0eH", "yAhIiM", "kJSYnK", "CkqKyw", "tLi8w<", "/p><p>", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g</", "p><p>-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---</p", "><p>AF", "TER"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", "</p><p", ">AFTER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "key_lines_split_by_a_written_break_and_a_backslash_break_are_removed",
+      "text_parts": ["pre --", "-- BEG", "IN SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----\\n", "\\\nComm", "ent: \"", "my lon", "g comm", "ent \\\\", "n\\\ncon", "tinued", " here\"", "\\n\\\nAQ", "IDBAUG", "BwgJCg", "sMDQ4P", "EBESEx", "QVFhcY", "GRobHB", "0eHyAh", "IiMkJS", "YnKCkq", "KywtLi", "8w\\n\\\n", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g\\n", "\\\n----", " END S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\\n\\\nAF", "TER"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", "\\n\\\nAF", "TER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_holding_less_than_signs_inside_a_whole_key_is_removed",
+      "text_parts": ["pre --", "---BEG", "IN RSA", " PRIVA", "TE KEY", "-----\n", "Commen", "t: a<b", "<c\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\nMTIz", "NDU2Nz", "g5Ojs8", "PT4/QE", "FCQ0RF", "RkdISU", "pLTE1O", "T1BRUl", "NUVVZX", "WFlaW1", "xdXl9g", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nAFTER"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", "\nAFTER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_ending_in_an_unfinished_tag_inside_a_whole_key_is_removed",
+      "text_parts": ["pre --", "---BEG", "IN RSA", " PRIVA", "TE KEY", "-----\n", "Commen", "t: x <", "br/\nAQ", "IDBAUG", "BwgJCg", "sMDQ4P", "EBESEx", "QVFhcY", "GRobHB", "0eHyAh", "IiMkJS", "YnKCkq", "KywtLi", "8w\nMTI", "zNDU2N", "zg5Ojs", "8PT4/Q", "EFCQ0R", "FRkdIS", "UpLTE1", "OT1BRU", "lNUVVZ", "XWFlaW", "1xdXl9", "g\n----", "-END R", "SA PRI", "VATE K", "EY----", "-\nAFTE", "R"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", "\nAFTER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_with_a_backslash_before_a_less_than_sign_inside_a_whole_key_is_removed",
+      "text_parts": ["\"pre -", "----BE", "GIN RS", "A PRIV", "ATE KE", "Y-----", "\\nComm", "ent: x", "\\\\<\\\"y", "\\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\\nMTIz", "NDU2Nz", "g5Ojs8", "PT4/QE", "FCQ0RF", "RkdISU", "pLTE1O", "T1BRUl", "NUVVZX", "WFlaW1", "xdXl9g", "\\n----", "-END R", "SA PRI", "VATE K", "EY----", "-\\nAFT", "ER\""],
+      "redacted_parts": ["\"pre [", "REDACT", "ED:pri", "vate_k", "ey_pem", "]\\nAFT", "ER\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "an_indented_end_line_after_a_continued_header_keeps_the_next_line",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nAQIDB", "AUGBwg", "JCgsMD", "Q4PEBE", "SExQVF", "hcYGRo", "bHB0eH", "yAhIiM", "kJSYnK", "CkqKyw", "tLi8w\n", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g\nC", "omment", ": x\\\n ", " ---- ", "END SS", "H2 ENC", "RYPTED", " PRIVA", "TE KEY", " ----\n", "dGhpc2", "lzbm90", "cGFydG", "9mdGhl", "a2V5YX", "RhbGw\n", "AFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\ndGh", "pc2lzb", "m90cGF", "ydG9md", "Ghla2V", "5YXRhb", "Gw\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "an_unfinished_tag_before_the_end_line_keeps_the_next_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\nMTIzN", "DU2Nzg", "5Ojs8P", "T4/QEF", "CQ0RFR", "kdISUp", "LTE1OT", "1BRUlN", "UVVZXW", "FlaW1x", "dXl9g\n", "Proc-T", "ype: 4", " <p\n--", "---END", " RSA P", "RIVATE", " KEY--", "---\n>d", "Ghpc2l", "zbm90c", "GFydG9", "mdGhla", "2V5YXR", "hbGw\nA", "FTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n>dG", "hpc2lz", "bm90cG", "FydG9m", "dGhla2", "V5YXRh", "bGw\nAF", "TER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "text_between_a_begin_line_and_its_end_line_is_removed_with_the_key",
+      "text_parts": ["See: -", "----BE", "GIN RS", "A PRIV", "ATE KE", "Y-----", "\n...\nK", "h9NV..", ".\n...\n", "-----E", "ND RSA", " PRIVA", "TE KEY", "-----\n", "Then r", "un it."],
+      "redacted_parts": ["See: [", "REDACT", "ED:pri", "vate_k", "ey_pem", "]\nThen", " run i", "t."],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "text_between_two_whole_keys_is_kept",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nkeep ", "these ", "words\n", "-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nMTIz", "NDU2Nz", "g5Ojs8", "PT4/QE", "FCQ0RF", "RkdISU", "pLTE1O", "T1BRUl", "NUVVZX", "WFlaW1", "xdXl9g", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nAFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nkee", "p thes", "e word", "s\n[RED", "ACTED:", "privat", "e_key_", "pem]\nA", "FTER"],
+      "rule_ids": ["private_key_pem", "private_key_pem"]
+    },
+    {
+      "name": "a_cut_off_key_before_a_whole_key_does_not_hide_the_whole_key",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\nnotes", " in be", "tween\n", "---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nComme", "nt: a<", "b<c\nMT", "IzNDU2", "Nzg5Oj", "s8PT4/", "QEFCQ0", "RFRkdI", "SUpLTE", "1OT1BR", "UlNUVV", "ZXWFla", "W1xdXl", "9g\n---", "- END ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\nAFTE", "R"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nnot", "es in ", "betwee", "n\n[RED", "ACTED:", "privat", "e_key_", "pem]\nA", "FTER"],
+      "rule_ids": ["private_key_pem", "private_key_pem"]
+    },
+    {
+      "name": "a_header_running_into_a_whole_key_on_one_line_takes_the_key_in",
+      "text_parts": ["k: ---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "--- Ve", "rsion:", " x ---", "--BEGI", "N CERT", "IFICAT", "E-----", " ---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "- Comm", "ent: \"", "a<b<c ", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w -", "----EN", "D OPEN", "SSH PR", "IVATE ", "KEY---", "-- AFT", "ER"],
+      "redacted_parts": ["k: [RE", "DACTED", ":priva", "te_key", "_pem]"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "the_word_begin_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: B", "EGIN a", "<b<c\nA", "QIDBAU", "GBwgJC", "gsMDQ4", "PEBESE", "xQVFhc", "YGRobH", "B0eHyA", "hIiMkJ", "SYnKCk", "qKywtL", "i8w\n--", "---END", " RSA P", "RIVATE", " KEY--", "---\nAF", "TER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_then_begin_inside_a_key_ends_the_whole_key_reading",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " - BEG", "IN\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\n----", "-END R", "SA PRI", "VATE K", "EY----", "-\nAFTE", "R"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_whole_key_with_a_six_dash_end_line_is_removed",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n-----", "-END R", "SA PRI", "VATE K", "EY----", "-\nAFTE", "R"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_double_dash_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: 2", "024--0", "1 a<b<", "c\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nAFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_space_and_letter_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: a", " - b<c", "<d\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\n----", "-END R", "SA PRI", "VATE K", "EY----", "-\nAFTE", "R"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_then_a_name_starting_with_b_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " -Bob ", "a<b<c\n", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w\n-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----\nA", "FTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_then_part_of_begin_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " - BEG", "I a<b<", "c\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nAFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_glued_to_the_end_line_of_a_whole_key_is_removed",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\nComme", "nt: a ", "- B---", "---END", " RSA P", "RIVATE", " KEY--", "---\nAF", "TER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "text_between_a_key_and_a_later_stray_end_line_is_removed",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nkeep ", "these ", "words\n", "-----E", "ND RSA", " PRIVA", "TE KEY", "-----\n", "AFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_space_and_other_text_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: a", " - x a", "<b<c\nA", "QIDBAU", "GBwgJC", "gsMDQ4", "PEBESE", "xQVFhc", "YGRobH", "B0eHyA", "hIiMkJ", "SYnKCk", "qKywtL", "i8w\n--", "---END", " RSA P", "RIVATE", " KEY--", "---\nAF", "TER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_then_part_of_begin_with_no_space_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " -BEGI", " a<b<c", "\nAQIDB", "AUGBwg", "JCgsMD", "Q4PEBE", "SExQVF", "hcYGRo", "bHB0eH", "yAhIiM", "kJSYnK", "CkqKyw", "tLi8w\n", "-----E", "ND RSA", " PRIVA", "TE KEY", "-----\n", "AFTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_space_dash_inside_a_whole_key_does_not_end_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: a", " - -b ", "a<b<c\n", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w\n-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----\nA", "FTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "an_end_line_after_a_continued_header_in_a_key_read_line_by_line_ends_it",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " - BEG", "IN \\\n-", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----\nd", "Ghpc2l", "zbm90c", "GFydG9", "mdGhla", "2V5YXR", "hbGw\nA", "FTER"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\ndGh", "pc2lzb", "m90cGF", "ydG9md", "Ghla2V", "5YXRhb", "Gw\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_header_names_in_lower_and_upper_case_cut_off_before_its_end_line",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\ncomme", "nt: \"r", "sa-key", "-1\"\nX-", "PRIVAT", "E: y\nQ", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_runs_of_less_than_signs_mid_line_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: s", "ee <<n", "otes>>", " and <", "//x> h", "ere\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_in_json_with_a_quoted_name_in_angle_brackets_cut_off_before_its_end_line",
+      "text_parts": ["\"---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\nCom", "ment: ", "<\\\"ali", "ce\\\"@e", "xample", ".com>\\", "nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\\", "n\""],
+      "redacted_parts": ["\"[REDA", "CTED:p", "rivate", "_key_p", "em]\\n\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_joined_by_br_tags_with_email_addresses_in_a_comment_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-<br>C", "omment", ": Alic", "e <ali", "ce@exa", "mple.c", "om>, <", "bob@ex", "ample.", "com>, ", "<Tom@x", ".y>, <", "div.x@", "y>, <p", "@q>, <", "/x><br", "><br>Q", "UJDREV", "GR0hJS", "ktMTU5", "PUFFSU", "1RVVld", "YWVphY", "mNkZWZ", "naGlqa", "2xtbm9", "wcXJzd", "HV2<br", "><br>T", "hanks"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]<br>", "<br>Th", "anks"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_a_backslash_before_a_less_than_sign_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: A", "lice \\", "<alice", "@examp", "le.com", "\\> key", "\nQUJDR", "EVGR0h", "JSktMT", "U5PUFF", "SU1RVV", "ldYWVp", "hYmNkZ", "WZnaGl", "qa2xtb", "m9wcXJ", "zdHV2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_holding_a_stray_less_than_sign_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: a", "<<b\nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pem_header_ending_in_an_unfinished_tag_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", "<br\nVe", "rsion:", " y </\n", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "ssh2_key_on_one_html_line_with_a_continued_quoted_comment_cut_off_before_its_end_line",
+      "text_parts": ["<p>---", "- BEGI", "N SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---<br", ">Comme", "nt: \"a", " long ", "commen", "t\\<br>", "contin", "ued\"<b", "r>QUJD", "REVGR0", "hJSktM", "TU5PUF", "FSU1RV", "VldYWV", "phYmNk", "ZWZnaG", "lqa2xt", "bm9wcX", "JzdHV2", "<br></", "p>"],
+      "redacted_parts": ["<p>[RE", "DACTED", ":priva", "te_key", "_pem]<", "br></p", ">"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_with_an_equals_sign_and_a_space_before_a_break_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-\nVers", "ion: x", "= \n= \n", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_key_with_a_header_and_an_equals_line_between_tags_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-<br>V", "ersion", ": x<br", ">=<br>", "QUJDRE", "VGR0hJ", "SktMTU", "5PUFFS", "U1RVVl", "dYWVph", "YmNkZW", "ZnaGlq", "a2xtbm", "9wcXJz", "dHV2<b", "r>"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]<br>"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "pgp_begin_line_ended_by_an_equals_sign_and_a_space_cut_off_before_its_end_line",
+      "text_parts": ["-----B", "EGIN P", "GP PRI", "VATE K", "EY BLO", "CK----", "-= \nQU", "JDREVG", "R0hJSk", "tMTU5P", "UFFSU1", "RVVldY", "WVphYm", "NkZWZn", "aGlqa2", "xtbm9w", "cXJzdH", "V2\n"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\n"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_quoting_an_end_line_does_not_end_a_whole_key",
+      "text_parts": ["---- B", "EGIN S", "SH2 EN", "CRYPTE", "D PRIV", "ATE KE", "Y ----", "\nComme", "nt: \"e", "nds at", " ---- ", "END SS", "H2 ENC", "RYPTED", " PRIVA", "TE KEY", " ----\"", "\nAQIDB", "AUGBwg", "JCgsMD", "Q4PEBE", "SExQVF", "hcYGRo", "bHB0eH", "yAhIiM", "kJSYnK", "CkqKyw", "tLi8w\n", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g\n-", "--- EN", "D SSH2", " ENCRY", "PTED P", "RIVATE", " KEY -", "---\naf", "ter"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\naft", "er"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_holding_a_pem_end_line_does_not_end_a_whole_key",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: -", "----EN", "D RSA ", "PRIVAT", "E KEY-", "----\nA", "QIDBAU", "GBwgJC", "gsMDQ4", "PEBESE", "xQVFhc", "YGRobH", "B0eHyA", "hIiMkJ", "SYnKCk", "qKywtL", "i8w\nMT", "IzNDU2", "Nzg5Oj", "s8PT4/", "QEFCQ0", "RFRkdI", "SUpLTE", "1OT1BR", "UlNUVV", "ZXWFla", "W1xdXl", "9g\n---", "--END ", "RSA PR", "IVATE ", "KEY---", "--\naft", "er"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\naft", "er"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_header_quoting_an_end_line_in_json_does_not_end_a_whole_key",
+      "text_parts": ["\"---- ", "BEGIN ", "SSH2 E", "NCRYPT", "ED PRI", "VATE K", "EY ---", "-\\nCom", "ment: ", "\\\"ends", " at --", "-- END", " SSH2 ", "ENCRYP", "TED PR", "IVATE ", "KEY --", "--\\\"\\n", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w\\n", "MTIzND", "U2Nzg5", "Ojs8PT", "4/QEFC", "Q0RFRk", "dISUpL", "TE1OT1", "BRUlNU", "VVZXWF", "laW1xd", "Xl9g\\n", "---- E", "ND SSH", "2 ENCR", "YPTED ", "PRIVAT", "E KEY ", "----\\n", "after\""],
+      "redacted_parts": ["\"[REDA", "CTED:p", "rivate", "_key_p", "em]\\na", "fter\""],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_whole_key_written_with_plus_for_spaces_is_removed",
+      "text_parts": ["pre --", "---BEG", "IN+RSA", "+PRIVA", "TE+KEY", "-----%", "0AAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "%0AMTI", "zNDU2N", "zg5Ojs", "8PT4%2", "FQEFCQ", "0RFRkd", "ISUpLT", "E1OT1B", "RUlNUV", "VZXWFl", "aW1xdX", "l9g%0A", "-----E", "ND+RSA", "+PRIVA", "TE+KEY", "----- ", "post"],
+      "redacted_parts": ["pre [R", "EDACTE", "D:priv", "ate_ke", "y_pem]", " post"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_whole_ssh2_key_written_with_plus_for_spaces_is_removed",
+      "text_parts": ["k=----", "+BEGIN", "+SSH2+", "ENCRYP", "TED+PR", "IVATE+", "KEY+--", "--%0AC", "omment", "%3A+%2", "2x%22%", "0AAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "%0A---", "-+END+", "SSH2+E", "NCRYPT", "ED+PRI", "VATE+K", "EY+---", "-&next", "=1"],
+      "redacted_parts": ["k=[RED", "ACTED:", "privat", "e_key_", "pem]&n", "ext=1"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_cut_off_key_written_with_plus_for_spaces_is_removed",
+      "text_parts": ["k=----", "-BEGIN", "+RSA+P", "RIVATE", "+KEY--", "---%0A", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w%0", "AMTIzN", "DU2Nzg", "5Ojs8P", "T4%2FQ", "EFCQ0R", "FRkdIS", "UpLTE1", "OT1BRU", "lNUVVZ", "XWFlaW", "1xdXl9", "g%0A&n", "ext=1"],
+      "redacted_parts": ["k=[RED", "ACTED:", "privat", "e_key_", "pem]%0", "A&next", "=1"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_cut_off_key_is_removed_up_to_a_later_end_line",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\n[trun", "cated]", "\n\nUser", " asked", " about", " prici", "ng.\nTh", "e docs", " menti", "on ---", "--END ", "RSA PR", "IVATE ", "KEY---", "-- at ", "the en", "d.\nbye"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m] at ", "the en", "d.\nbye"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_plus_then_begin_inside_a_key_ends_the_whole_key_reading",
+      "text_parts": ["-----B", "EGIN R", "SA PRI", "VATE K", "EY----", "-\nComm", "ent: x", " -+BEG", "IN\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\n----", "-END R", "SA PRI", "VATE K", "EY----", "-\nAFTE", "R"],
+      "redacted_parts": ["[REDAC", "TED:pr", "ivate_", "key_pe", "m]\nAFT", "ER"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_then_begi_and_another_letter_inside_a_key_does_not_end_it",
+      "text_parts": ["before", "\n-----", "BEGIN ", "RSA PR", "IVATE ", "KEY---", "--\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\nsee ", "x-BEGI", "Z here", "\nMTIzN", "DU2Nzg", "5Ojs8P", "T4/QEF", "CQ0RFR", "kdISUp", "LTE1OT", "1BRUlN", "UVVZXW", "FlaW1x", "dXl9g\n", "-----E", "ND RSA", " PRIVA", "TE KEY", "-----\n", "after"],
+      "redacted_parts": ["before", "\n[REDA", "CTED:p", "rivate", "_key_p", "em]\naf", "ter"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_dash_plus_begin_line_inside_a_key_ends_the_whole_key_reading",
+      "text_parts": ["before", "\n-----", "BEGIN ", "RSA PR", "IVATE ", "KEY---", "--\nAQI", "DBAUGB", "wgJCgs", "MDQ4PE", "BESExQ", "VFhcYG", "RobHB0", "eHyAhI", "iMkJSY", "nKCkqK", "ywtLi8", "w\nsee ", "x-+BEG", "IN her", "e\nMTIz", "NDU2Nz", "g5Ojs8", "PT4/QE", "FCQ0RF", "RkdISU", "pLTE1O", "T1BRUl", "NUVVZX", "WFlaW1", "xdXl9g", "\n-----", "END RS", "A PRIV", "ATE KE", "Y-----", "\nafter"],
+      "redacted_parts": ["before", "\n[REDA", "CTED:p", "rivate", "_key_p", "em]\nse", "e x-+B", "EGIN h", "ere\nMT", "IzNDU2", "Nzg5Oj", "s8PT4/", "QEFCQ0", "RFRkdI", "SUpLTE", "1OT1BR", "UlNUVV", "ZXWFla", "W1xdXl", "9g\n---", "--END ", "RSA PR", "IVATE ", "KEY---", "--\naft", "er"],
+      "rule_ids": ["private_key_pem"]
+    },
+    {
+      "name": "a_cut_off_key_header_with_a_less_than_sign_after_a_backslash_ends_the_match",
+      "text_parts": ["before", "\n-----", "BEGIN ", "RSA PR", "IVATE ", "KEY---", "--\nCom", "ment: ", "see C:", "\\keys\\", "<\nAQID", "BAUGBw", "gJCgsM", "DQ4PEB", "ESExQV", "FhcYGR", "obHB0e", "HyAhIi", "MkJSYn", "KCkqKy", "wtLi8w", "\nMTIzN", "DU2Nzg", "5Ojs8P", "T4/QEF", "CQ0RFR", "kdISUp", "LTE1OT", "1BRUlN", "UVVZXW", "FlaW1x", "dXl9g\n", "after"],
+      "redacted_parts": ["before", "\n[REDA", "CTED:p", "rivate", "_key_p", "em]\\<\n", "AQIDBA", "UGBwgJ", "CgsMDQ", "4PEBES", "ExQVFh", "cYGRob", "HB0eHy", "AhIiMk", "JSYnKC", "kqKywt", "Li8w\nM", "TIzNDU", "2Nzg5O", "js8PT4", "/QEFCQ", "0RFRkd", "ISUpLT", "E1OT1B", "RUlNUV", "VZXWFl", "aW1xdX", "l9g\naf", "ter"],
+      "rule_ids": ["private_key_pem"]
+    }
+  ]
+}

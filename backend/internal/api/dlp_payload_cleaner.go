@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 
 	"mesedi/backend/internal/detectors"
 	"mesedi/backend/internal/dlp"
@@ -22,6 +24,7 @@ import (
 // which still raise the alert, and changes nothing.
 type payloadCleaner struct {
 	h       *Handlers
+	scanner *dlp.Scanner // the project's scanner; nil means the server's own
 	custom  []*detectors.CustomPattern
 	hits    []dlp.Hit
 	matched []string
@@ -35,6 +38,9 @@ type payloadCleaner struct {
 // decoded as their exact text (json.Number), so a payload re-encoded
 // after a secret is removed keeps every other number as it was sent.
 func (c *payloadCleaner) cleanPayload(raw json.RawMessage) (json.RawMessage, bool, bool) {
+	if hasRepeatedNames(raw) {
+		return c.cleanRepeatedPayload(raw)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any // any: a decoded JSON payload of whatever shape the report held
@@ -44,15 +50,16 @@ func (c *payloadCleaner) cleanPayload(raw json.RawMessage) (json.RawMessage, boo
 	var changed bool
 	if obj, isObj := v.(map[string]any); isObj {
 		out := make(map[string]any, len(obj))
+		// The field is named in the alert by its cleaned name: a key
+		// that was itself a secret is listed as its mark, never as sent
+		// (outside review round 6, N20).
+		names, kc := c.cleanKeys(obj, true)
+		changed = kc
 		for _, k := range sortedKeys(obj) {
-			// The field is named in the alert by its cleaned name: a
-			// key that was itself a secret is listed as its mark, never
-			// as sent (outside review round 6, N20).
-			nk, kc := c.key(k)
-			c.field = nk
+			c.field = names[k]
 			nv, vc := c.cleanField(obj[k])
-			changed = changed || kc || vc
-			out[nk] = nv
+			changed = changed || vc
+			out[names[k]] = nv
 		}
 		v = out
 	} else {
@@ -78,15 +85,96 @@ func (c *payloadCleaner) cleanField(v any) (any, bool) { // any: a decoded JSON 
 	v, changed := c.clean(v)
 	switch v.(type) {
 	case map[string]any, []any:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return v, changed
-		}
-		if s, more := c.text(string(b), false); more {
+		if s, more := c.text(scanJSONText(v), false); more {
 			return s, true
 		}
 	}
 	return v, changed
+}
+
+// scanJSONText is the JSON text a structured field is scanned as: keys
+// sorted, no spaces, and strings escaped exactly as Python's json.dumps
+// (ensure_ascii off) and JavaScript's JSON.stringify escape them, so the
+// backend and both SDKs scan the same text. json.Marshal escapes &, <, >
+// and U+2028 as \u codes, which the SDKs do not, and the three
+// disagreed on a field such as "service&lowbar;account" (batch 12
+// attack review).
+func scanJSONText(v any) string { // any: a decoded JSON value
+	var b strings.Builder
+	writeScanJSON(&b, v)
+	return b.String()
+}
+
+func writeScanJSON(b *strings.Builder, v any) { // any: a decoded JSON value
+	switch t := v.(type) {
+	case nil:
+		b.WriteString("null")
+	case bool:
+		if t {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
+	case json.Number:
+		b.WriteString(t.String())
+	case string:
+		writeScanJSONString(b, t)
+	case []any: // any: a decoded JSON array
+		b.WriteByte('[')
+		for i, e := range t {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeScanJSON(b, e)
+		}
+		b.WriteByte(']')
+	case orderedObject:
+		writeScanOrdered(b, t)
+	case map[string]any:
+		b.WriteByte('{')
+		for i, k := range sortedKeys(t) {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeScanJSONString(b, k)
+			b.WriteByte(':')
+			writeScanJSON(b, t[k])
+		}
+		b.WriteByte('}')
+	default:
+		if raw, err := json.Marshal(t); err == nil {
+			b.Write(raw)
+		}
+	}
+}
+
+func writeScanJSONString(b *strings.Builder, s string) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
 }
 
 // clean removes secrets from a value at any depth: strings, object keys
@@ -103,12 +191,11 @@ func (c *payloadCleaner) clean(v any) (any, bool) { // any: a decoded JSON value
 		return t, false
 	case map[string]any:
 		out := make(map[string]any, len(t))
-		changed := false
+		names, changed := c.cleanKeys(t, false)
 		for _, k := range sortedKeys(t) {
-			nk, kc := c.text(k, true)
 			nv, vc := c.clean(t[k])
-			changed = changed || kc || vc
-			out[nk] = nv
+			changed = changed || vc
+			out[names[k]] = nv
 		}
 		return out, changed
 	case []any: // any: a decoded JSON array
@@ -141,7 +228,11 @@ func (c *payloadCleaner) text(s string, countMarks bool) (string, bool) {
 			c.note()
 		}
 	}
-	if redacted, hits := c.h.DLPScanner.ScanAndRedactDecoded(s); len(hits) > 0 {
+	sc := c.scanner
+	if sc == nil {
+		sc = c.h.DLPScanner
+	}
+	if redacted, hits := sc.ScanAndRedactDecoded(s); len(hits) > 0 {
 		c.hits = append(c.hits, hits...)
 		s, found = redacted, true
 	}
@@ -158,19 +249,67 @@ func (c *payloadCleaner) text(s string, countMarks bool) (string, bool) {
 	return s, found
 }
 
-// key scans one top-level key and, when it held a secret (or an SDK's
-// mark), records the field under its cleaned name. The key is scanned
-// with note() switched off, so the name as sent is never recorded.
-func (c *payloadCleaner) key(k string) (string, bool) {
-	before := len(c.hits)
-	c.quiet = true
-	nk, changed := c.text(k, true)
-	c.quiet = false
-	if len(c.hits) > before {
-		c.field = nk
-		c.note()
+// cleanKeys returns the cleaned name for each key of obj and whether any
+// changed. A key that held a secret becomes its mark; when two keys clean
+// to the same name, the later ones in sorted order of their names as sent
+// get "#2", "#3" and so on, so no value is dropped (outside review round
+// 7, N33). Keys that hold no secret keep their names. The SDKs assign
+// names the same way (sdk-python mesedi/_redact.py _clean_keys,
+// sdk-typescript src/redact.ts cleanKeys).
+//
+// For the payload's top-level keys (top), each key is scanned with
+// note() switched off, so the name as sent is never recorded, and a key
+// that held a secret (or an SDK's mark) is recorded under its final name.
+func (c *payloadCleaner) cleanKeys(obj map[string]any, top bool) (map[string]string, bool) { // any: a decoded JSON object
+	return c.cleanKeyList(sortedKeys(obj), top)
+}
+
+// cleanKeyList is cleanKeys for a sorted list of distinct names.
+func (c *payloadCleaner) cleanKeyList(keys []string, top bool) (map[string]string, bool) {
+	type cleanedKey struct {
+		name    string
+		changed bool
+		hit     bool
 	}
-	return nk, changed
+	scanned := make(map[string]cleanedKey, len(keys)) // this call only; len(keys) is its size cap
+	for _, k := range keys {
+		before := len(c.hits)
+		c.quiet = top
+		nk, kc := c.text(k, true)
+		c.quiet = false
+		scanned[k] = cleanedKey{name: nk, changed: kc, hit: len(c.hits) > before}
+	}
+	names := make(map[string]string, len(keys))
+	used := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if !scanned[k].changed {
+			names[k] = k
+			used[k] = true
+		}
+	}
+	anyChanged := false
+	for _, k := range keys {
+		ck := scanned[k]
+		if !ck.changed {
+			continue
+		}
+		anyChanged = true
+		name := ck.name
+		for n := 2; used[name]; n++ {
+			name = numberedName(ck.name, n)
+		}
+		names[k] = name
+		used[name] = true
+	}
+	if top {
+		for _, k := range keys {
+			if scanned[k].hit {
+				c.field = names[k]
+				c.note()
+			}
+		}
+	}
+	return names, anyChanged
 }
 
 // note records the current top-level field as one the alert names.

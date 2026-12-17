@@ -133,21 +133,25 @@ def main(argv: list[str]) -> int:
     except requests.exceptions.SSLError as exc:
         call.ended_at = time.time()
         call.error = f"ssl_error: {exc}"
+        call.error_kind, call.curl_code = "ssl_error", _curl_code_for(exc)
         sys.stderr.write(f"curl: ({_curl_code_for(exc)}) {exc}\n")
         exit_code = _curl_code_for(exc)
     except requests.exceptions.ConnectionError as exc:
         call.ended_at = time.time()
         call.error = f"connection_error: {exc}"
+        call.error_kind, call.curl_code = "connection_error", 7
         sys.stderr.write(f"curl: (7) Failed to connect: {exc}\n")
         exit_code = 7
     except requests.exceptions.Timeout as exc:
         call.ended_at = time.time()
         call.error = f"timeout: {exc}"
+        call.error_kind, call.curl_code = "timeout", 28
         sys.stderr.write(f"curl: (28) Operation timed out: {exc}\n")
         exit_code = 28
     except requests.RequestException as exc:
         call.ended_at = time.time()
         call.error = f"request_failed: {exc}"
+        call.error_kind, call.curl_code = "request_failed", 6
         sys.stderr.write(f"curl: (6) {exc}\n")
         exit_code = 6
     finally:

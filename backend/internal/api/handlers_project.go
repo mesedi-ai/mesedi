@@ -82,12 +82,15 @@ func (h *Handlers) HandleSetProjectName(w http.ResponseWriter, r *http.Request) 
 			"name is required and cannot be only whitespace")
 		return
 	}
+	// Cleaned before the length check, so the name stored is the name
+	// checked: a mark can be longer than the key it replaces (batch 12
+	// attack review).
+	newName = h.cleanTypedText(r, authProjectID, "project_name", newName)
 	if len(newName) > 80 {
 		writeError(w, http.StatusBadRequest,
 			"name must be 80 characters or fewer")
 		return
 	}
-	newName = h.cleanTypedText(r, authProjectID, "project_name", newName)
 	if err := h.Store.UpdateProjectName(r.Context(), authProjectID, newName); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "project not found")

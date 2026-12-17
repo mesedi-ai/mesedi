@@ -114,6 +114,14 @@ func (h *Handlers) recordAuditEvent(
 		return
 	}
 
+	// Every text value in the metadata is cleaned of secrets here, where
+	// entries are written, so no handler can put one in the audit log
+	// (outside review round 7, N27; owner decision G2).
+	metadata = h.cleanAuditMetadata(r.Context(), projectID, metadata)
+	// So is the target id, which some routes take from the request path
+	// (a class name, a tool name) and which was written as sent (batch 12
+	// attack review).
+	targetID, _ = h.cleanRecordText(r.Context(), projectID, targetID)
 	var metaJSON string
 	if metadata != nil {
 		if b, err := json.Marshal(metadata); err == nil {
@@ -130,6 +138,8 @@ func (h *Handlers) recordAuditEvent(
 	if name, ok := AdminKeyNameFromContext(r.Context()); ok {
 		keyName = name
 	}
+	// The key's name is text a person typed; clean it like the metadata.
+	keyName, _ = h.cleanRecordText(r.Context(), projectID, keyName)
 	// Actor email is the api_keys.user_id of the bearer token,
 	// which signin.go and signup.go both initialize to the owner's
 	// email address. The auth middleware copies it onto the request
@@ -137,6 +147,9 @@ func (h *Handlers) recordAuditEvent(
 	// audit row shows the key id in the dashboard's ACTOR column
 	// instead of the human-readable email.
 	actorEmail, _ := UserIDFromContext(r.Context())
+	// The audit copy of the address is cleaned of key shapes like every
+	// other text on the entry (batch 12 attack review; owner decision G2).
+	actorEmail = h.cleanActorText(r.Context(), projectID, actorEmail)
 
 	event := &store.AuditEvent{
 		EventID:      newAuditEventID(),
@@ -183,6 +196,12 @@ func (h *Handlers) recordAuditEventForProject(
 		return
 	}
 
+	// Every text value in the metadata is cleaned of secrets here, where
+	// entries are written, so no handler can put one in the audit log
+	// (outside review round 7, N27; owner decision G2).
+	metadata = h.cleanAuditMetadata(ctx, projectID, metadata)
+	targetID, _ = h.cleanRecordText(ctx, projectID, targetID)
+	actorEmail = h.cleanActorText(ctx, projectID, actorEmail)
 	var metaJSON string
 	if metadata != nil {
 		if b, err := json.Marshal(metadata); err == nil {

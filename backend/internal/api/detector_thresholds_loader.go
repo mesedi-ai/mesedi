@@ -84,8 +84,9 @@ type ProjectDetectorThresholds struct {
 	// timeout modes promote to failure_groups.
 	HITLTimeout detectors.HITLTimeoutThresholds
 	// PromptInjection carries the switch for scanning tool and MCP
-	// output for injected instructions (default on). Read at ingest
-	// by scanToolOutputForInjection, one query per batch.
+	// output for injected instructions (default on), the precise rules
+	// choice and the custom rule work limit. Read by
+	// injectionScanSettings, one query per batch.
 	PromptInjection detectors.PromptInjectionThresholds
 	// Pricing carries the per-project custom_model_pricing override.
 	// Not really a "detector threshold", pricing is
@@ -349,6 +350,11 @@ func applyDetectorThresholdValue(
 		if key == "tool_output_precise" {
 			if v, ok := value.(bool); ok {
 				out.PromptInjection.ToolOutputPrecise = v
+			}
+		}
+		if key == "custom_rule_work_limit" {
+			if v, ok := value.(int); ok {
+				out.PromptInjection.CustomRuleWorkLimit = v
 			}
 		}
 	}

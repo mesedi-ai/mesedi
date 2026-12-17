@@ -350,7 +350,7 @@ func (h *Handlers) HandleAdminDeleteProject(w http.ResponseWriter, r *http.Reque
 	h.Logger.Info("admin: project deleted",
 		"project_id", projectID,
 		"project_name", p.Name,
-		"owner_email", p.OwnerEmail,
+		"owner_email", cleanLogText(p.OwnerEmail),
 	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,

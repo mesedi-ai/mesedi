@@ -1,0 +1,257 @@
+{
+  "about": "GitHub personal and OAuth tokens. Text cases of the shared secret redaction spec; see ../dlp_redaction_test_vectors.json, which holds the rules, lists these files and states their total.",
+  "vectors": [
+    {
+      "name": "github personal token",
+      "text_parts": ["ghp_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "github oauth token",
+      "text_parts": ["gho_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken]"],
+      "rule_ids": ["github_oauth_token"]
+    },
+    {
+      "name": "a key glued to an underscore",
+      "text_parts": ["user i", "d_ghp_", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", "bbbbbb", " logge", "d in"],
+      "redacted_parts": ["user i", "d_[RED", "ACTED:", "github", "_perso", "nal_to", "ken] l", "ogged ", "in"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a zero-width space inside a key",
+      "text_parts": ["key: g", "hp_ccc", "ccc\u200bcc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "%5F for the underscore",
+      "text_parts": ["url?t=", "ghp%5F", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "&x=1"],
+      "redacted_parts": ["url?t=", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]&x=1"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&#103; for the first letter",
+      "text_parts": ["token ", "&#103;", "hp_ccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "ccc en", "d"],
+      "redacted_parts": ["token ", "[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] end"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&lowbar; for the underscore, beside an emoji",
+      "text_parts": ["\ud83d\udd11 ghp&", "lowbar", ";ccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "c \ud83d\udd11"],
+      "redacted_parts": ["\ud83d\udd11 [RED", "ACTED:", "github", "_perso", "nal_to", "ken] \ud83d\udd11"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "an encoded key next to a plain one",
+      "text_parts": ["ghp_cc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc a", "nd ghp", "&#95;d", "dddddd", "dddddd", "dddddd", "dddddd", "dddddd", "ddddd"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] and", " [REDA", "CTED:g", "ithub_", "person", "al_tok", "en]"],
+      "rule_ids": ["github_personal_token", "github_personal_token"]
+    },
+    {
+      "name": "trailing glue: GitHub key then _old",
+      "text_parts": ["ghp_kk", "kkkkkk", "kkkkkk", "kkkkkk", "kkkkkk", "kkkkkk", "kkkk_o", "ld"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]_old"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "GitHub OAuth key glued to a letter, letters and digits mixed",
+      "text_parts": ["xghs_a", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1"],
+      "redacted_parts": ["x[REDA", "CTED:g", "ithub_", "oauth_", "token]"],
+      "rule_ids": ["github_oauth_token"]
+    },
+    {
+      "name": "markdown-escaped underscore",
+      "text_parts": ["key gh", "p\\_mmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmm en", "d"],
+      "redacted_parts": ["key [R", "EDACTE", "D:gith", "ub_per", "sonal_", "token]", " end"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&shy; by name inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm&shy", ";mmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "&zwnj; by name inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm&zwn", "j;mmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "variation selector inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm\ufe0fmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "U+2065 inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm\u2065mmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "U+206A inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm\u206ammm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "Hangul filler inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm\u3164mmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "tag character inside a key",
+      "text_parts": ["ghp_mm", "mmmmmm", "mm\udb40\udc01mmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmm ", "\ud83d\udd11"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n] \ud83d\udd11"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "double percent code for the underscore",
+      "text_parts": ["u=ghp%", "255Fmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmm"],
+      "redacted_parts": ["u=[RED", "ACTED:", "github", "_perso", "nal_to", "ken]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "double-encoded &amp;#95; for the underscore",
+      "text_parts": ["ghp&am", "p;#95;", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm", "mmmmmm"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a numeric HTML code with no closing semicolon",
+      "text_parts": ["ghp&#9", "5A1b2C", "3d4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a hex HTML code with no closing semicolon before a non-hex letter",
+      "text_parts": ["ghp&#x", "5fQ1b2", "C3d4E5", "f6G7h8", "I9j0K1", "l2M3n4", "O5p6Q7", "r8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a \\x escape for the underscore",
+      "text_parts": ["ghp\\x5", "fA1b2C", "3d4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a \\u escape for the underscore",
+      "text_parts": ["ghp\\u0", "05fA1b", "2C3d4E", "5f6G7h", "8I9j0K", "1l2M3n", "4O5p6Q", "7r8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a \\u{...} escape for the underscore",
+      "text_parts": ["ghp\\u{", "5f}A1b", "2C3d4E", "5f6G7h", "8I9j0K", "1l2M3n", "4O5p6Q", "7r8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a \\U escape for the underscore",
+      "text_parts": ["ghp\\U0", "000005", "fA1b2C", "3d4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "an octal escape for the underscore",
+      "text_parts": ["ghp\\13", "7A1b2C", "3d4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a percent-encoded zero-width space inside a key",
+      "text_parts": ["ghp_A1", "b2C3%E", "2%80%8", "Bd4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a percent-encoded zero-width space inside a key, double-encoded",
+      "text_parts": ["ghp_A1", "b2C3%2", "5E2%25", "80%258", "Bd4E5f", "6G7h8I", "9j0K1l", "2M3n4O", "5p6Q7r", "8"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a surrogate pair of escapes is read as one character",
+      "text_parts": ["x\\ud83", "d\\ude0", "0 ghp_", "A1b2C3", "d4E5f6", "G7h8I9", "j0K1l2", "M3n4O5", "p6Q7r8"],
+      "redacted_parts": ["x\\ud83", "d\\ude0", "0 [RED", "ACTED:", "github", "_perso", "nal_to", "ken]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a shorthand format control inside a key is dropped",
+      "text_parts": ["key: g", "hp_ccc", "ccc\ud82f\udca2cc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a musical formatting character inside a key is dropped",
+      "text_parts": ["key: g", "hp_ccc", "ccc\ud834\udd7acc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a numeric code with many leading zeros is read",
+      "text_parts": ["key: g", "hp_&#0", "000000", "099;cc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "ccc ok"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a hex code with many leading zeros is read",
+      "text_parts": ["key: g", "hp_&#x", "000000", "0063;c", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc o", "k"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "a soft hyphen named with no semicolon is dropped",
+      "text_parts": ["key: g", "hp_ccc", "ccc&sh", "yccccc", "cccccc", "cccccc", "cccccc", "cccccc", "c ok"],
+      "redacted_parts": ["key: [", "REDACT", "ED:git", "hub_pe", "rsonal", "_token", "] ok"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "an invisible character inside a percent code is read as a gap",
+      "text_parts": ["ghp%2\u200b", "5255Fa", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1a", "1a1a1"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_p", "ersona", "l_toke", "n]"],
+      "rule_ids": ["github_personal_token"]
+    },
+    {
+      "name": "two github oauth tokens glued together are both removed",
+      "text_parts": ["gho_a1", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1gh", "o_b2b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken][", "REDACT", "ED:git", "hub_oa", "uth_to", "ken]"],
+      "rule_ids": ["github_oauth_token", "github_oauth_token"]
+    },
+    {
+      "name": "two github oauth tokens glued together inside words are both removed",
+      "text_parts": ["x gho_", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1a1", "a1a1a1", "gho_b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2b2b2", "b2b2 y"],
+      "redacted_parts": ["x [RED", "ACTED:", "github", "_oauth", "_token", "][REDA", "CTED:g", "ithub_", "oauth_", "token]", " y"],
+      "rule_ids": ["github_oauth_token", "github_oauth_token"]
+    },
+    {
+      "name": "a github oauth token glued to an aws key are both removed",
+      "text_parts": ["gho_c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3AK", "IABBBB", "BBBBBB", "BBBBBB"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken][", "REDACT", "ED:aws", "_acces", "s_key]"],
+      "rule_ids": ["github_oauth_token", "aws_access_key"]
+    },
+    {
+      "name": "a huggingface token glued to a github oauth token is removed in full",
+      "text_parts": ["hf_AAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAgho", "_c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken]"],
+      "rule_ids": ["github_oauth_token"]
+    },
+    {
+      "name": "huggingface and github oauth tokens glued in turn are removed in full",
+      "text_parts": ["hf_QQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQgho", "_c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3hf_QQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQgh", "o_c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3hf_Q", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQg", "ho_c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3hf_", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "gho_c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3hf", "_QQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "Qgho_c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3h", "f_QQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQgho_", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "hf_QQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQgho", "_c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3hf_QQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQgh", "o_c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3hf_Q", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQg", "ho_c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3c3c", "3c3hf_", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "QQQQQQ", "gho_c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3c3", "c3c3"],
+      "redacted_parts": ["[REDAC", "TED:gi", "thub_o", "auth_t", "oken][", "REDACT", "ED:git", "hub_oa", "uth_to", "ken][R", "EDACTE", "D:gith", "ub_oau", "th_tok", "en][RE", "DACTED", ":githu", "b_oaut", "h_toke", "n][RED", "ACTED:", "github", "_oauth", "_token", "][REDA", "CTED:g", "ithub_", "oauth_", "token]", "[REDAC", "TED:gi", "thub_o", "auth_t", "oken][", "REDACT", "ED:git", "hub_oa", "uth_to", "ken][R", "EDACTE", "D:gith", "ub_oau", "th_tok", "en][RE", "DACTED", ":githu", "b_oaut", "h_toke", "n]"],
+      "rule_ids": ["github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token", "github_oauth_token"]
+    },
+    {
+      "name": "a key half written in tag characters is removed",
+      "text_parts": ["id \udb40\udc67\udb40\udc68\udb40\udc70", "\udb40\udc5fabcde", "fghijk", "lmnopq", "rstuvw", "xyz012", "345678", "9"],
+      "redacted_parts": ["id [RE", "DACTED", ":githu", "b_pers", "onal_t", "oken]"],
+      "rule_ids": ["github_personal_token"]
+    }
+  ]
+}

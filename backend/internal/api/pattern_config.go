@@ -34,8 +34,10 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"time"
+	"unicode"
 
 	"mesedi/backend/internal/store"
 )
@@ -140,13 +142,22 @@ func (h *Handlers) HandleCreatePatternConfig(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	// The description is cleaned before it is checked, so the text
+	// stored is the text checked (batch 12 attack review).
+	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
 	if validationErr := validatePatternFields(
 		body.Pattern, body.Severity, body.Description,
 	); validationErr != "" {
 		writeError(w, http.StatusBadRequest, validationErr)
 		return
 	}
-	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
+	// A pattern that is itself a key is refused: it would store the key,
+	// and it could never match, because the built-in rules remove the key
+	// before custom patterns run (owner decision G2).
+	if h.patternHoldsKey(body.Pattern) {
+		writeError(w, http.StatusBadRequest, "This pattern contains what looks like a key. Write the shape, not the value.")
+		return
+	}
 	// Enforce PROJECT_PATTERN_MAX before insert.
 	count, err := h.Store.CountProjectPatterns(r.Context(), authProjectID, detector)
 	if err != nil {
@@ -226,13 +237,22 @@ func (h *Handlers) HandleUpdatePatternConfig(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	// The description is cleaned before it is checked, so the text
+	// stored is the text checked (batch 12 attack review).
+	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
 	if validationErr := validatePatternFields(
 		body.Pattern, body.Severity, body.Description,
 	); validationErr != "" {
 		writeError(w, http.StatusBadRequest, validationErr)
 		return
 	}
-	body.Description = h.cleanTypedText(r, authProjectID, "pattern_description", body.Description)
+	// A pattern that is itself a key is refused: it would store the key,
+	// and it could never match, because the built-in rules remove the key
+	// before custom patterns run (owner decision G2).
+	if h.patternHoldsKey(body.Pattern) {
+		writeError(w, http.StatusBadRequest, "This pattern contains what looks like a key. Write the shape, not the value.")
+		return
+	}
 	enabled := true
 	if body.Enabled != nil {
 		enabled = *body.Enabled
@@ -341,4 +361,98 @@ func userIDFromContextOrEmpty(r *http.Request) string {
 		return uid
 	}
 	return ""
+}
+
+// patternHoldsKey reports whether a custom pattern contains a key: in its
+// text as written, or in the literal text it spells, so a key written
+// with a one-letter class, a group or an escape ("gh[p]_...",
+// "(?:ghp)_...", "\\x67hp_...") is found too (batch 12 attack review).
+// Every part of the pattern that is not a literal (a class, a wildcard)
+// breaks the spelled text, so a shape such as "ghp_[A-Za-z0-9]{36}" holds
+// no key and is accepted.
+func (h *Handlers) patternHoldsKey(pattern string) bool {
+	if h.DLPScanner == nil {
+		return false
+	}
+	if _, hits := h.DLPScanner.ScanAndRedactDecoded(pattern); len(hits) > 0 {
+		return true
+	}
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return false
+	}
+	for _, text := range spellLiterals(re.Simplify()) {
+		if _, hits := h.DLPScanner.ScanAndRedactDecoded(text); len(hits) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// spellLimit caps how many spellings one pattern is read as.
+const spellLimit = 256
+
+// spellLiterals returns the literal texts a parsed pattern spells, one for
+// each choice of alternation branches (at most spellLimit), with a NUL
+// wherever the pattern allows more than one character.
+func spellLiterals(re *syntax.Regexp) []string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		lit := string(re.Rune)
+		if re.Flags&syntax.FoldCase != 0 {
+			// Case-insensitive: the key may be written in any case.
+			return []string{lit, strings.ToLower(lit), strings.ToUpper(lit)}
+		}
+		return []string{lit}
+	case syntax.OpCharClass:
+		// A class of one character, or one letter in either case, is
+		// that character.
+		if len(re.Rune) == 2 && re.Rune[0] == re.Rune[1] {
+			return []string{string(re.Rune[0])}
+		}
+		if len(re.Rune) == 4 && re.Rune[0] == re.Rune[1] && re.Rune[2] == re.Rune[3] &&
+			unicode.SimpleFold(re.Rune[0]) == re.Rune[2] {
+			return []string{string(re.Rune[2])}
+		}
+		return []string{"\x00"}
+	case syntax.OpConcat:
+		out := []string{""}
+		for _, sub := range re.Sub {
+			parts := spellLiterals(sub)
+			var next []string
+			for _, head := range out {
+				for _, tail := range parts {
+					if len(next) < spellLimit {
+						next = append(next, head+tail)
+					}
+				}
+			}
+			out = next
+		}
+		return out
+	case syntax.OpCapture:
+		return spellLiterals(re.Sub[0])
+	case syntax.OpAlternate:
+		var out []string
+		for _, sub := range re.Sub {
+			for _, t := range spellLiterals(sub) {
+				if len(out) < spellLimit {
+					out = append(out, t)
+				}
+			}
+		}
+		return out
+	case syntax.OpStar, syntax.OpPlus, syntax.OpQuest, syntax.OpRepeat:
+		// A repeated part is read once, set apart, since it may appear
+		// any number of times.
+		var out []string
+		for _, t := range spellLiterals(re.Sub[0]) {
+			out = append(out, "\x00"+t+"\x00")
+		}
+		return out
+	case syntax.OpEmptyMatch, syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText,
+		syntax.OpEndText, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return []string{""}
+	}
+	return []string{"\x00"}
 }

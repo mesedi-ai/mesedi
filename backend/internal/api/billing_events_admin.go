@@ -138,7 +138,7 @@ func (h *Handlers) HandleAdminResolveBillingEvent(w http.ResponseWriter, r *http
 		return
 	}
 
-	if err := h.Store.ResolveBillingEvent(r.Context(), eventID, "admin", req.Note); err != nil {
+	if err := h.Store.ResolveBillingEvent(r.Context(), eventID, "admin", h.cleanText(r.Context(), req.Note)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Race: the row was deleted between our GET and the
 			// UPDATE. Vanishingly rare on billing_events (rows are

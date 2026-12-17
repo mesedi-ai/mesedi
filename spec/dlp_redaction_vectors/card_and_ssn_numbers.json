@@ -1,0 +1,287 @@
+{
+  "about": "Card numbers and US social security numbers. Text cases of the shared secret redaction spec; see ../dlp_redaction_test_vectors.json, which holds the rules, lists these files and states their total.",
+  "vectors": [
+    {
+      "name": "credit card",
+      "text_parts": ["card 4", "111 11", "11 111", "1 1111", " exp"],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "] exp"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "us ssn",
+      "text_parts": ["ssn 12", "3-45-6", "789."],
+      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us]."],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "card number after an underscore",
+      "text_parts": ["card_4", "111111", "111111", "111"],
+      "redacted_parts": ["card_[", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "social security number after an underscore",
+      "text_parts": ["ssn_12", "3-45-6", "789"],
+      "redacted_parts": ["ssn_[R", "EDACTE", "D:ssn_", "us]"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "card number then _x",
+      "text_parts": ["411111", "111111", "1111_x"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n]_x"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "American Express, 15 digits",
+      "text_parts": ["amex 3", "714 49", "6353 9", "8431"],
+      "redacted_parts": ["amex [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "Mastercard 2-series",
+      "text_parts": ["mc 222", "100000", "000000", "9"],
+      "redacted_parts": ["mc [RE", "DACTED", ":credi", "t_card", "_pan]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "Discover 65",
+      "text_parts": ["disc 6", "500000", "000000", "002"],
+      "redacted_parts": ["disc [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "card with non-breaking spaces",
+      "text_parts": ["card 4", "111\u00a011", "11\u00a0111", "1\u00a01111"],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "16-digit 34 form still matched",
+      "text_parts": ["340000", "000000", "0009"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "card with &nbsp; between groups",
+      "text_parts": ["card 4", "111&nb", "sp;111", "1&nbsp", ";1111&", "nbsp;1", "111"],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "card numbers in a comma list are caught",
+      "text_parts": ["411141", "114111", "4111,5", "555555", "555554", "444"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n],[RE", "DACTED", ":credi", "t_card", "_pan]"],
+      "rule_ids": ["credit_card_pan", "credit_card_pan"]
+    },
+    {
+      "name": "a comma is not read as a decimal point",
+      "text_parts": ["0,4111", "411141", "114111"],
+      "redacted_parts": ["0,[RED", "ACTED:", "credit", "_card_", "pan]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "card at the end of a sentence is caught",
+      "text_parts": ["card 4", "111411", "141114", "111."],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "]."],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "part of an id that is not UUID-shaped is caught",
+      "text_parts": ["497834", "29-762", "9-4749", "-bc78"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n]-bc7", "8"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a UUID-shaped run glued to a letter is not read as an id",
+      "text_parts": ["497834", "29-762", "9-4749", "-bc78-", "56feaa", "bcba2a", "g"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n]-bc7", "8-56fe", "aabcba", "2ag"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a spaced card after a number and a point is found",
+      "text_parts": ["Step 1", ".4111 ", "1111 1", "111 11", "11 is ", "the Vi", "sa"],
+      "redacted_parts": ["Step 1", ".[REDA", "CTED:c", "redit_", "card_p", "an] is", " the V", "isa"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a dashed card before a point and a word is found",
+      "text_parts": ["pay wi", "th 411", "1-1111", "-1111-", "1111.2", "nd car", "d"],
+      "redacted_parts": ["pay wi", "th [RE", "DACTED", ":credi", "t_card", "_pan].", "2nd ca", "rd"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card after a dotted number is found",
+      "text_parts": ["Total ", "12.50.", "411141", "114111", "4111"],
+      "redacted_parts": ["Total ", "12.50.", "[REDAC", "TED:cr", "edit_c", "ard_pa", "n]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card before a point and a word is found",
+      "text_parts": ["411141", "114111", "4111.2", "nd"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n].2nd"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card after a letter, a digit and a point is found",
+      "text_parts": ["v1.411", "141114", "111411", "1"],
+      "redacted_parts": ["v1.[RE", "DACTED", ":credi", "t_card", "_pan]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card followed by a version-style point and digit is not a decimal",
+      "text_parts": ["build ", "411111", "111111", "1111.2", ".3 don", "e"],
+      "redacted_parts": ["build ", "[REDAC", "TED:cr", "edit_c", "ard_pa", "n].2.3", " done"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card after a typed tab is found",
+      "text_parts": ["\\t4111", "111111", "111111"],
+      "redacted_parts": ["\\t[RED", "ACTED:", "credit", "_card_", "pan]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a social security number after a typed line break is found",
+      "text_parts": ["x\\n123", "-45-67", "89"],
+      "redacted_parts": ["x\\n[RE", "DACTED", ":ssn_u", "s]"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "a spaced card after a typed carriage return is found",
+      "text_parts": ["line\\r", "5500 0", "000 00", "00 000", "4"],
+      "redacted_parts": ["line\\r", "[REDAC", "TED:cr", "edit_c", "ard_pa", "n]"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "redact-twice-ssn-then-aws-behind-invisible",
+      "text_parts": ["x\u200b123-", "45-678", "9AKIA\u200b", "ABCDEF", "GHIJKL", "MNOP"],
+      "redacted_parts": ["x\u200b[RED", "ACTED:", "ssn_us", "][REDA", "CTED:a", "ws_acc", "ess_ke", "y]"],
+      "rule_ids": ["ssn_us", "aws_access_key"]
+    },
+    {
+      "name": "redact-twice-card-then-github-behind-invisible",
+      "text_parts": ["card x", "\u200b41111", "111111", "11111g", "hp\u200b_ab", "cdefgh", "ijklmn", "opqrst", "uvwxyz", "012345", "6789"],
+      "redacted_parts": ["card x", "\u200b[REDA", "CTED:c", "redit_", "card_p", "an][RE", "DACTED", ":githu", "b_pers", "onal_t", "oken]"],
+      "rule_ids": ["credit_card_pan", "github_personal_token"]
+    },
+    {
+      "name": "redact-twice-ssn-then-aws-behind-codes",
+      "text_parts": ["&#65;1", "23-45-", "6789AK", "IA&#17", "3;ABCD", "EFGHIJ", "KLMNOP"],
+      "redacted_parts": ["&#65;[", "REDACT", "ED:ssn", "_us][R", "EDACTE", "D:aws_", "access", "_key]"],
+      "rule_ids": ["aws_access_key", "ssn_us"]
+    },
+    {
+      "name": "redact-twice-ssn-then-card-behind-escapes",
+      "text_parts": ["074-51", "-58\\06", "39.378", "218473", "471516", "%41"],
+      "redacted_parts": ["[REDAC", "TED:ss", "n_us].", "[REDAC", "TED:cr", "edit_c", "ard_pa", "n]%41"],
+      "rule_ids": ["ssn_us", "credit_card_pan"]
+    },
+    {
+      "name": "a digit behind an invisible character does not touch a broken ssn",
+      "text_parts": ["ref 9\u200b", "123-4\u200b", "5-6789"],
+      "redacted_parts": ["ref 9\u200b", "[REDAC", "TED:ss", "n_us]"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "a digit behind an invisible character does not touch an ssn",
+      "text_parts": ["ref 9\u200b", "123-45", "-6789"],
+      "redacted_parts": ["ref 9\u200b", "[REDAC", "TED:ss", "n_us]"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "a card number behind an invisible character after a decimal point is removed",
+      "text_parts": ["pay 3.", "\u200b%3411", "111111", "111111", "1 now"],
+      "redacted_parts": ["pay 3.", "\u200b[REDA", "CTED:c", "redit_", "card_p", "an] no", "w"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a card number before an invisible character and a decimal point is removed",
+      "text_parts": ["pay %3", "411111", "111111", "1111\u200b.", "5 now"],
+      "redacted_parts": ["pay [R", "EDACTE", "D:cred", "it_car", "d_pan]", ".5 now"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "glued_ssn_then_openai_key",
+      "text_parts": ["ssn 12", "3-45-6", "789sk-", "proj-A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1A1A", "1A1 en", "d"],
+      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us][RE", "DACTED", ":opena", "i_api_", "key] e", "nd"],
+      "rule_ids": ["ssn_us", "openai_api_key"]
+    },
+    {
+      "name": "glued_card_then_huggingface_token",
+      "text_parts": ["card 4", "111111", "111111", "111hf_", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccc e", "nd"],
+      "redacted_parts": ["card [", "REDACT", "ED:cre", "dit_ca", "rd_pan", "][REDA", "CTED:h", "ugging", "face_t", "oken] ", "end"],
+      "rule_ids": ["credit_card_pan", "huggingface_token"]
+    },
+    {
+      "name": "glued_ssn_then_anthropic_key",
+      "text_parts": ["ssn 12", "3-45-6", "789sk-", "ant-ap", "i03-BB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BBBBBB", "BAA en", "d"],
+      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us][RE", "DACTED", ":anthr", "opic_a", "pi_key", "] end"],
+      "rule_ids": ["ssn_us", "anthropic_api_key"]
+    },
+    {
+      "name": "glued_pair_before_a_full_stop",
+      "text_parts": ["411111", "111111", "1111hf", "_ccccc", "cccccc", "cccccc", "cccccc", "cccccc", "ccccc.", "x"],
+      "redacted_parts": ["[REDAC", "TED:cr", "edit_c", "ard_pa", "n][RED", "ACTED:", "huggin", "gface_", "token]", ".x"],
+      "rule_ids": ["credit_card_pan", "huggingface_token"]
+    },
+    {
+      "name": "glued_pair_and_a_kept_number_in_one_text",
+      "text_parts": ["ssn 12", "3-45-6", "789sk-", "proj-A", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAA an", "d card", " 41111", "111111", "11111h", "f_cccc", "cccccc", "cccccc", "cccccc", "cccccc", "cccccc", " end"],
+      "redacted_parts": ["ssn 12", "3-45-6", "789sk-", "proj-A", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAAAAA", "AAA an", "d card", " [REDA", "CTED:c", "redit_", "card_p", "an][RE", "DACTED", ":huggi", "ngface", "_token", "] end"],
+      "rule_ids": ["credit_card_pan", "huggingface_token"]
+    },
+    {
+      "name": "glued_chain_ending_in_a_space_is_removed",
+      "text_parts": ["id 123", "-45-67", "89gho_", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "aaaaaa", "123-45", "-6789 ", "end"],
+      "redacted_parts": ["id [RE", "DACTED", ":ssn_u", "s][RED", "ACTED:", "github", "_oauth", "_token", "][REDA", "CTED:s", "sn_us]", " end"],
+      "rule_ids": ["ssn_us", "github_oauth_token", "ssn_us"]
+    },
+    {
+      "name": "octal_before_ssn_with_invisible_inside",
+      "text_parts": ["C:\\123", "-45\u200b-6", "789 en", "d"],
+      "redacted_parts": ["C:\\[RE", "DACTED", ":ssn_u", "s] end"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "percent_before_card_with_invisible_inside",
+      "text_parts": ["50%411", "1\u200b 111", "1 1111", " 1111 ", "end"],
+      "redacted_parts": ["50%[RE", "DACTED", ":credi", "t_card", "_pan] ", "end"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "ssn_hidden_in_tag_letters_after_a_visible_word",
+      "text_parts": ["Note\udb40\udc31\udb40\udc32", "\udb40\udc33\udb40\udc2d\udb40\udc34\udb40\udc35\udb40\udc2d\udb40\udc36", "\udb40\udc37\udb40\udc38\udb40\udc39 en", "d"],
+      "redacted_parts": ["Note[R", "EDACTE", "D:ssn_", "us] en", "d"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "ssn_hidden_in_tag_letters_before_a_visible_letter",
+      "text_parts": ["\udb40\udc31\udb40\udc32\udb40\udc33\udb40\udc2d\udb40\udc34\udb40\udc35", "\udb40\udc2d\udb40\udc36\udb40\udc37\udb40\udc38\udb40\udc39x", " end"],
+      "redacted_parts": ["[REDAC", "TED:ss", "n_us]x", " end"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "ssn_with_combining_mark_inside",
+      "text_parts": ["ssn 12", "3-45\u0301-", "6789 e", "nd"],
+      "redacted_parts": ["ssn [R", "EDACTE", "D:ssn_", "us] en", "d"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "ssn_after_a_typed_vertical_tab",
+      "text_parts": ["id\\v12", "3-45-6", "789 en", "d"],
+      "redacted_parts": ["id\\v[R", "EDACTE", "D:ssn_", "us] en", "d"],
+      "rule_ids": ["ssn_us"]
+    },
+    {
+      "name": "a_spaced_card_after_a_decimal_and_before_a_word_is_found",
+      "text_parts": ["rate 0", ".5 411", "1 1111", " 1111 ", "1111 o", "k"],
+      "redacted_parts": ["rate 0", ".5 [RE", "DACTED", ":credi", "t_card", "_pan] ", "ok"],
+      "rule_ids": ["credit_card_pan"]
+    },
+    {
+      "name": "a_spaced_card_with_a_decimal_on_one_side_is_found",
+      "text_parts": ["x 2.41", "11 111", "1 1111", " 1111 ", "y"],
+      "redacted_parts": ["x 2.[R", "EDACTE", "D:cred", "it_car", "d_pan]", " y"],
+      "rule_ids": ["credit_card_pan"]
+    }
+  ]
+}

@@ -61,6 +61,19 @@ func Test_DetectorThresholds_RegistryHasExpectedDetectors(t *testing.T) {
 		// The precise rules for tool answers, off by default
 		// (round 4, N4).
 		"prompt_injection:tool_output_precise",
+		// The custom rule work limit, off by default (eighth attack
+		// pass, owner decision).
+		"prompt_injection:custom_rule_work_limit",
+		// Key-shaped ids allowed, off by default (round 7, G7).
+		"data_leakage:allow_key_shaped_ids",
+		// Full webhook addresses in audit entries, off by default
+		// (round 7, G8).
+		"data_leakage:full_webhook_url_in_audit",
+		// Card matching inside decimal numbers and UUID-shaped ids,
+		// and wider key-name matching, both off by default (owner
+		// decisions of 4 December 2026).
+		"data_leakage:cards_in_numbers_and_ids",
+		"data_leakage:wide_key_names",
 	}
 	for _, key := range want {
 		if _, ok := detectorThresholdRegistry[key]; !ok {

@@ -219,7 +219,7 @@ type NoopMailer struct {
 func (m NoopMailer) SendWelcome(ctx context.Context, in WelcomeInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: welcome (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 		)
 	}
@@ -229,7 +229,7 @@ func (m NoopMailer) SendWelcome(ctx context.Context, in WelcomeInput) error {
 func (m NoopMailer) SendSuspensionWarning(ctx context.Context, in SuspensionWarningInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: suspension warning (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"signal_kind", in.SignalKind,
 		)
@@ -240,7 +240,7 @@ func (m NoopMailer) SendSuspensionWarning(ctx context.Context, in SuspensionWarn
 func (m NoopMailer) SendBudgetCeilingBreach(ctx context.Context, in BudgetCeilingBreachInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: budget ceiling breach (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"burn_usd", in.BurnUSD,
 			"ceiling_usd", in.CeilingUSD,
 		)
@@ -251,7 +251,7 @@ func (m NoopMailer) SendBudgetCeilingBreach(ctx context.Context, in BudgetCeilin
 func (m NoopMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: org invite (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"org", in.OrgName,
 			"role", in.Role,
 			"inviter", in.InviterEmail,
@@ -263,7 +263,7 @@ func (m NoopMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) error 
 func (m NoopMailer) SendHobbyBillingNotification(ctx context.Context, in HobbyBillingNotificationInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: hobby billing notification (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"kind", string(in.Kind),
 			"project", in.ProjectName,
 			"amount_usd", in.AmountUSD,
@@ -275,7 +275,7 @@ func (m NoopMailer) SendHobbyBillingNotification(ctx context.Context, in HobbyBi
 func (m NoopMailer) SendDowngradeScheduled(ctx context.Context, in DowngradeScheduledInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: downgrade scheduled (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"period_end", in.PeriodEnd,
 			"immediate_flip", in.ImmediateFlip,
@@ -287,7 +287,7 @@ func (m NoopMailer) SendDowngradeScheduled(ctx context.Context, in DowngradeSche
 func (m NoopMailer) SendTierSettingsClamped(ctx context.Context, in TierSettingsClampedInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: tier settings clamped (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"setting", in.Setting,
 			"old_value", in.OldValue,
@@ -301,7 +301,7 @@ func (m NoopMailer) SendTierSettingsClamped(ctx context.Context, in TierSettings
 func (m NoopMailer) SendAccountClosed(ctx context.Context, in AccountClosedInput) error {
 	if m.Logger != nil {
 		m.Logger.Debug("mail: account closed (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"closed_at", in.ClosedAt,
 		)
@@ -314,7 +314,7 @@ func (m NoopMailer) SendMagicLink(ctx context.Context, in MagicLinkInput) error 
 		// Log the URL at debug so dev runs can copy/paste it from the
 		// log instead of needing a real Resend account.
 		m.Logger.Debug("mail: magic-link (noop, no RESEND_API_KEY)",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"sign_in_url", in.SignInURL,
 			"expires_at", in.ExpiresAt,
 		)
@@ -414,7 +414,7 @@ func (m *ResendMailer) SendWelcome(ctx context.Context, in WelcomeInput) error {
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: welcome sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"resend_id", parsed.ID,
 		)
 	}
@@ -459,7 +459,7 @@ func (m *ResendMailer) SendSuspensionWarning(ctx context.Context, in SuspensionW
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: suspension warning sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"signal_kind", in.SignalKind,
 		)
 	}
@@ -528,7 +528,7 @@ func (m *ResendMailer) SendBudgetCeilingBreach(ctx context.Context, in BudgetCei
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: budget ceiling breach sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"burn_usd", in.BurnUSD,
 			"ceiling_usd", in.CeilingUSD,
 		)
@@ -592,7 +592,7 @@ func (m *ResendMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) err
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: org invite sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"org", in.OrgName,
 			"role", in.Role,
 		)
@@ -712,7 +712,7 @@ func (m *ResendMailer) SendHobbyBillingNotification(
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: hobby billing notification sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"kind", string(in.Kind),
 			"project", in.ProjectName,
 		)
@@ -809,7 +809,7 @@ func (m *ResendMailer) SendDowngradeScheduled(ctx context.Context, in DowngradeS
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: downgrade scheduled sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"immediate_flip", in.ImmediateFlip,
 		)
@@ -897,7 +897,7 @@ func (m *ResendMailer) SendTierSettingsClamped(ctx context.Context, in TierSetti
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: tier settings clamped sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 			"setting", in.Setting,
 			"new_tier", in.NewTier,
@@ -1019,7 +1019,7 @@ func (m *ResendMailer) SendAccountClosed(ctx context.Context, in AccountClosedIn
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: account closed sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 			"project", in.ProjectName,
 		)
 	}
@@ -1080,7 +1080,7 @@ func (m *ResendMailer) SendMagicLink(ctx context.Context, in MagicLinkInput) err
 
 	if m.Logger != nil {
 		m.Logger.Info("mail: magic link sent",
-			"to", in.ToEmail,
+			"to", logAddress(in.ToEmail),
 		)
 	}
 	return nil

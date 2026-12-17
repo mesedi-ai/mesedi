@@ -205,7 +205,10 @@ func (h *Handlers) HandleSetDetectorThreshold(w http.ResponseWriter, r *http.Req
 		return
 	}
 	tier := h.projectTierOrDefault(r, authProjectID)
-	valueJSON := string(body.Value)
+	// The keys of the per-model and per-evaluator maps are text a person
+	// types; the value is cleaned of secrets before it is checked and
+	// stored (owner decision G2).
+	valueJSON := h.cleanJSONText(r, authProjectID, "detector_threshold", string(body.Value))
 	parsed, err := spec.Parse(valueJSON, tier)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

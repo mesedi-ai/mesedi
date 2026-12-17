@@ -188,7 +188,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.Logger.Error("signin: lookup project failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to look up account: "+err.Error())
 		return
@@ -205,7 +205,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	rawKey, hash, prefix, err := MintAPIKey()
 	if err != nil {
 		h.Logger.Error("signin: mint key failed",
-			"error", err.Error(), "email", email)
+			"error", err.Error(), "email", cleanLogText(email))
 		writeError(w, http.StatusInternalServerError,
 			"failed to mint API key: "+err.Error())
 		return
@@ -226,7 +226,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Store.CreateAPIKey(r.Context(), keyRecord); err != nil {
 		h.Logger.Error("signin: persist key failed",
-			"error", err.Error(), "email", email, "project_id", project.ProjectID)
+			"error", err.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
 		writeError(w, http.StatusInternalServerError,
 			"failed to persist API key: "+err.Error())
 		return
@@ -241,7 +241,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	//     successful sign-in will re-mark.
 	if err := h.Store.MarkEmailVerified(r.Context(), email, source); err != nil {
 		h.Logger.Warn("signin: mark email verified failed (sign-in still succeeded)",
-			"error", err.Error(), "email", email, "source", source)
+			"error", err.Error(), "email", cleanLogText(email), "source", source)
 	}
 
 	// 6. Best-effort audit log. Failure here MUST NOT block the
@@ -255,7 +255,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 		ProjectID:    project.ProjectID,
 		ActorKeyID:   keyID,
 		ActorKeyName: keyName,
-		ActorEmail:   email,
+		ActorEmail:   h.cleanActorText(r.Context(), project.ProjectID, email),
 		Action:       auditAction,
 		TargetType:   "api_key",
 		TargetID:     keyID,
@@ -265,7 +265,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Store.CreateAuditEvent(r.Context(), auditEvent); err != nil {
 		h.Logger.Warn("signin: audit log write failed (signin still succeeded)",
-			"error", err.Error(), "email", email, "project_id", project.ProjectID)
+			"error", err.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
 	}
 
 	// 6c. two-factor fork. If this user has TOTP enabled, do NOT
@@ -282,21 +282,21 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 		rawPending, pendingRow, mintErr := mintPending2FAToken(email, now)
 		if mintErr != nil {
 			h.Logger.Error("signin: mint pending 2fa token failed",
-				"error", mintErr.Error(), "email", email)
+				"error", mintErr.Error(), "email", cleanLogText(email))
 			writeError(w, http.StatusInternalServerError,
 				"failed to mint pending 2fa token: "+mintErr.Error())
 			return
 		}
 		if perr := h.Store.CreatePending2FAToken(r.Context(), pendingRow); perr != nil {
 			h.Logger.Error("signin: persist pending 2fa token failed",
-				"error", perr.Error(), "email", email)
+				"error", perr.Error(), "email", cleanLogText(email))
 			writeError(w, http.StatusInternalServerError,
 				"failed to persist pending 2fa token: "+perr.Error())
 			return
 		}
 		h.Logger.Info("signin paused for 2fa",
 			"project_id", project.ProjectID,
-			"email", email,
+			"email", cleanLogText(email),
 			"source", source,
 		)
 		writeJSON(w, http.StatusCreated, SigninResponse{
@@ -318,7 +318,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 		// would be left unable to recover). The next successful
 		// signin lookup will gate again.
 		h.Logger.Warn("signin: GetUserTOTP failed (allowing without 2fa for this request)",
-			"error", totpErr.Error(), "email", email)
+			"error", totpErr.Error(), "email", cleanLogText(email))
 	}
 
 	// 6b. Batch 2: also create a real session row + return its
@@ -333,7 +333,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	rawSess, sessHash, sessErr := MintSessionToken()
 	if sessErr != nil {
 		h.Logger.Warn("signin: mint session token failed (API-key path still works)",
-			"error", sessErr.Error(), "email", email, "project_id", project.ProjectID)
+			"error", sessErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
 	} else {
 		sessionExpiresAt = now.Add(SessionTTL)
 		sess := &store.Session{
@@ -343,12 +343,12 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:  now,
 			ExpiresAt:  sessionExpiresAt,
 			LastUsedAt: now,
-			UserAgent:  r.Header.Get("User-Agent"),
+			UserAgent:  h.sessionUserAgent(r.Context(), r.Header.Get("User-Agent")),
 			IPAddress:  extractClientIP(r),
 		}
 		if persistErr := h.Store.CreateSession(r.Context(), sess); persistErr != nil {
 			h.Logger.Warn("signin: persist session failed (API-key path still works)",
-				"error", persistErr.Error(), "email", email, "project_id", project.ProjectID)
+				"error", persistErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
 		} else {
 			sessionToken = rawSess
 		}
@@ -357,7 +357,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	h.Logger.Info("signin ok",
 		"project_id", project.ProjectID,
 		"key_prefix", prefix,
-		"email", email,
+		"email", cleanLogText(email),
 		"source", source,
 		"session_created", sessionToken != "",
 	)
