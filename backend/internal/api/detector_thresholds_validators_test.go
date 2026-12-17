@@ -74,6 +74,9 @@ func Test_DetectorThresholds_RegistryHasExpectedDetectors(t *testing.T) {
 		// decisions of 4 December 2026).
 		"data_leakage:cards_in_numbers_and_ids",
 		"data_leakage:wide_key_names",
+		// The request body limit, 8 MB by default, raisable or off
+		// per project (owner decision of 17 December 2026).
+		"requests:body_limit_mb",
 	}
 	for _, key := range want {
 		if _, ok := detectorThresholdRegistry[key]; !ok {

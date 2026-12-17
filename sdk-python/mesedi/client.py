@@ -35,7 +35,7 @@ import httpx
 
 from mesedi._chain import ReportSigner
 
-from mesedi._shipper import EventShipper
+from mesedi._shipper import DEFAULT_MAX_REQUEST_BYTES, EventShipper, encode_event_batches
 from mesedi._truncate import DEFAULT_MAX_PAYLOAD_BYTES
 from mesedi.events import Event, Execution
 
@@ -74,6 +74,7 @@ class MesediClient:
         shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT,
         addresses_never_contain_passwords: bool = False,
         report_signer: Optional[ReportSigner] = None,
+        max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
     ):
         if not api_key:
             raise ValueError("api_key is required")
@@ -88,6 +89,7 @@ class MesediClient:
 
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+        self._max_request_bytes = max_request_bytes
         # Egress addresses: see egress._normalize_egress_destination.
         self.addresses_never_contain_passwords = addresses_never_contain_passwords
         self._http = httpx.Client(
@@ -108,6 +110,7 @@ class MesediClient:
             shutdown_timeout=shutdown_timeout,
             endpoint=self.base_url,
             report_signer=report_signer,
+            max_request_bytes=max_request_bytes,
         )
 
     # ── context-manager sugar ─────────────────────────────────────────
@@ -191,13 +194,28 @@ class MesediClient:
         return r.json()  # type: ignore[no-any-return]
 
     def send_events(self, events: List[Event]) -> Dict[str, Any]:
-        """POST /events synchronously as a JSON array. Empty list is a no-op."""
+        """POST /events synchronously as a JSON array. Empty list is a no-op.
+
+        A list over the request limit (``max_request_bytes``, 8 MB by
+        default) is sent as several uploads, in order, and their replies
+        are added together. If one fails, the error is raised and the
+        uploads before it have already been delivered.
+        """
         if not events:
             return {"ok": True, "accepted": 0, "rejected": 0}
-        payload = [e.to_dict() for e in events]
-        r = self._http.post("/events", json=payload)
-        r.raise_for_status()
-        return r.json()  # type: ignore[no-any-return]
+        total: Dict[str, Any] = {"ok": True, "accepted": 0, "rejected": 0}
+        refused: List[Any] = []
+        for _, body in encode_event_batches([e.to_dict() for e in events], self._max_request_bytes):
+            r = self._http.post("/events", content=body)
+            r.raise_for_status()
+            part = r.json()
+            total["ok"] = total["ok"] and part.get("ok", True) is not False
+            total["accepted"] += int(part.get("accepted", 0))
+            total["rejected"] += int(part.get("rejected", 0))
+            refused.extend(part.get("refused") or [])
+        if refused:
+            total["refused"] = refused
+        return total
 
 
 def configure(
@@ -209,6 +227,7 @@ def configure(
     shutdown_timeout: float = DEFAULT_SHUTDOWN_TIMEOUT,
     addresses_never_contain_passwords: Optional[bool] = None,
     report_signer: Optional[ReportSigner] = None,
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
 ) -> MesediClient:
     """Configure the module-level default client.
 
@@ -241,6 +260,10 @@ def configure(
     in a reporting process the agent cannot reach, and register the
     public key in the dashboard. A run with one signed report is a
     signed run: the backend refuses unsigned reports for it.
+
+    ``max_request_bytes`` (default 8 MB) is the largest event upload;
+    a larger batch is sent as several, in order. Match it to a project
+    that lowered its ``requests.body_limit_mb`` setting.
     """
     global _default_client
 
@@ -277,6 +300,7 @@ def configure(
         shutdown_timeout=shutdown_timeout,
         addresses_never_contain_passwords=addresses_never_contain_passwords,
         report_signer=report_signer,
+        max_request_bytes=max_request_bytes,
     )
     return _default_client
 

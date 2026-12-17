@@ -1,6 +1,6 @@
 {
   "name": "mesedi",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "Mesedi SDK: guardians for autonomous AI agents. Detect failures, halt runaways, escalate first occurrence.",
   "license": "MIT",
   "homepage": "https://mesedi.ai",
@@ -127,6 +127,8 @@
     "postcss": "^8.5.23",
     "hono": "^4.13.16",
     "@hono/node-server": "^1.19.15",
-    "re2js": "^2.8.7"
+    "re2js": "^2.8.7",
+    "cross-spawn": "^7.1.2",
+    "ws": "^8.23.0"
   }
 }

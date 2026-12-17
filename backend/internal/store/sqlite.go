@@ -463,6 +463,13 @@ func parseFlexTime(s string) time.Time {
 	if t, err := time.Parse("2006-01-02 15:04:05", s); err == nil {
 		return t
 	}
+	// The driver's own form for a time.Time it has to return as text,
+	// which happens for MAX() over a TIMESTAMP column and for a time
+	// bound into a TEXT column: "2026-12-17 22:12:02.722116+00:00".
+	// Without this every such value read back as the zero time.
+	if t, err := time.Parse("2006-01-02 15:04:05.999999999-07:00", s); err == nil {
+		return t
+	}
 	return time.Time{}
 }
 

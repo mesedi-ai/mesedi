@@ -94,11 +94,14 @@ def _patch_with_fake(mesedi, fake_cls):
 # ──────────────────────────────────────────────────────────────────────
 
 
-def test_ollama_chat_emits_llm_call_event(backend: Backend, configured_sdk):
+def test_ollama_chat_emits_llm_call_event(fresh_project):
     """A chat call inside @wrap should produce an llm_call event with
     provider='ollama'. We assert via the backend's executions
-    endpoint that the event landed."""
-    mesedi = configured_sdk
+    endpoint that the event landed.
+
+    Runs in its own project, so the five most recent runs it reads are
+    its own and not other tests' runs."""
+    backend, mesedi = fresh_project
     _patch_with_fake(mesedi, _FakeOllamaClient)
 
     @mesedi.wrap
@@ -118,7 +121,7 @@ def test_ollama_chat_emits_llm_call_event(backend: Backend, configured_sdk):
     found = False
     while time.time() < deadline:
         r = requests.get(
-            f"{backend.base_url}/v1/executions?limit=5",
+            f"{backend.base_url}/executions?limit=5",
             headers={"Authorization": f"Bearer {backend.api_key}"},
             timeout=5,
         )
@@ -126,7 +129,7 @@ def test_ollama_chat_emits_llm_call_event(backend: Backend, configured_sdk):
         executions = r.json().get("executions", [])
         for ex in executions:
             ev = requests.get(
-                f"{backend.base_url}/v1/executions/{ex['execution_id']}/events",
+                f"{backend.base_url}/executions/{ex['execution_id']}",
                 headers={"Authorization": f"Bearer {backend.api_key}"},
                 timeout=5,
             )
@@ -192,15 +195,17 @@ def test_ollama_data_leakage_fires_on_aws_key_in_prompt(
 # ──────────────────────────────────────────────────────────────────────
 
 
-def test_ollama_only_project_gets_skip_reason_chips(
-    backend: Backend, configured_sdk,
-):
+def test_ollama_only_project_gets_skip_reason_chips(fresh_project):
     """After a successful Ollama chat call (and no commercial-
-    provider calls in this session), GET /v1/detector-status should
+    provider calls in this project), GET /v1/detector-status should
     return non-empty skip_reason for provider_incident,
     infrastructure_throttled, and cost_velocity, the three
-    architectural-N/A detectors for local runtimes."""
-    mesedi = configured_sdk
+    architectural-N/A detectors for local runtimes.
+
+    Runs in its own project: in the shared session project, other
+    tests' commercial-provider calls make it a mixed project, which
+    correctly gets no chips."""
+    backend, mesedi = fresh_project
     _patch_with_fake(mesedi, _FakeOllamaClient)
 
     @mesedi.wrap

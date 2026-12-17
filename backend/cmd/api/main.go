@@ -464,7 +464,7 @@ func main() {
 	// in-process IP rate limiter bounds abuse.
 	signupMux := http.NewServeMux()
 	handlers.RegisterPublicRoutes(signupMux)
-	signupHandler := api.CORSMiddleware()(signupMux)
+	signupHandler := api.CORSMiddleware()(api.RequestBodyLimit(api.PublicRequestBodyLimit)(signupMux))
 
 	// Founder-side admin dashboard. Two auth paths accepted by
 	// AdminAuth (see internal/api/admin.go):
@@ -475,7 +475,7 @@ func main() {
 	// dashboard at app.mesedi.ai can call cross-origin.
 	adminMux := http.NewServeMux()
 	handlers.RegisterAdminRoutes(adminMux)
-	adminHandler := api.CORSMiddleware()(api.AdminAuth(cfg.AdminToken, st)(adminMux))
+	adminHandler := api.CORSMiddleware()(api.AdminAuth(cfg.AdminToken, st)(api.RequestBodyLimit(api.SignedInRequestBodyLimit)(adminMux)))
 	logger.Info("admin endpoints configured",
 		"legacy_token", cfg.AdminToken != "",
 		"scoped_keys", true,

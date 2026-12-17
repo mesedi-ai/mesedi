@@ -43,7 +43,11 @@ func (s *SQLiteStore) CountCheckpointEventsForProject(
 	if projectID == "" {
 		return 0, nil, fmt.Errorf("projectID required")
 	}
-	var ts sql.NullTime
+	// MAX() over a TIMESTAMP column comes back as text: the result is an
+	// expression, so the driver no longer knows the column's type, and
+	// scanning text into sql.NullTime fails once any checkpoint exists.
+	// Read it as text, as sqlite_projects.go does for MAX(started_at).
+	var ts sql.NullString
 	row := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) AS cnt, MAX(ev.timestamp) AS last_at
 		FROM events ev
@@ -54,9 +58,11 @@ func (s *SQLiteStore) CountCheckpointEventsForProject(
 	if err = row.Scan(&count, &ts); err != nil {
 		return 0, nil, fmt.Errorf("count checkpoint events: %w", err)
 	}
-	if ts.Valid {
-		t := ts.Time
-		lastAt = &t
+	if ts.Valid && ts.String != "" {
+		if t := parseFlexTime(ts.String); !t.IsZero() {
+			t = t.UTC()
+			lastAt = &t
+		}
 	}
 	return count, lastAt, nil
 }

@@ -44,7 +44,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, List, Optional, Union
+from typing import Any, List, Optional, Tuple, Union
 
 import httpx
 
@@ -57,6 +57,37 @@ from mesedi.events import Event, Execution
 
 # The longest a 429's Retry-After is honoured, per attempt.
 _MAX_RETRY_AFTER_SECONDS = 30.0
+
+# The largest request body the backend accepts by default, measured
+# after decompression. A project can change its own limit with the
+# requests.body_limit_mb setting; set max_request_bytes to match a
+# lower one. Event uploads are split to stay under it.
+DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+
+def encode_event_batches(dicts: List[Any], max_request_bytes: int) -> List[Tuple[int, bytes]]:
+    """Encode events as JSON array bodies of at most max_request_bytes
+    each, in their original order, as (event count, body) pairs.
+
+    Each body is byte for byte what json.dumps of that slice of the list
+    gives with compact separators. An event too large for any body is
+    sent alone, so the backend's refusal names it rather than the SDK
+    dropping it unseen. max_request_bytes of 0 or less sends one body.
+    """
+    parts = [json.dumps(d, separators=(",", ":")).encode("utf-8") for d in dicts]
+    out: List[Tuple[int, bytes]] = []
+    current: List[bytes] = []
+    size = 2  # the brackets
+    for part in parts:
+        grow = len(part) + (1 if current else 0)  # a comma after the first
+        if current and max_request_bytes > 0 and size + grow > max_request_bytes:
+            out.append((len(current), b"[" + b",".join(current) + b"]"))
+            current, size, grow = [], 2, len(part)
+        current.append(part)
+        size += grow
+    if current:
+        out.append((len(current), b"[" + b",".join(current) + b"]"))
+    return out
 
 
 def _refusals(r: Any) -> list:
@@ -150,6 +181,7 @@ class EventShipper:
         max_payload_bytes: int = DEFAULT_MAX_PAYLOAD_BYTES,
         shutdown_timeout: float = 5.0,
         endpoint: str = "",
+        max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
         report_signer: Optional[ReportSigner] = None,
     ):
         self._http = http
@@ -176,6 +208,10 @@ class EventShipper:
         # queue. Applied at submit_event time so the queue stays
         # bounded even when a customer submits a multi-MB event.
         self._max_payload_bytes = max_payload_bytes
+        # The largest event upload, measured before compression as the
+        # backend measures it after decompression. A batch over it is
+        # sent as several uploads, in order. Zero or negative: one.
+        self._max_request_bytes = max_request_bytes
 
         self._queue: "queue.Queue[_Item]" = queue.Queue(maxsize=max_queue)
         self._stop = threading.Event()
@@ -428,14 +464,21 @@ class EventShipper:
         self._inflight = 0
 
     def _send_events(self, events: List[Event]) -> None:
-        body = [e.to_dict() for e in events]
-        self._inflight = len(events)
-        self._send_with_retry(
-            method="POST",
-            url="/events",
-            json_body=body,
-            description=f"send_events batch of {len(events)}",
-        )
+        # Split by size so a batch never passes the backend's request
+        # limit; each upload is counted on its own in stats(), as every
+        # submission is. In-flight counts every event not yet resolved.
+        uploads = encode_event_batches([e.to_dict() for e in events], self._max_request_bytes)
+        remaining = len(events)
+        for count, body in uploads:
+            self._inflight = remaining
+            self._send_with_retry(
+                method="POST",
+                url="/events",
+                json_body=None,
+                description=f"send_events batch of {count}",
+                serialized=body,
+            )
+            remaining -= count
         self._inflight = 0
 
     def _send_with_retry(
@@ -444,6 +487,7 @@ class EventShipper:
         url: str,
         json_body: Any,
         description: str,
+        serialized: Optional[bytes] = None,
     ) -> None:
         """Issue one HTTP call with up-to-3 retries on transient failure.
 
@@ -460,7 +504,9 @@ class EventShipper:
         """
         # JSON-serialize once, outside the retry loop, so retries do not
         # repeat the compression cost.
-        serialized = json.dumps(json_body, separators=(",", ":")).encode("utf-8")
+        # A caller that has already encoded the body passes it in.
+        if serialized is None:
+            serialized = json.dumps(json_body, separators=(",", ":")).encode("utf-8")
         body, extra_headers = maybe_compress(serialized)
         headers = {"Content-Type": "application/json", **extra_headers}
 

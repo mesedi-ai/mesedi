@@ -220,6 +220,11 @@ def backend() -> Iterator[Backend]:
             # auth.go's requireEmailVerified helper; never set in
             # production.
             "MESEDI_DISABLE_EMAIL_VERIFY_GATE": "1",
+            # Each fresh_project test signs up a new project, and the
+            # suite needs more than the 5 per hour one address may make.
+            # The switch exists for this suite (signup.go); never set in
+            # production.
+            "MESEDI_DISABLE_SIGNUP_RATE_LIMIT": "1",
             # Signup is open by default; no MESEDI_SIGNIN_SECRET set
             # means /signin server-to-server endpoints are disabled
             # (we don't need them).

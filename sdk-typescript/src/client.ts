@@ -51,6 +51,57 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
  */
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 export const SCHEMA_VERSION = "1";
+/**
+ * The largest request body the backend accepts by default, measured
+ * after decompression. A project can change its own limit with the
+ * requests.body_limit_mb setting; set maxRequestBytes to match a lower
+ * one. Event uploads are split to stay under it.
+ */
+export const DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Encode events as JSON array bodies of at most maxRequestBytes each,
+ * in their original order. Each body is byte for byte what
+ * JSON.stringify gives for that slice of the list. An event too large
+ * for any body is sent alone, so the backend's refusal names it rather
+ * than the SDK dropping it unseen. maxRequestBytes of 0 or less sends
+ * one body. Mirrors the Python SDK's encode_event_batches.
+ */
+export function encodeEventBatches(
+  items: readonly unknown[],
+  maxRequestBytes: number,
+): Array<{ count: number; body: Uint8Array }> {
+  const enc = new TextEncoder();
+  const out: Array<{ count: number; body: Uint8Array }> = [];
+  let current: Uint8Array[] = [];
+  let size = 2; // the brackets
+  const close = (): void => {
+    const body = new Uint8Array(size);
+    let at = 0;
+    body[at++] = 0x5b; // [
+    current.forEach((part, i) => {
+      if (i > 0) body[at++] = 0x2c; // ,
+      body.set(part, at);
+      at += part.length;
+    });
+    body[at] = 0x5d; // ]
+    out.push({ count: current.length, body });
+  };
+  for (const item of items) {
+    const part = enc.encode(JSON.stringify(item));
+    let grow = part.length + (current.length > 0 ? 1 : 0); // a comma after the first
+    if (current.length > 0 && maxRequestBytes > 0 && size + grow > maxRequestBytes) {
+      close();
+      current = [];
+      size = 2;
+      grow = part.length;
+    }
+    current.push(part);
+    size += grow;
+  }
+  if (current.length > 0) close();
+  return out;
+}
 
 /**
  * A snapshot of what happened to everything a client submitted.
@@ -103,6 +154,14 @@ export interface ConfigureOptions {
   flushIntervalMs?: number;
   /** Max items per /events POST batch. Default 100. */
   batchSize?: number;
+  /**
+   * The largest event upload in bytes, measured before compression as
+   * the backend measures it after decompression. A batch over it is
+   * sent as several uploads, in order. Default 8 MB, the backend's
+   * default limit; match it to a project that lowered its
+   * requests.body_limit_mb setting. 0 (or negative) sends one upload.
+   */
+  maxRequestBytes?: number;
   /** Max queue depth before drop-on-full kicks in. Default 10_000. */
   maxQueue?: number;
   /**
@@ -158,6 +217,7 @@ export class MesediClient {
   private readonly chainer: ReportChainer;
   private readonly flushIntervalMs: number;
   private readonly batchSize: number;
+  private readonly maxRequestBytes: number;
   private readonly maxQueue: number;
   private readonly maxPayloadBytes: number;
 
@@ -207,6 +267,7 @@ export class MesediClient {
     this.shutdownTimeoutMs = opts.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
     this.flushIntervalMs = opts.flushIntervalMs ?? 250;
     this.batchSize = opts.batchSize ?? 100;
+    this.maxRequestBytes = opts.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
     this.maxQueue = opts.maxQueue ?? 10_000;
     this.maxPayloadBytes = opts.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
     const envNoPasswords = (process.env["MESEDI_ADDRESSES_NEVER_CONTAIN_PASSWORDS"] ?? "").trim().toLowerCase();
@@ -446,9 +507,16 @@ export class MesediClient {
     const batch = this.pendingEvents.map(eventToWire);
     this.pendingEvents = [];
     this.lastFlush = Date.now();
-    this.inflightItems = batch.length;
+    // Split by size so a batch never passes the backend's request
+    // limit; each upload is counted on its own in stats(), as every
+    // submission is. In flight counts every event not yet resolved.
+    let remaining = batch.length;
     try {
-      await this.sendWithRetry("POST", "/events", batch, `send_events batch of ${batch.length}`);
+      for (const { count, body } of encodeEventBatches(batch, this.maxRequestBytes)) {
+        this.inflightItems = remaining;
+        await this.sendWithRetry("POST", "/events", null, `send_events batch of ${count}`, body);
+        remaining -= count;
+      }
     } finally {
       this.inflightItems = 0;
     }
@@ -492,10 +560,12 @@ export class MesediClient {
     path: string,
     body: unknown,
     description: string,
+    encoded?: Uint8Array,
   ): Promise<void> {
     // Serialize once, outside the retry loop, so retries do not
-    // repeat the JSON.stringify or compression cost.
-    const rawBody = new TextEncoder().encode(JSON.stringify(body));
+    // repeat the JSON.stringify or compression cost. A caller that has
+    // already encoded the body passes it in.
+    const rawBody = encoded ?? new TextEncoder().encode(JSON.stringify(body));
     const { body: finalBody, extraHeaders } = maybeCompress(rawBody);
 
     const backoffs = [100, 500, 2000];

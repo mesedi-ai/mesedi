@@ -77,6 +77,7 @@ func NewAuthChain(logger *slog.Logger, s store.Store, detector *AbuseDetector) M
 		oversizedPayloadMiddleware(detector),
 		rateLimitMiddleware(logger, detector),
 		decompressMiddleware(),
+		projectRequestBodyLimit(s, logger),
 	)
 }
 
