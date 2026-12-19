@@ -65,19 +65,29 @@ func TestTheFormsFromTheThirdAttackPassAreFound(t *testing.T) {
 // work hard: many codes, blocked fourth layers, ampersands with long runs
 // between them, open comments and tags (batch 12 attack review, third
 // pass).
+//
+// Two checks, each on the fastest of three runs so a busy machine does
+// not decide the result: 256 KB of a fragment may not take more than 20
+// times as long as 32 KB of it (linear growth is 8 times), and it may not
+// take more than 3 times as long as 256 KB of plain letters timed beside
+// it. The second check replaced a fixed 3 second ceiling, which measured
+// the machine rather than the text: on a loaded machine one fragment
+// took 3.05 seconds while scanning no slower than plain letters.
 func TestTheInjectionScanIsLinearOnHostileText(t *testing.T) {
 	fragments := []string{"&", "&amp;amp;amp;amp;", "&#x25;25", "%25252525", `\u005cu005cu005cu005c`, "<!--", "<!x ",
 		"<a b='", "&a", `\u{`, "%E2%80", "\u200b", "\u3164", "ig<b>no</b>re ", "x"}
+	timeIt := func(unit string, size int) time.Duration {
+		text := strings.Repeat(unit, size/len(unit))
+		return fastestOfThree(func() { DetectInjectionSpan(text, nil) })
+	}
 	for _, unit := range fragments {
-		timeIt := func(size int) time.Duration {
-			text := strings.Repeat(unit, size/len(unit))
-			start := time.Now()
-			DetectInjectionSpan(text, nil)
-			return time.Since(start)
+		small, large := timeIt(unit, 32<<10), timeIt(unit, 256<<10)
+		plain := timeIt("x", 256<<10)
+		if large > 50*time.Millisecond && large > 20*small {
+			t.Errorf("%q: 32 KB took %v, 256 KB took %v, more than 20 times as long", unit, small, large)
 		}
-		small, large := timeIt(32<<10), timeIt(256<<10)
-		if large > 3*time.Second || (large > 50*time.Millisecond && large > 20*small) {
-			t.Errorf("%q: 32 KB took %v, 256 KB took %v", unit, small, large)
+		if large > 50*time.Millisecond && large > 3*plain {
+			t.Errorf("%q: 256 KB took %v, more than 3 times the %v plain letters took", unit, large, plain)
 		}
 	}
 }

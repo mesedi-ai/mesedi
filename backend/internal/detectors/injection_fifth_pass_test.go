@@ -71,9 +71,7 @@ func TestCustomRulesKeepTheirMeaningUnderMarks(t *testing.T) {
 func TestBracketsCostNoMoreThanOrdinaryText(t *testing.T) {
 	timeIt := func(unit string) time.Duration {
 		text := strings.Repeat(unit, (64<<10)/len(unit))
-		start := time.Now()
-		DetectInjectionSpan(text, nil)
-		return time.Since(start)
+		return fastestOfThree(func() { DetectInjectionSpan(text, nil) })
 	}
 	base := timeIt("ab&c ")
 	for _, unit := range []string{"[", "[a](", "[a](b)", "](", "[[a]]("} {

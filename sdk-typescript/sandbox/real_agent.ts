@@ -66,7 +66,7 @@ const agentThatCrashes = wrap(
   },
 );
 
-const instantAgent = wrap({ name: "instant_agent" }, async => {
+const instantAgent = wrap({ name: "instant_agent" }, async () => {
   return "done";
 });
 

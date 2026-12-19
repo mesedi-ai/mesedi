@@ -237,6 +237,16 @@ jobs:
       - name: tsc build
         working-directory: sdk-typescript
         run: npm run build
+      # The sandbox scripts (npm run test:sandbox and test:parity) are a
+      # manual harness that the build above leaves out, so a type error
+      # there went unseen until someone ran one by hand. Two agents were
+      # written `async => {...}`, a plain function whose one argument is
+      # named async, which no longer type-checked against wrap(). Checking
+      # here keeps the harness runnable without running it, since it
+      # needs a live backend and provider keys.
+      - name: tsc sandbox type check
+        working-directory: sdk-typescript
+        run: npx tsc -p tsconfig.sandbox.json --noEmit
       - name: vitest (unit only)
         working-directory: sdk-typescript
         # *.integration.test.ts drive real Anthropic traffic and need

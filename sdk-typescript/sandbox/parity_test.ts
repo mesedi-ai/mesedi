@@ -113,7 +113,7 @@ const agentWithObservations = wrap(
 
 const agentThatFailsValidator = wrap(
   { name: "agent_that_fails_validator" },
-  async => {
+  async () => {
     const answer = ""; // intentionally empty
     validatorResult("non-empty-response", false, {
       message: "LLM returned empty content",

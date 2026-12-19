@@ -105,9 +105,7 @@ func TestPairedTagsMatchAsTheirPattern(t *testing.T) {
 func TestPairedTagsCostLittleOnRepeatedTags(t *testing.T) {
 	timeIt := func(unit string, n int) time.Duration {
 		text := strings.Repeat(unit, n/len(unit)+1)[:n]
-		start := time.Now()
-		DetectInjectionSpanPrecise(text, nil)
-		return time.Since(start)
+		return fastestOfThree(func() { DetectInjectionSpanPrecise(text, nil) })
 	}
 	base := timeIt("ab&c ", 262144)
 	for _, unit := range []string{"[INST]\u200b", "<<SYS>>\u200b", "[INST]<div>", "[INST] &amp; "} {
