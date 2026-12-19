@@ -1,7 +1,7 @@
 package store
 
 // Postgres twin of sqlite_detector_status.go. Same query semantics
-// using the jsonb-cast operator path (payload::jsonb->>'<key>')
+// using the jsonb-cast operator path (readable_jsonb(payload)->>'<key>')
 // matching the existing tool-history queries (ListSuccessfulToolReturns,
 // ListToolNamesInExecution).
 
@@ -49,9 +49,9 @@ func (s *PostgresStore) CountLLMCallsByProviderSince(
 		return nil, fmt.Errorf("projectID required")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT COALESCE(ev.payload::jsonb->>'provider', '') AS provider,
+		SELECT COALESCE(readable_jsonb(ev.payload)->>'provider', '') AS provider,
 		       COUNT(*) AS cnt
-		FROM events ev
+		FROM readable_events ev
 		JOIN executions ex ON ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND ev.event_type = 'llm_call'
@@ -89,14 +89,14 @@ func (s *PostgresStore) ListToolCallCountsForProject(
 		return nil, fmt.Errorf("projectID required")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (ev.payload::jsonb->>'tool_name') AS tool_name,
+		SELECT (readable_jsonb(ev.payload)->>'tool_name') AS tool_name,
 		       COUNT(*) AS call_count
 		FROM tool_events ev
 		JOIN executions ex ON ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
-		  AND COALESCE(ev.payload::jsonb->>'status', 'ok') != 'failed'
-		  AND (ev.payload::jsonb->>'tool_name') IS NOT NULL
-		GROUP BY (ev.payload::jsonb->>'tool_name')
+		  AND COALESCE(readable_jsonb(ev.payload)->>'status', 'ok') != 'failed'
+		  AND (readable_jsonb(ev.payload)->>'tool_name') IS NOT NULL
+		GROUP BY (readable_jsonb(ev.payload)->>'tool_name')
 		ORDER BY call_count DESC, tool_name ASC
 	`, projectID)
 	if err != nil {

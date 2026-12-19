@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -10,12 +11,12 @@ import (
 func (s *PostgresStore) ListLLMCallCostsInRange(ctx context.Context, projectID string, from, to time.Time) ([]LLMCallCost, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT e.timestamp,
-		       COALESCE(e.payload::jsonb->>'model', ''),
-		       COALESCE(e.payload::jsonb->>'provider', ''),
-		       COALESCE((e.payload::jsonb->>'input_tokens')::double precision, 0),
-		       COALESCE((e.payload::jsonb->>'output_tokens')::double precision, 0),
-		       COALESCE((e.payload::jsonb->>'estimated_cost_usd')::double precision, 0)
-		FROM events e
+		       COALESCE(readable_jsonb(e.payload)->>'model', ''),
+		       COALESCE(readable_jsonb(e.payload)->>'provider', ''),
+		       readable_jsonb(e.payload)->>'input_tokens',
+		       readable_jsonb(e.payload)->>'output_tokens',
+		       readable_jsonb(e.payload)->>'estimated_cost_usd'
+		FROM readable_events e
 		JOIN executions x ON x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
@@ -29,13 +30,16 @@ func (s *PostgresStore) ListLLMCallCostsInRange(ctx context.Context, projectID s
 	var out []LLMCallCost
 	for rows.Next() {
 		var c LLMCallCost
-		var in, outTok, est float64
+		// Numbers are read as text and converted here, so a value no
+		// number type holds never fails the report (capped_totals.go).
+		var in, outTok, est sql.NullString
 		if err := rows.Scan(&c.At, &c.Model, &c.Provider, &in, &outTok, &est); err != nil {
 			return nil, fmt.Errorf("scan llm call cost: %w", err)
 		}
 		// UTC, as SQLite returns it: the report buckets calls by UTC day.
 		c.At = c.At.UTC()
-		c.InputTokens, c.OutputTokens, c.EstimatedCostUSD = int(in), int(outTok), est
+		c.InputTokens, c.OutputTokens = tokenCount(eventNumber(in.String)), tokenCount(eventNumber(outTok.String))
+		c.EstimatedCostUSD = eventNumber(est.String)
 		out = append(out, c)
 	}
 	return out, rows.Err()

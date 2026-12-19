@@ -239,7 +239,7 @@ func scanForensicExecutionRows(rows *sql.Rows) ([]*events.Execution, error) {
 			e.TotalTokensOut = int(tokensOut.Int64)
 		}
 		if costUSD.Valid {
-			e.EstimatedCostUSD = costUSD.Float64
+			e.EstimatedCostUSD = finiteNumber(costUSD.Float64)
 		}
 		if inputSummary.Valid {
 			e.InputSummary = inputSummary.String

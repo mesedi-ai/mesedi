@@ -160,17 +160,22 @@ func buildResolveAuditMetadata(group *store.FailureGroup, reason string) map[str
 // parseResolveBody best-effort decodes the optional JSON body of a
 // resolve / unresolve action into a normalized reason string. A
 // missing, empty, or malformed body all return "", the action
-// proceeds without a reason rather than failing on a bad body.
-func parseResolveBody(r *http.Request) string {
+// proceeds without a reason rather than failing on a bad body. Text
+// the store cannot keep is the one exception: the action is refused
+// with 400, as every other body holding it is.
+func parseResolveBody(r *http.Request) (string, error) {
 	if r.Body == nil {
-		return ""
+		return "", nil
 	}
 	defer r.Body.Close()
 	var body resolveActionRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		return ""
+		if errors.Is(err, errNULText) {
+			return "", err
+		}
+		return "", nil
 	}
-	return normalizeResolveReason(body.Reason)
+	return normalizeResolveReason(body.Reason), nil
 }
 
 // HandleResolveFailureGroup marks a failure_group as resolved
@@ -191,7 +196,11 @@ func (h *Handlers) HandleResolveFailureGroup(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	actorUserID := userIDFromContextOrEmpty(r)
-	reason := parseResolveBody(r)
+	reason, err := parseResolveBody(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Look up the group BEFORE the resolve so the audit metadata
 	// can carry failure_class + signature. We tenant-check here too;
@@ -251,7 +260,11 @@ func (h *Handlers) HandleUnresolveFailureGroup(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusUnauthorized, "no project context")
 		return
 	}
-	reason := parseResolveBody(r)
+	reason, err := parseResolveBody(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Same pre-lookup as resolve so audit metadata has context.
 	group, err := h.Store.GetFailureGroup(r.Context(), groupID)

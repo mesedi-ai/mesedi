@@ -67,8 +67,8 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from typing import Any, Dict, List, Optional, Tuple, Type
+from ._ids import new_event_id
 
 from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
@@ -378,7 +378,7 @@ def _patch_chat_completions(cls: Type[Any]) -> None:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -498,7 +498,7 @@ def _patch_responses(cls: Type[Any]) -> None:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -614,7 +614,7 @@ def _patch_async_chat_completions(cls: Type[Any]) -> None:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -720,7 +720,7 @@ def _patch_async_responses(cls: Type[Any]) -> None:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 

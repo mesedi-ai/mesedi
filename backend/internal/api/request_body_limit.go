@@ -21,6 +21,9 @@ import (
 //     key: 1 MB, fixed.
 //   - The founder admin routes: 8 MB, fixed.
 //
+// The same middleware applies the optional upload speed floor; see
+// upload_speed_floor.go.
+//
 // A body over the limit is refused with 413 and a message naming the
 // limit, before any handler sees it. Both SDKs split their uploads to
 // stay under the default, so a large batch still arrives in full.
@@ -58,19 +61,24 @@ func init() {
 	})
 }
 
-// RequestBodyLimit refuses a body over a fixed number of bytes. Used for
-// the routes that have no project to read a setting from.
-func RequestBodyLimit(limit int64) Middleware {
-	return bodyLimitMiddleware(func(*http.Request) int64 { return limit })
+// RequestBodyLimit refuses a body over a fixed number of bytes, and one
+// slower than the operator's upload speed floor when one is set. Used
+// for the routes that have no project to read a setting from.
+func RequestBodyLimit(limit int64, logger *slog.Logger) Middleware {
+	return chain(
+		uploadFloorMiddleware(func(*http.Request) int64 { return serverUploadFloor.Load() }),
+		bodyLimitMiddleware(func(*http.Request) int64 { return limit }, logger),
+	)
 }
 
-// projectRequestBodyLimit reads the calling project's limit. It runs
-// inside the signed-in chain, after authentication and decompression.
+// projectRequestBodyLimit reads the calling project's size limit. It
+// runs inside the signed-in chain, after authentication, the upload
+// speed floor and decompression.
 func projectRequestBodyLimit(st store.Store, logger *slog.Logger) Middleware {
 	return bodyLimitMiddleware(func(r *http.Request) int64 {
 		projectID, _ := ProjectIDFromContext(r.Context())
 		return projectBodyLimitBytes(r.Context(), st, logger, projectID)
-	})
+	}, logger)
 }
 
 // projectBodyLimitBytes returns the project's limit in bytes, 0 when
@@ -112,11 +120,15 @@ func projectBodyLimitBytes(ctx context.Context, st store.Store, logger *slog.Log
 }
 
 // bodyLimitMiddleware reads the body up to one byte past the limit. Over
-// the limit: 413. At or under: the handler gets the same bytes, and a
-// read error (a corrupt compressed stream, say) reaches the handler
-// after them exactly as it did before, so its own message is unchanged.
-// A limit of 0 or less passes the body through untouched.
-func bodyLimitMiddleware(limitFor func(*http.Request) int64) Middleware {
+// the limit: 413. Slower than the upload speed floor, when one applies
+// (uploadFloorMiddleware runs first): 408. Otherwise the handler gets
+// the same bytes, and a read error (a corrupt compressed stream, say)
+// reaches the handler after them exactly as it did before, so its own
+// message is unchanged. With no limit (0 or less) and no floor the body
+// passes through untouched; with a floor and no limit it is read whole
+// here, as the handler would have read it, so a slow body still gets
+// the 408 and its message.
+func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
@@ -124,16 +136,36 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64) Middleware {
 				return
 			}
 			limit := limitFor(r)
-			if limit <= 0 {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if r.ContentLength > limit {
+			if limit > 0 && r.ContentLength > limit {
 				writeBodyTooLarge(w, limit)
 				return
 			}
-			buf, readErr := io.ReadAll(io.LimitReader(r.Body, limit+1))
-			if int64(len(buf)) > limit {
+			slow := floorReaderFrom(r.Context())
+			if limit <= 0 && slow == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			var src io.Reader = r.Body
+			if limit > 0 {
+				src = io.LimitReader(src, limit+1)
+			}
+			buf, readErr := io.ReadAll(src)
+			if slow != nil {
+				slow.done()
+				if slow.tooSlow {
+					if logger != nil {
+						logger.Warn("request body slower than the upload speed floor",
+							"path", r.URL.Path, "floor_kb_per_s", slow.perSec/1024, "bytes_read", slow.got)
+					}
+					writeUploadTooSlow(w, slow.perSec)
+					return
+				}
+				if slow.unusable && logger != nil {
+					logger.Warn("upload speed floor could not set a read deadline; only a slow trickle is caught",
+						"path", r.URL.Path)
+				}
+			}
+			if limit > 0 && int64(len(buf)) > limit {
 				writeBodyTooLarge(w, limit)
 				return
 			}

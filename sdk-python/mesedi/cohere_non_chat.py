@@ -11,8 +11,8 @@ here back, so nothing that imported them from there changes.
 from __future__ import annotations
 
 import time
-import uuid
 from typing import Any, Dict, Type
+from ._ids import new_event_id
 
 from mesedi._context import current_execution_context
 from mesedi.errors import (
@@ -96,7 +96,7 @@ def _patch_embed_sync(cls: Type[Any]) -> None:
 
         client = _get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -174,7 +174,7 @@ def _patch_embed_async(cls: Type[Any]) -> None:
 
         client = _get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -289,7 +289,7 @@ def _patch_rerank_sync(cls: Type[Any]) -> None:
 
         client = _get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -363,7 +363,7 @@ def _patch_rerank_async(cls: Type[Any]) -> None:
 
         client = _get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 

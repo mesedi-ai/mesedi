@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -71,15 +72,25 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var body struct {
-		Name string `json:"name,omitempty"`
-		Role string `json:"role,omitempty"`
+	var sent struct {
+		Name sentText `json:"name,omitempty"`
+		Role sentText `json:"role,omitempty"`
 	}
-	// Empty body is fine, both fields are optional. Skip the strict-
-	// decode path here because the shape is intentionally permissive.
-	if r.ContentLength > 0 {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+	// Empty body is fine, both fields are optional, and unknown fields
+	// are allowed, as is a name that is not text (it is left empty). A
+	// body that cannot be read, or a role that is not text, is refused:
+	// carrying on would mint a key with the caller's own role, not the
+	// one asked for. Each field keeps its last text value, whatever its
+	// capitals or order, as the released server kept it.
+	if err := json.NewDecoder(r.Body).Decode(&sent); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
 	}
+	if sent.Role.notText && !sent.Role.isText {
+		writeError(w, http.StatusBadRequest, "role must be one of: admin, write, read (or omit to inherit caller's role)")
+		return
+	}
+	body := struct{ Name, Role string }{sent.Name.text, sent.Role.text}
 	body.Name = h.cleanTypedText(r, authProjectID, "api_key_name", body.Name)
 
 	// Normalize + validate role. Case-insensitive so a customer
@@ -250,4 +261,26 @@ func (h *Handlers) HandleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		"ok":     true,
 		"key_id": keyID,
 	})
+}
+
+// sentText reads a field as the decoder reads a text field: the last
+// text value is kept and null changes nothing. It also notes a value
+// that is not text, which the decoder would report as an error.
+type sentText struct {
+	text            string
+	isText, notText bool
+}
+
+// UnmarshalJSON keeps a text value and notes any other.
+func (f *sentText) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var s string
+	if json.Unmarshal(b, &s) != nil {
+		f.notText = true
+		return nil
+	}
+	f.text, f.isText = s, true
+	return nil
 }

@@ -85,17 +85,17 @@ func (s *PostgresStore) ListHandoffsWithChildStatus(
 ) ([]HandoffWithChildStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			(e.payload::jsonb->>'from_agent')         AS from_agent,
-			(e.payload::jsonb->>'to_agent')           AS to_agent,
-			(e.payload::jsonb->>'handoff_kind')       AS handoff_kind,
-			(e.payload::jsonb->>'child_execution_id') AS child_execution_id,
+			(readable_jsonb(e.payload)->>'from_agent')         AS from_agent,
+			(readable_jsonb(e.payload)->>'to_agent')           AS to_agent,
+			(readable_jsonb(e.payload)->>'handoff_kind')       AS handoff_kind,
+			(readable_jsonb(e.payload)->>'child_execution_id') AS child_execution_id,
 			e.timestamp                               AS handoff_emitted_at,
 			c.execution_id                            AS child_id_found,
 			c.status                                  AS child_status,
 			c.ended_at                                AS child_ended_at
-		FROM events e
+		FROM readable_events e
 		LEFT JOIN executions c
-		  ON c.execution_id = (e.payload::jsonb->>'child_execution_id')
+		  ON c.execution_id = (readable_jsonb(e.payload)->>'child_execution_id')
 		 AND c.project_id   = $1
 		WHERE e.execution_id = $2
 		  AND e.event_type   = 'agent_handoff'
@@ -163,14 +163,14 @@ func (s *PostgresStore) ListHandoffEdgesInTopology(
 			SELECT e.execution_id, s.depth + 1
 			FROM executions e
 			JOIN subtree s ON e.parent_execution_id = s.execution_id
-			WHERE e.project_id = $3 AND s.depth < $4
+			WHERE e.project_id = $3 AND s.depth < $4 AND e.execution_id <> $1
 		)
 		SELECT
 			e.execution_id,
-			(e.payload::jsonb->>'from_agent') AS from_agent,
-			(e.payload::jsonb->>'to_agent')   AS to_agent,
+			(readable_jsonb(e.payload)->>'from_agent') AS from_agent,
+			(readable_jsonb(e.payload)->>'to_agent')   AS to_agent,
 			e.timestamp                       AS emitted_at
-		FROM events e
+		FROM readable_events e
 		JOIN subtree s ON s.execution_id = e.execution_id
 		WHERE e.event_type = 'agent_handoff'
 		ORDER BY e.timestamp ASC
@@ -212,11 +212,11 @@ func (s *PostgresStore) CountDistinctTenantsWithProviderError(
 		FROM (
 			SELECT DISTINCT x.execution_id, x.tenant_id
 			FROM executions x
-			JOIN events ev ON ev.execution_id = x.execution_id
+			JOIN readable_events ev ON ev.execution_id = x.execution_id
 			WHERE x.project_id = $1
 			  AND ev.event_type = 'llm_call'
-			  AND (ev.payload::jsonb->>'provider')    = $2
-			  AND (ev.payload::jsonb->>'error_class') = $3
+			  AND (readable_jsonb(ev.payload)->>'provider')    = $2
+			  AND (readable_jsonb(ev.payload)->>'error_class') = $3
 			  AND x.started_at >= $4
 		) AS x
 	`, projectID, provider, errorClass, since).Scan(&n)
@@ -263,15 +263,15 @@ func (s *PostgresStore) CountHITLOutcomesInWindow(
 		SELECT
 			COUNT(DISTINCT x.execution_id),
 			COUNT(DISTINCT CASE
-				WHEN (ev.payload::jsonb->>'response_kind') = 'rejected'
+				WHEN (readable_jsonb(ev.payload)->>'response_kind') = 'rejected'
 				THEN x.execution_id
 			END),
 			COUNT(DISTINCT CASE
-				WHEN (ev.payload::jsonb->>'response_kind') = 'edited'
+				WHEN (readable_jsonb(ev.payload)->>'response_kind') = 'edited'
 				THEN x.execution_id
 			END)
 		FROM executions x
-		JOIN events ev ON ev.execution_id = x.execution_id
+		JOIN readable_events ev ON ev.execution_id = x.execution_id
 		WHERE x.project_id   = $1
 		  AND ev.event_type  = 'human_intervention'
 		  AND x.started_at  >= $2
@@ -290,7 +290,17 @@ func (s *PostgresStore) CountHITLOutcomesInWindow(
 // the same name. Uses standard SQL:1999 recursive CTE syntax which
 // Postgres supports natively (no quirks vs SQLite for the two-CTE
 // shape we're using here).
-func (s *PostgresStore) GetExecutionTopology(
+func (s *PostgresStore) GetExecutionTopology(ctx context.Context, projectID, executionID string, maxDepth int) ([]TopologyNode, error) {
+	rows, err := s.executionTopologyRows(ctx, projectID, executionID, maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	return oneNodePerRun(rows), nil
+}
+
+// executionTopologyRows is the walk itself, every row as the query
+// returns it.
+func (s *PostgresStore) executionTopologyRows(
 	ctx context.Context,
 	projectID, executionID string,
 	maxDepth int,
@@ -298,33 +308,7 @@ func (s *PostgresStore) GetExecutionTopology(
 	if maxDepth <= 0 {
 		maxDepth = 8
 	}
-	query := `
-		WITH RECURSIVE
-		ancestors(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
-			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
-			FROM executions
-			WHERE execution_id = $1 AND project_id = $2
-			UNION ALL
-			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, a.depth - 1
-			FROM executions e
-			JOIN ancestors a ON e.execution_id = a.parent_execution_id
-			WHERE e.project_id = $3 AND a.depth > $4
-		),
-		descendants(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
-			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
-			FROM executions
-			WHERE execution_id = $5 AND project_id = $6
-			UNION ALL
-			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, d.depth + 1
-			FROM executions e
-			JOIN descendants d ON e.parent_execution_id = d.execution_id
-			WHERE e.project_id = $7 AND d.depth < $8
-		)
-		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM ancestors
-		UNION
-		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM descendants
-		ORDER BY depth ASC, started_at ASC
-	`
+	query := pgTopologyQuery
 	// $4 is the depth floor for the ancestors CTE (negative); $8 is
 	// the depth ceiling for the descendants CTE (positive). We
 	// precompute the negation in Go so Postgres can resolve the
@@ -377,17 +361,20 @@ func (s *PostgresStore) GetExecutionTopology(
 		}
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *PostgresStore) ListModelsForExecution(ctx context.Context, executionID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT (payload::jsonb->>'model') AS model
-		FROM events
+		SELECT DISTINCT (readable_jsonb(payload)->>'model') AS model
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'llm_call'
-		  AND (payload::jsonb->>'model') IS NOT NULL
-		  AND (payload::jsonb->>'model') != ''
+		  AND (readable_jsonb(payload)->>'model') IS NOT NULL
+		  AND (readable_jsonb(payload)->>'model') != ''
 		ORDER BY model ASC
 	`, executionID)
 	if err != nil {
@@ -410,15 +397,15 @@ func (s *PostgresStore) ListModelsForExecution(ctx context.Context, executionID 
 
 func (s *PostgresStore) ListModelsForProjectSince(ctx context.Context, projectID string, cutoff time.Time, excludeExecutionID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT (e.payload::jsonb->>'model') AS model
-		FROM events e
+		SELECT DISTINCT (readable_jsonb(e.payload)->>'model') AS model
+		FROM readable_events e
 		JOIN executions x ON x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= $2
 		  AND e.execution_id != $3
-		  AND (e.payload::jsonb->>'model') IS NOT NULL
-		  AND (e.payload::jsonb->>'model') != ''
+		  AND (readable_jsonb(e.payload)->>'model') IS NOT NULL
+		  AND (readable_jsonb(e.payload)->>'model') != ''
 		ORDER BY model ASC
 	`, projectID, cutoff.UTC(), excludeExecutionID)
 	if err != nil {
@@ -441,12 +428,12 @@ func (s *PostgresStore) ListModelsForProjectSince(ctx context.Context, projectID
 
 func (s *PostgresStore) ListLLMUserMessagesForExecution(ctx context.Context, executionID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (payload::jsonb->>'user_message') AS user_message
-		FROM events
+		SELECT (readable_jsonb(payload)->>'user_message') AS user_message
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'llm_call'
-		  AND (payload::jsonb->>'user_message') IS NOT NULL
-		  AND (payload::jsonb->>'user_message') != ''
+		  AND (readable_jsonb(payload)->>'user_message') IS NOT NULL
+		  AND (readable_jsonb(payload)->>'user_message') != ''
 		ORDER BY sequence ASC
 	`, executionID)
 	if err != nil {
@@ -469,15 +456,15 @@ func (s *PostgresStore) ListLLMUserMessagesForExecution(ctx context.Context, exe
 
 func (s *PostgresStore) ListLLMUserMessagesForProjectSince(ctx context.Context, projectID string, cutoff time.Time, excludeExecutionID string, limit int) ([]string, error) {
 	query := `
-		SELECT (e.payload::jsonb->>'user_message') AS user_message
-		FROM events e
+		SELECT (readable_jsonb(e.payload)->>'user_message') AS user_message
+		FROM readable_events e
 		JOIN executions x ON x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= $2
 		  AND e.execution_id != $3
-		  AND (e.payload::jsonb->>'user_message') IS NOT NULL
-		  AND (e.payload::jsonb->>'user_message') != ''
+		  AND (readable_jsonb(e.payload)->>'user_message') IS NOT NULL
+		  AND (readable_jsonb(e.payload)->>'user_message') != ''
 		ORDER BY e.timestamp DESC
 	`
 	args := []any{projectID, cutoff.UTC(), excludeExecutionID}
@@ -504,3 +491,41 @@ func (s *PostgresStore) ListLLMUserMessagesForProjectSince(ctx context.Context, 
 	}
 	return out, rows.Err()
 }
+
+// pgTopologyQuery walks a run's ancestors and descendants. The walk down
+// looks each run's children up through the parent link's index
+// (migration 071), never reading all of the project's runs per level.
+const pgTopologyQuery = `
+		WITH RECURSIVE
+		ancestors(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
+			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
+			FROM executions
+			WHERE execution_id = $1 AND project_id = $2
+			UNION ALL
+			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, a.depth - 1
+			FROM executions e
+			JOIN ancestors a ON e.execution_id = a.parent_execution_id
+			WHERE e.project_id = $3 AND a.depth > $4
+		),
+		descendants(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
+			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
+			FROM executions
+			WHERE execution_id = $5 AND project_id = $6
+			UNION ALL
+			-- One index lookup per run reached (LATERAL), never a pass
+			-- over all of the project's runs per level.
+			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, d.depth + 1
+			FROM descendants d
+			CROSS JOIN LATERAL (
+				SELECT c.execution_id, c.parent_execution_id, c.status, c.started_at, c.ended_at, c.duration_ms, c.sdk_language, c.failure_group_id
+				FROM executions c
+				WHERE c.parent_execution_id = d.execution_id AND c.project_id = $7 AND c.execution_id <> $5
+				OFFSET 0 -- keeps the planner from turning the lookup back into a join
+			) e
+			WHERE d.depth < $8
+		)
+		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM ancestors
+		UNION
+		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM descendants
+		ORDER BY depth ASC, started_at ASC
+	`

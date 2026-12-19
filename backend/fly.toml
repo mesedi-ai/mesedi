@@ -30,6 +30,10 @@ primary_region = "iad"
   # Public origin of the React dashboard. Used to build deep-link
   # URLs in webhook payloads and Discord/Slack embeds.
   MESEDI_DASHBOARD_URL = "https://app.mesedi.ai"
+  # Mesedi Cloud refuses a request body that arrives slower than 16 KB
+  # per second after 10 seconds of grace (upload_speed_floor.go). Off
+  # by default elsewhere; a project can set a stricter floor.
+  MESEDI_MIN_UPLOAD_KB_PER_SEC = "16"
 
 # Persistent volume for SQLite database + WAL/SHM files. 1GB is
 # generous for v0.1 telemetry volume, at ~1KB per event, that's

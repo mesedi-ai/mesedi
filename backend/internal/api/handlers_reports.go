@@ -264,11 +264,11 @@ func writeOrgRollup(
 			pr.Last24hExecutions = last24hExec
 		}
 
-		totalMTDCost += pr.MTDCostUSD
+		totalMTDCost = cappedSum(totalMTDCost, pr.MTDCostUSD)
 		totalMTDExec += pr.MTDExecutions
-		totalPriorCost += pr.PriorMonthCostUSD
+		totalPriorCost = cappedSum(totalPriorCost, pr.PriorMonthCostUSD)
 		totalPriorExec += pr.PriorMonthExecutions
-		total24hCost += pr.Last24hCostUSD
+		total24hCost = cappedSum(total24hCost, pr.Last24hCostUSD)
 		total24hExec += pr.Last24hExecutions
 
 		rollups = append(rollups, pr)

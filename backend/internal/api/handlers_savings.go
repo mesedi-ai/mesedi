@@ -398,5 +398,11 @@ func subscriptionCostFor(tier string) float64 {
 // round2 rounds to two decimal places so the response is friendly
 // to UI rendering without forcing the frontend to format-string.
 func round2(v float64) float64 {
-	return math.Round(v*100) / 100
+	// An amount too large to round is returned as it is, stopped at the
+	// largest value: multiplying it by 100 would make it an infinity.
+	v = finiteUSD(v)
+	if r := math.Round(v*100) / 100; !math.IsInf(r, 0) {
+		return r
+	}
+	return v
 }

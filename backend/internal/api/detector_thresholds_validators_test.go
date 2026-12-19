@@ -77,6 +77,11 @@ func Test_DetectorThresholds_RegistryHasExpectedDetectors(t *testing.T) {
 		// The request body limit, 8 MB by default, raisable or off
 		// per project (owner decision of 17 December 2026).
 		"requests:body_limit_mb",
+		// The upload speed floor, off by default, and the scan lanes,
+		// one per project by default (owner decisions of 18 December
+		// 2026).
+		"requests:min_upload_kb_per_s",
+		"requests:scan_lanes",
 	}
 	for _, key := range want {
 		if _, ok := detectorThresholdRegistry[key]; !ok {

@@ -76,8 +76,10 @@ func NewAuthChain(logger *slog.Logger, s store.Store, detector *AbuseDetector) M
 		schemaVersionMiddleware(),
 		oversizedPayloadMiddleware(detector),
 		rateLimitMiddleware(logger, detector),
+		projectUploadFloor(s, logger),
 		decompressMiddleware(),
 		projectRequestBodyLimit(s, logger),
+		NULTextGuard(s),
 	)
 }
 
@@ -357,6 +359,11 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	}
 	return s.ResponseWriter.Write(b)
 }
+
+// Unwrap lets http.ResponseController reach the connection beneath, so
+// the upload speed floor can set a read deadline through this wrapper
+// (TestEveryResponseWriterWrapperUnwraps).
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // Flush forwards to the underlying writer's Flush implementation so
 // SSE handlers (which call w.(http.Flusher).Flush() after each frame

@@ -115,7 +115,7 @@ func (h *Handlers) applyDLPToBatch(
 	ctx context.Context,
 	projectID string,
 	batch []events.Event,
-) (newBatch []events.Event, customMatchedPatternIDs []string) {
+) (newBatch []events.Event, customMatched []patternMatch) {
 	if h.DLPScanner == nil || len(batch) == 0 {
 		return batch, nil
 	}
@@ -134,10 +134,15 @@ func (h *Handlers) applyDLPToBatch(
 	// match_count once per match. De-dup'd at the caller to avoid
 	// over-counting when the same custom pattern fires in multiple
 	// events of the same batch.
-	var matched []string
+	var matched []patternMatch
 
 	out := make([]events.Event, 0, len(batch))
 	for i := range batch {
+		if ctx.Err() != nil {
+			// The sender has gone; the caller saves nothing (see
+			// HandleIngestEvents), so stop and free the scan lane.
+			return out, matched
+		}
 		evt := batch[i]
 		if len(evt.Payload) == 0 {
 			out = append(out, evt)
@@ -154,7 +159,9 @@ func (h *Handlers) applyDLPToBatch(
 			continue
 		}
 		allHits := c.hits
-		matched = append(matched, c.matched...)
+		for _, pid := range c.matched {
+			matched = append(matched, patternMatch{EventID: evt.EventID, PatternID: pid})
+		}
 		if mutated {
 			evt.Payload = cleaned
 		}
@@ -411,12 +418,12 @@ func buildDLPScanResult(parent dlpScanParent, hits []dlp.Hit, highest dlp.Severi
 	}, nil
 }
 
-// newDLPEventID generates a per-event identifier for sibling events.
-// Format mirrors what the SDKs use ("evt-" + 12 hex chars) so
-// downstream lookups by event_id stay consistent across SDK-emitted
-// and server-emitted events.
+// newDLPEventID generates the id of a finding Mesedi writes. It is 16
+// random bytes, so no client can guess it and take it first; a finding
+// is saved only with its own event (store.SentInfo.ParentOf), so a
+// resent event never gets a second one. Format: "evt-" + 32 hex chars.
 func newDLPEventID() string {
-	var b [6]byte
+	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// rand.Read is overwhelmingly unlikely to fail; on the
 		// off-chance, fall back to a fixed prefix + nanosecond

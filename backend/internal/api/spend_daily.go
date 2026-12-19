@@ -14,6 +14,7 @@ package api
 // compute.
 
 import (
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -82,8 +83,8 @@ func (h *Handlers) HandleSpendDaily(w http.ResponseWriter, r *http.Request) {
 		usd, _ := llmCallCost(llmCostFields{Model: c.Model, InputTokens: c.InputTokens,
 			OutputTokens: c.OutputTokens, EstimatedCostUSD: c.EstimatedCostUSD}, overrides)
 		prov := callProvider(c.Provider, c.Model)
-		day.Providers[prov] += usd
-		day.TotalUSD += usd
+		day.Providers[prov] = cappedSum(day.Providers[prov], usd)
+		day.TotalUSD = cappedSum(day.TotalUSD, usd)
 		day.Calls++
 	}
 	out := make([]*spendDay, 0, days)
@@ -121,4 +122,21 @@ func callProvider(provider, model string) string {
 		return "cohere"
 	}
 	return "unknown"
+}
+
+// cappedSum adds two costs, stopping at the largest float64 either way:
+// a reply cannot carry an infinity, and a client's costs are not bounded
+// (store/capped_totals.go).
+func cappedSum(a, b float64) float64 {
+	return finiteUSD(a + b)
+}
+
+// finiteUSD stops an amount worked out from a client's costs at the
+// largest float64 either way and reads "not a number" as 0. JSON cannot
+// carry an infinity, so one left in a reply fails the whole reply.
+func finiteUSD(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return math.Max(-math.MaxFloat64, math.Min(math.MaxFloat64, v))
 }

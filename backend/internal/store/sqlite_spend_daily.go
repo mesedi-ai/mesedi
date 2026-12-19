@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 )
@@ -13,9 +12,9 @@ func (s *SQLiteStore) ListLLMCallCostsInRange(ctx context.Context, projectID str
 		SELECT e.timestamp,
 		       COALESCE(json_extract(e.payload, '$.model'), ''),
 		       COALESCE(json_extract(e.payload, '$.provider'), ''),
-		       COALESCE(json_extract(e.payload, '$.input_tokens'), 0),
-		       COALESCE(json_extract(e.payload, '$.output_tokens'), 0),
-		       COALESCE(json_extract(e.payload, '$.estimated_cost_usd'), 0)
+		       json_extract(e.payload, '$.input_tokens'),
+		       json_extract(e.payload, '$.output_tokens'),
+		       json_extract(e.payload, '$.estimated_cost_usd')
 		FROM events e
 		JOIN executions x ON x.execution_id = e.execution_id
 		WHERE x.project_id = ?
@@ -31,13 +30,16 @@ func (s *SQLiteStore) ListLLMCallCostsInRange(ctx context.Context, projectID str
 	for rows.Next() {
 		var c LLMCallCost
 		var ts string
-		var in, outTok sql.NullFloat64
-		var est sql.NullFloat64
+		// Numbers are converted here, whatever type the content gave
+		// them, so a value no number type holds never fails the report
+		// (capped_totals.go).
+		var in, outTok, est any // any: SQLite returns a number in content as an integer, a real or text
 		if err := rows.Scan(&ts, &c.Model, &c.Provider, &in, &outTok, &est); err != nil {
 			return nil, fmt.Errorf("scan llm call cost: %w", err)
 		}
 		c.At, _ = time.Parse(time.RFC3339, ts)
-		c.InputTokens, c.OutputTokens, c.EstimatedCostUSD = int(in.Float64), int(outTok.Float64), est.Float64
+		c.InputTokens, c.OutputTokens = tokenCount(eventNumber(in)), tokenCount(eventNumber(outTok))
+		c.EstimatedCostUSD = eventNumber(est)
 		out = append(out, c)
 	}
 	return out, rows.Err()

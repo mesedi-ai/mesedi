@@ -44,6 +44,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -906,5 +907,53 @@ func Test_HandleDowngradeToHobby_WithExtraMembers_Returns409(t *testing.T) {
 	}
 	if s.captured != nil {
 		t.Errorf("blocked downgrade should not write an audit row, got %+v", s.captured)
+	}
+}
+
+// A key name sent as something other than text is left empty and the
+// role asked for is kept, as the released server did; a role sent as
+// something other than text, or a body that cannot be read, is refused
+// rather than minting a key with the caller's own role.
+func TestAKeyIsMintedOnlyWithTheRoleAskedFor(t *testing.T) {
+	for _, c := range []struct {
+		body any
+		code int
+		role string
+	}{
+		{map[string]any{"name": 5, "role": "read"}, http.StatusOK, `"role":"read"`},
+		{map[string]any{"NAME": 5, "role": "read"}, http.StatusOK, `"role":"read"`},
+		{map[string]any{"Name": []any{}, "ROLE": "write"}, http.StatusOK, `"role":"write"`},
+		{map[string]any{"name": "n", "role": 5}, http.StatusBadRequest, ""},
+		{json.RawMessage(`{"name":5,"role":5}`), http.StatusBadRequest, ""},
+		{json.RawMessage(`{"name":true,"role":["admin"]}`), http.StatusBadRequest, ""},
+		{json.RawMessage(`{"role":"read","role":null}`), http.StatusOK, `"role":"read"`},
+		{json.RawMessage(`{"role":"read","role":5}`), http.StatusOK, `"role":"read"`},
+		{json.RawMessage(`{"role":5,"rOLE":"write"}`), http.StatusOK, `"role":"write"`},
+		{json.RawMessage(`{"name":"a","name":5,"role":"read"}`), http.StatusOK, `"name":"a"`},
+		{json.RawMessage(`{"role":"admin","Role":"read"}`), http.StatusOK, `"role":"read"`},
+		{[]any{}, http.StatusBadRequest, ""},
+		{"read", http.StatusBadRequest, ""},
+	} {
+		s := &auditCaptureStubStore{project: &store.Project{ProjectID: "proj-role", OwnerEmail: "o@example.com", OwnerUserID: "user-1"}}
+		h := newCaptureHandlers(s)
+		w := httptest.NewRecorder()
+		h.HandleCreateAPIKey(w, newJSONRequest(t, http.MethodPost, "/api-keys", "proj-role", "a@example.com", c.body))
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.role) {
+			t.Fatalf("%v: %d %s", c.body, w.Code, w.Body.String())
+		}
+	}
+}
+
+// sentText keeps the last text value, leaves it on null, and notes a
+// value that is not text, as the decoder treats a text field.
+func TestSentTextUnmarshalJSONReadsAsTheDecoderDoes(t *testing.T) {
+	var f sentText
+	for _, v := range []string{`"a"`, `null`, `5`, `"b"`, `null`} {
+		if err := f.UnmarshalJSON([]byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.text != "b" || !f.isText || !f.notText {
+		t.Fatalf("%+v", f)
 	}
 }

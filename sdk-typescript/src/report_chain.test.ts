@@ -210,6 +210,89 @@ describe("a rate-limited batch", () => {
   });
 });
 
+describe("a batch refused as too slow", () => {
+  it("is retried, not dropped", async () => {
+    const answers = [408, 200];
+    const seen: number[] = [];
+    server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        const code = answers.shift() ?? 200;
+        seen.push(code);
+        res.writeHead(code, { "Content-Type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
+    const client = new MesediClient({
+      apiKey: "mesedi_sk_slow_test",
+      baseUrl: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`,
+      flushIntervalMs: 10,
+    });
+    client.submitEvent(ev("slow", 1));
+    expect(await client.flush(10_000)).toBe(true);
+    await client.shutdown(1_000);
+    expect(seen).toEqual([408, 200]);
+    expect(client.stats().delivered).toBe(1);
+    expect(client.stats().rejected).toBe(0);
+  });
+});
+
+describe("the wait an upload states", () => {
+  it("tells the server how long each send waits for its answer", async () => {
+    for (const [chosen, check] of [
+      [undefined, (v: number) => v > 10 && v < 11],
+      [2_000, (v: number) => v === 2],
+    ] as const) {
+      const seen: string[] = [];
+      server = createServer((req, res) => {
+        seen.push(String(req.headers["x-mesedi-wait-seconds"]));
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end("{}");
+        });
+      });
+      await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
+      const client = new MesediClient({
+        apiKey: "mesedi_sk_wait_test",
+        baseUrl: `http://127.0.0.1:${(server!.address() as AddressInfo).port}`,
+        flushIntervalMs: 10,
+        timeoutMs: chosen,
+      });
+      client.submitEvent(ev("wait", 1));
+      expect(await client.flush(10_000)).toBe(true);
+      await client.shutdown(1_000);
+      await new Promise<void>((r) => server!.close(() => r()));
+      server = null;
+      expect(seen.length).toBeGreaterThan(0);
+      for (const v of seen) expect(check(Number(v)), `stated wait ${v} with timeout ${chosen}`).toBe(true);
+    }
+  });
+});
+
+describe("how long an upload waits for its answer", () => {
+  it("grows with the upload's size under the default timeout", async () => {
+    const { uploadWaitMs } = await import("./client.js");
+    const client = new MesediClient({ apiKey: "mesedi_sk_wait_test", baseUrl: "http://127.0.0.1:9" });
+    const mb = 1024 * 1024;
+    // requestTimeoutMs is private; the test reads it by name.
+    expect(client["requestTimeoutMs"](100)).toBe(Math.max(10_000, uploadWaitMs(100)));
+    expect(client["requestTimeoutMs"](8 * mb)).toBe(74_000);
+    expect(client["requestTimeoutMs"](mb)).toBe(18_000);
+    await client.shutdown(100);
+  });
+
+  it("uses a timeout the caller chose exactly as given, shorter or longer", async () => {
+    for (const chosen of [2_000, 120_000]) {
+      const client = new MesediClient({ apiKey: "mesedi_sk_wait_test", baseUrl: "http://127.0.0.1:9", timeoutMs: chosen });
+      expect(client["requestTimeoutMs"](8 * 1024 * 1024)).toBe(chosen);
+      expect(client["requestTimeoutMs"](10)).toBe(chosen);
+      await client.shutdown(100);
+    }
+  });
+});
+
 describe("the declared end", () => {
   it("matches the shared end vector", async () => {
     const { reportChainEndMessage } = await import("./chain.js");

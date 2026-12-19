@@ -52,6 +52,11 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	patch.ExecutionID = executionID
+	h.Store.RepairRunText(&patch) // as at the start (HandleCreateExecution)
+	if patch.EndedAt != nil && timeOutOfRange(*patch.EndedAt) {
+		writeError(w, http.StatusBadRequest, runTimeOutOfRange)
+		return
+	}
 	if pid, ok := ProjectIDFromContext(r.Context()); ok {
 		patch.ProjectID = pid
 	}
@@ -186,6 +191,10 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.Store.UpdateExecution(r.Context(), &patch); err != nil {
+		if errors.Is(err, store.ErrUnstorable) {
+			writeError(w, http.StatusBadRequest, runStartUnstorable)
+			return
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "execution not found: "+patch.ExecutionID)
 			return

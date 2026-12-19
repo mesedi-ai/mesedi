@@ -73,6 +73,12 @@ class SettingsPageTests(unittest.TestCase):
         found = mod.problems(mod.registered_settings([go]), "2 per-project settings: step_count_threshold")
         self.assertIn("could not be read", found[0])
 
+    def test_a_constant_from_another_file_of_the_package_is_read(self):
+        other = 'package api\n\nconst (\n\tsharedGroup = "requests"\n)\n'
+        spec = ('package api\n\nfunc init() {\n\tregisterThresholdSpec(&DetectorThresholdSpec{\n'
+                '\t\tDetector:     sharedGroup,\n\t\tThresholdKey: "scan_lanes",\n\t\tDefault: 1,\n\t})\n}\n')
+        self.assertEqual(mod.registered_settings([spec, other]), [("requests", "scan_lanes")])
+
     def test_the_real_backend_and_page_agree(self):
         if not os.path.exists(mod.DEFAULT_PAGE):
             self.skipTest("mesedi-web is not checked out beside mesedi")

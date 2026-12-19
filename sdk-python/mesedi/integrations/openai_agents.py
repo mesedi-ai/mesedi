@@ -60,8 +60,8 @@ What the hooks do NOT emit yet (out of scope for v1):
 from __future__ import annotations
 
 import time
-import uuid
 from typing import Any, Dict, Optional
+from .._ids import new_event_id
 
 from mesedi._redact import cut_clean, truncate_clean
 from mesedi._context import current_execution_context
@@ -349,7 +349,7 @@ def _emit_checkpoint(
     }
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.CHECKPOINT,
         sequence=ctx.next_sequence(),
@@ -383,7 +383,7 @@ def _emit_handoff(
     }
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.AGENT_HANDOFF,
         sequence=ctx.next_sequence(),
@@ -418,7 +418,7 @@ def _emit_tool_call(
     }
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.TOOL_CALL,
         sequence=ctx.next_sequence(),

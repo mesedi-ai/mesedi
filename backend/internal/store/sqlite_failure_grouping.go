@@ -28,6 +28,10 @@ func deriveGroupID(projectID, failureClass, signature string) string {
 // callers (api handlers) that need to compute a group_id without
 // hitting the DB, used by the validator_failures.G1 post-step
 // that updates severity_hint on the just-created row.
+//
+// The id is computed from the whole signature, as it always was, so a
+// group saved before signatures were shortened for storage
+// (boundedSignature) keeps its id.
 func DeriveFailureGroupID(projectID, failureClass, signature string) string {
 	h := sha256.Sum256([]byte(projectID + "|" + failureClass + "|" + signature))
 	return "grp-" + hex.EncodeToString(h[:8])
@@ -60,6 +64,10 @@ func (s *SQLiteStore) groupExecution(
 	executionID, projectID, failureClass, signature string,
 	mayClaimPrimary bool,
 ) (isNew bool, err error) {
+	// The group id comes from the whole signature; the group keeps it
+	// shortened (group_signatures.go).
+	full := signature
+	signature = boundedSignature(signature)
 	if executionID == "" || projectID == "" || failureClass == "" || signature == "" {
 		return false, fmt.Errorf("executionID, projectID, failureClass, signature all required")
 	}
@@ -80,7 +88,7 @@ func (s *SQLiteStore) groupExecution(
 	}
 	isPrimary := mayClaimPrimary && (!primaryExisting.Valid || primaryExisting.String == "")
 
-	groupID := deriveGroupID(projectID, failureClass, signature)
+	groupID := deriveGroupID(projectID, failureClass, full)
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	// Newness probe BEFORE the upsert so we can report isNew=true to

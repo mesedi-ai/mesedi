@@ -9,8 +9,8 @@ existing import keeps working.
 
 from __future__ import annotations
 
-import uuid
 from typing import Any, Dict, Iterable, Optional
+from ._ids import new_event_id
 
 from mesedi._context import current_execution_context
 from mesedi._jcs import input_schema_hash
@@ -141,7 +141,7 @@ def emit_mcp_call(
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.MCP_CALL,
         sequence=ctx.next_sequence(),

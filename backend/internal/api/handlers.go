@@ -19,6 +19,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -92,6 +93,9 @@ type Handlers struct {
 	// entirely (useful for local dev where you do NOT want your
 	// real API keys in test payloads to flag).
 	DLPScanner *dlp.Scanner
+	// scanLanes runs each project's upload checks for secrets and
+	// injected instructions in its own lanes (scan_lanes.go).
+	scanLanes scanLanes
 	// OTel is the OpenTelemetry parallel emitter. Set
 	// at startup from main.go when OTEL_EXPORTER_OTLP_ENDPOINT is
 	// configured; nil (or .Enabled()==false) disables emission so
@@ -486,11 +490,16 @@ func decodeJSON(r *http.Request, dst any) error {
 // that point and the client has already received the status.
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		// Cannot send another response now (header is committed); just log.
+	// Encoded before the status is sent: a reply that cannot be encoded
+	// is a server error and must say so, never a 200 carrying an error.
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(body); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprintf(w, `{"ok":false,"error":"response encode failed: %s"}`, err.Error())
+		return
 	}
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // writeError is a convenience wrapper for the standard error response shape.
@@ -599,7 +608,7 @@ func computeExecutionCost(
 			continue
 		}
 		cost, known := llmCallCost(p, customPricing)
-		totalUSD += cost
+		totalUSD = cappedSum(totalUSD, cost)
 		if !known && p.Model != "" {
 			if _, dup := seenUnknown[p.Model]; !dup {
 				seenUnknown[p.Model] = struct{}{}
@@ -758,6 +767,9 @@ func (h *Handlers) scanPromptsForInjection(
 	evts []*events.Event,
 ) (signature, matchedPatternID string, found bool) {
 	custom, _ := h.loadCustomPatternsForDetector(ctx, projectID, "prompt_injection")
+	// Not in a scan lane (scan_lanes.go): this runs once per run, and a
+	// wait behind the project's uploads could outlast the SDK's timeout
+	// and lose the run's finding.
 	return scanForInjectionWithin(evts, custom, h.injectionScanSettings(ctx, projectID).CustomRuleWorkSteps())
 }
 

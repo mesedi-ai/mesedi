@@ -14,26 +14,46 @@ import (
 )
 
 func (s *SQLiteStore) CreateExecution(ctx context.Context, e *events.Execution) error {
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.insertExecution(ctx, e, "", false)
+	return err
+}
+
+// CreateExecutionSent saves a run's start with its fingerprint as sent
+// and reports whether it was saved now; a run id already saved is left
+// as it is and reported as not created (migration 069).
+func (s *SQLiteStore) CreateExecutionSent(ctx context.Context, e *events.Execution, sent string) (bool, error) {
+	return s.insertExecution(ctx, e, sent, true)
+}
+
+func (s *SQLiteStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool) (bool, error) {
+	conflict := ""
+	if skipSaved {
+		conflict = "ON CONFLICT (execution_id) DO NOTHING"
+	}
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
 			execution_id, project_id, parent_execution_id, status,
 			started_at, ended_at, duration_ms,
 			total_tokens_in, total_tokens_out, estimated_cost_usd,
 			input_summary, output_summary, crash_signature,
-			sdk_version, sdk_language, tenant_id, api_key_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
+			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`+conflict,
 		e.ExecutionID, e.ProjectID, nullStringPtr(e.ParentExecutionID), e.Status,
 		e.StartedAt, nullTime(e.EndedAt), nullInt64(e.DurationMs),
 		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
 		nullString(e.InputSummary), nullString(e.OutputSummary), nullString(e.CrashSignature),
 		nullString(e.SDKVersion), nullString(e.SDKLanguage), nullStringPtr(e.TenantID),
-		nullStringPtr(e.APIKeyID),
+		nullStringPtr(e.APIKeyID), sent,
 	)
 	if err != nil {
-		return fmt.Errorf("insert execution: %w", err)
+		return false, fmt.Errorf("insert execution: %w", err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("insert execution: %w", err)
+	}
+	return n == 1, nil
 }
 
 // PauseExecution transitions a started execution into the
@@ -213,7 +233,7 @@ func (s *SQLiteStore) GetExecution(ctx context.Context, executionID string) (*ev
 		e.TotalTokensOut = int(tokensOut.Int64)
 	}
 	if costUSD.Valid {
-		e.EstimatedCostUSD = costUSD.Float64
+		e.EstimatedCostUSD = finiteNumber(costUSD.Float64)
 	}
 	if inputSum.Valid {
 		e.InputSummary = inputSum.String
@@ -255,13 +275,18 @@ func (s *SQLiteStore) GetExecution(ctx context.Context, executionID string) (*ev
 	return e, nil
 }
 
-func (s *SQLiteStore) SaveEvents(ctx context.Context, batch []events.Event) error {
+// SaveEventsSent saves a batch with what the upload handler knows about
+// it (SentInfo) and returns the ids it inserted now. An id already saved
+// is skipped when it is the same event and refused with ErrEventChanged
+// when it is not; a finding whose event was not inserted now is skipped.
+func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+	inserted := make(map[string]bool, len(batch)) // max: one entry per event in the batch
 	if len(batch) == 0 {
-		return nil
+		return inserted, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback() // safe to call after Commit, becomes a no-op
 
@@ -272,35 +297,52 @@ func (s *SQLiteStore) SaveEvents(ctx context.Context, batch []events.Event) erro
 	// precision Postgres keeps, so the stored value is the hashed value on
 	// both databases (the outside review of 2026-11-15).
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest)
-		VALUES (?, ?, ?, ?, ?, ?, ?, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = ?))
+		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = ?), ?)
+		ON CONFLICT (event_id) DO NOTHING
 	`)
 	if err != nil {
-		return fmt.Errorf("prepare event insert: %w", err)
+		return nil, fmt.Errorf("prepare event insert: %w", err)
 	}
 	defer stmt.Close()
 
 	for i := range batch {
 		evt := &batch[i]
+		if parent, isFinding := info.ParentOf[evt.EventID]; isFinding && !inserted[parent] {
+			continue
+		}
 		payload := []byte(evt.Payload)
 		if len(payload) == 0 {
 			payload = []byte("null")
 		}
 		if !json.Valid(payload) {
-			return fmt.Errorf("event %s: invalid JSON payload", evt.EventID)
+			return nil, fmt.Errorf("event %s: invalid JSON payload", evt.EventID)
 		}
-		if _, err := stmt.ExecContext(ctx,
+		ts := evt.Timestamp.UTC().Truncate(time.Microsecond)
+		res, err := stmt.ExecContext(ctx,
 			evt.EventID, evt.ExecutionID, evt.EventType, evt.Sequence,
-			evt.Timestamp.UTC().Truncate(time.Microsecond), nullInt64(evt.DurationMs), string(payload),
-			evt.ExecutionID,
-		); err != nil {
-			return fmt.Errorf("insert event %s: %w", evt.EventID, err)
+			ts, nullInt64(evt.DurationMs), string(payload),
+			evt.ExecutionID, sentFingerprint(info, evt.EventID),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
+		}
+		// A resent event: skipped when identical, refused when changed
+		// (event_repeats.go).
+		if n, err := res.RowsAffected(); err != nil {
+			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
+		} else if n == 0 {
+			if err := checkRepeatedEvent(ctx, tx, false, evt, ts, string(payload), info); err != nil {
+				return nil, err
+			}
+		} else {
+			inserted[evt.EventID] = true
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit events: %w", err)
+		return nil, fmt.Errorf("commit events: %w", err)
 	}
-	return nil
+	return inserted, nil
 }
 
 // SetExecutionCost writes a computed estimated_cost_usd onto an
@@ -319,7 +361,7 @@ func (s *SQLiteStore) SetExecutionCost(
 	_, err := s.db.ExecContext(
 		ctx,
 		`UPDATE executions SET estimated_cost_usd = ? WHERE execution_id = ?`,
-		cost,
+		finiteNumber(cost),
 		executionID,
 	)
 	if err != nil {

@@ -23,6 +23,7 @@ import { cutClean } from "./redact.js";
 import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import { Event, EventType, utcNowRfc3339 } from "./events.js";
+import { cutAt } from "./text_cut.js";
 
 const MAX_VALIDATOR_MSG = 500;
 // Granular-signature wave: customer-supplied validator category gets
@@ -414,7 +415,7 @@ export function emitMemoryOperation(
   const payload: Record<string, unknown> = { operation };
   if (opts.storeType) payload["store_type"] = opts.storeType;
   if (opts.storeName) payload["store_name"] = opts.storeName;
-  if (opts.query) payload["query"] = opts.query.slice(0, 1000);
+  if (opts.query) payload["query"] = cutAt(opts.query, 1000);
   if (opts.documentCount) payload["document_count"] = Math.trunc(opts.documentCount);
   if (opts.tokenCount) payload["token_count"] = Math.trunc(opts.tokenCount);
   if (opts.topScore) payload["top_score"] = opts.topScore;
@@ -555,7 +556,7 @@ export function emitAgentHandoff(
     to_agent: toAgent,
   };
   if (opts.handoffKind) payload["handoff_kind"] = opts.handoffKind;
-  if (opts.taskSummary) payload["task_summary"] = opts.taskSummary.slice(0, 1000);
+  if (opts.taskSummary) payload["task_summary"] = cutAt(opts.taskSummary, 1000);
   if (opts.childExecutionId) payload["child_execution_id"] = opts.childExecutionId;
   if (opts.latencyMs) payload["latency_ms"] = Math.trunc(opts.latencyMs);
   if (opts.error) payload["error"] = opts.error;

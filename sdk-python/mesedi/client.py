@@ -40,7 +40,15 @@ from mesedi._truncate import DEFAULT_MAX_PAYLOAD_BYTES
 from mesedi.events import Event, Execution
 
 DEFAULT_BASE_URL = "https://api.mesedi.ai"
-DEFAULT_TIMEOUT = 10.0
+class _DefaultTimeout(float):
+    """The default timeout, 10 seconds. A float like any timeout, but
+    recognisable, so the SDK can tell it from one the caller chose: with
+    the default, an upload waits longer by its size (see
+    upload_wait_seconds in _shipper.py); a timeout the caller passes is
+    used exactly as given."""
+
+
+DEFAULT_TIMEOUT = _DefaultTimeout(10.0)
 # How long the process waits at exit for undelivered telemetry. Bounded
 # so a Mesedi outage never holds the host program open; configurable so
 # a caller who prefers delivery to a fast exit can wait longer.
@@ -111,6 +119,7 @@ class MesediClient:
             endpoint=self.base_url,
             report_signer=report_signer,
             max_request_bytes=max_request_bytes,
+            upload_wait_by_size=isinstance(timeout, _DefaultTimeout),
         )
 
     # ── context-manager sugar ─────────────────────────────────────────
@@ -238,6 +247,12 @@ def configure(
     Calling configure() again replaces the previous default client; the
     previous client's shipper is shut down (with flush) before
     replacement.
+
+    ``timeout`` is how many seconds each request waits for the server
+    (default 10). With the default, an event upload waits 10 seconds plus
+    8 seconds per MB of the upload before compression, because the
+    server checks every byte for secrets and planted instructions before
+    it answers; a timeout you pass is used exactly as given.
 
     ``shutdown_timeout`` is how many seconds the process waits at exit
     for telemetry not yet delivered (default 5). Telemetry never holds

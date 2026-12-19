@@ -1,6 +1,6 @@
 // Postgres twin of sqlite_egress_queries.go: the event queries the
 // egress-derived detectors read, in Postgres dialect ($N
-// placeholders, payload::jsonb->>'k' extraction).
+// placeholders, readable_jsonb(payload)->>'k' extraction).
 package store
 
 import (
@@ -19,8 +19,8 @@ func (s *PostgresStore) GetEnvironmentDeclarationMode(
 ) (string, error) {
 	var mode string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(payload::jsonb->>'mode', '')
-		FROM events
+		SELECT COALESCE(readable_jsonb(payload)->>'mode', '')
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'environment_declaration'
 		ORDER BY sequence ASC
@@ -42,11 +42,11 @@ func (s *PostgresStore) ListEgressDestinations(
 	executionID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT payload::jsonb->>'destination' AS dest
-		FROM events
+		SELECT readable_jsonb(payload)->>'destination' AS dest
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'egress'
-		  AND payload::jsonb->>'destination' IS NOT NULL
+		  AND readable_jsonb(payload)->>'destination' IS NOT NULL
 		GROUP BY dest
 		ORDER BY MIN(sequence) ASC
 		LIMIT 200
@@ -81,16 +81,16 @@ func (s *PostgresStore) ListCoordinatingEgressDestinations(
 		threshold = DefaultCovertCoordinationRunThreshold
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ev.payload::jsonb->>'destination'  AS dest,
+		SELECT readable_jsonb(ev.payload)->>'destination'  AS dest,
 		       COUNT(DISTINCT ev.execution_id)    AS runs
-		FROM events ev
+		FROM readable_events ev
 		JOIN executions x ON x.execution_id = ev.execution_id
 		WHERE x.project_id = $1
 		  AND ev.event_type = 'egress'
 		  AND x.started_at >= $2
-		  AND ev.payload::jsonb->>'destination' IN (
-			SELECT DISTINCT payload::jsonb->>'destination'
-			FROM events
+		  AND readable_jsonb(ev.payload)->>'destination' IN (
+			SELECT DISTINCT readable_jsonb(payload)->>'destination'
+			FROM readable_events
 			WHERE execution_id = $3
 			  AND event_type = 'egress'
 		  )

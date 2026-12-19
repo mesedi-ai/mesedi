@@ -140,6 +140,11 @@ func (w *captureResponseWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.ResponseController reach the connection beneath, so
+// the upload speed floor can set a read deadline through this wrapper
+// (TestEveryResponseWriterWrapperUnwraps).
+func (w *captureResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // clientIP returns the client IP as best as we can determine it
 // behind Fly's proxy. Fly-Client-IP is set by the proxy on every
 // inbound request; fall back to X-Forwarded-For's first entry, then

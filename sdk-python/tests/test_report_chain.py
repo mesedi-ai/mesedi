@@ -117,6 +117,94 @@ def test_the_shipper_sends_chained_and_signed_reports() -> None:
     assert all(e["signature"] == {"key_id": "k1", "sig": base64.b64encode(b"\x01" * 64).decode()} for e in sent)
 
 
+def test_a_batch_refused_as_too_slow_is_retried_not_dropped() -> None:
+    """A 408 means the body arrived slower than the server's upload speed
+    floor: temporary, so the shipper retries. Until 0.14.2 it was dropped
+    as permanent, losing the batch and breaking the run's chain."""
+    answers = [408, 200]
+    seen: List[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        code = answers.pop(0) if answers else 200
+        seen.append(code)
+        return httpx.Response(code, json={"ok": code == 200})
+
+    shipper = EventShipper(http=httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler)),
+                           flush_interval_ms=10)
+    try:
+        shipper.submit_event(_event("slow", 1))
+        assert shipper.flush(timeout=10.0)
+    finally:
+        shipper.shutdown()
+    stats = shipper.stats()
+    assert seen == [408, 200] and stats.delivered == 1 and stats.rejected == 0
+
+
+def _sent_read_timeouts(**client_kwargs: Any) -> List[Any]:
+    """Send one event through a MesediClient and return the read timeout
+    each request carried."""
+    from mesedi.client import MesediClient
+
+    seen: List[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"ok": True})
+
+    client = MesediClient(api_key="mesedi_sk_wait_test", base_url="http://test", **client_kwargs)
+    client._http._transport = httpx.MockTransport(handler)
+    try:
+        client.submit_event(_event("wait", 1))
+        assert client.flush(timeout=5.0)
+    finally:
+        client.close()
+    return seen
+
+
+def test_an_upload_waits_by_its_size_under_the_default_timeout() -> None:
+    """With the default timeout an upload waits 10 seconds plus 8 seconds
+    per MB it sends: the server checks every byte before it answers, and
+    an 8 MB upload of prompt text took about 25 seconds to check. Until
+    0.14.2 it waited a flat 10 seconds and such an upload was dropped."""
+    from mesedi._shipper import upload_wait_seconds
+
+    assert upload_wait_seconds(8 * 1024 * 1024) == 74.0
+    assert upload_wait_seconds(1024 * 1024) == 18.0
+    reads = _sent_read_timeouts()
+    assert reads and all(r is not None and r > 10.0 for r in reads), reads
+
+
+def test_a_timeout_the_caller_chose_is_used_exactly() -> None:
+    """A timeout passed to the client is used as given, shorter or longer
+    than the size-based wait."""
+    for chosen in (2.0, 120.0):
+        reads = _sent_read_timeouts(timeout=chosen)
+        assert reads and all(r == chosen for r in reads), (chosen, reads)
+
+
+def test_each_send_states_how_long_it_waits() -> None:
+    """Each send tells the server how long it waits for the answer, so
+    an upload queued behind the project's earlier uploads is answered
+    busy and resent rather than checked after the send has given up."""
+    from mesedi.client import MesediClient
+
+    for kwargs, check in (({}, lambda v: 10.0 < v < 11.0), ({"timeout": 2.0}, lambda v: v == 2.0)):
+        stated: List[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            stated.append(request.headers.get("X-Mesedi-Wait-Seconds", ""))
+            return httpx.Response(200, json={"ok": True})
+
+        client = MesediClient(api_key="mesedi_sk_wait_test", base_url="http://test", **kwargs)
+        client._http._transport = httpx.MockTransport(handler)
+        try:
+            client.submit_event(_event("wait", 1))
+            assert client.flush(timeout=5.0)
+        finally:
+            client.close()
+        assert stated and all(check(float(v)) for v in stated), (kwargs, stated)
+
+
 def test_a_rate_limited_batch_is_retried_not_dropped() -> None:
     """A 429 is temporary: the shipper waits as asked (capped) and retries.
     Until 0.10.0 it was dropped as permanent, losing the batch and

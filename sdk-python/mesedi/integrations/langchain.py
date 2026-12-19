@@ -56,9 +56,9 @@ Out of scope for this slice:
 from __future__ import annotations
 
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from .._ids import new_event_id
 
 from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
@@ -531,7 +531,7 @@ class MesediCallbackHandler(BaseCallbackHandler):
             ctx.budget_tracker.increment_steps()
 
         client.submit_event(Event(
-            event_id=f"evt-{uuid.uuid4().hex[:12]}",
+            event_id=new_event_id(),
             execution_id=ctx.execution_id,
             event_type=EventType.TOOL_CALL,
             sequence=ctx.next_sequence(),

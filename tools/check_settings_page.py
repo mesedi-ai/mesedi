@@ -48,10 +48,14 @@ def report(*parts: object) -> None:
 
 def registered_settings(go_sources: List[str]) -> List[Tuple[str, str]]:
     """(group, key) for every spec, resolving a name to a string constant
-    declared in the same file."""
+    declared in any file of the package, as Go does: a spec in one file
+    may name a constant declared in another (requests.* settings, 18
+    December 2026)."""
     out: List[Tuple[str, str]] = []
+    consts: dict = {}
     for src in go_sources:
-        consts = dict(_CONST_RE.findall(src))
+        consts.update(_CONST_RE.findall(src))
+    for src in go_sources:
         for body in _SPEC_RE.findall(src):
             vals = []
             for field in ("Detector", "ThresholdKey"):

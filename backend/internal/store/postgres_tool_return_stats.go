@@ -29,7 +29,7 @@ func (s *PostgresStore) GetToolReturnValueStats(
 	// Postgres JSON access uses ->>'key' for text extraction. The
 	// events.payload column is intentionally TEXT (not JSONB) per
 	// migrations-postgres/001_initial.sql line 8, so every extraction
-	// must cast first: `ev.payload::jsonb->>'key'`. Same convention as
+	// must cast first: `readable_jsonb(ev.payload)->>'key'`. Same convention as
 	// postgres_detector_status.go. Without the cast Postgres raises
 	// "operator does not exist: text ->> unknown" (SQLSTATE 42883) and
 	// the handler 500s, which is exactly what was happening in prod on
@@ -49,17 +49,17 @@ func (s *PostgresStore) GetToolReturnValueStats(
 		SELECT
 			COUNT(*) AS total,
 			COALESCE(SUM(CASE
-				WHEN ev.payload::jsonb->>'return_value' = '<truncated>'
+				WHEN readable_jsonb(ev.payload)->>'return_value' = '<truncated>'
 				THEN 1 ELSE 0
 			END), 0) AS truncated,
 			COALESCE(SUM(CASE
-				WHEN octet_length(ev.payload::jsonb->>'return_value') > $1
+				WHEN octet_length(readable_jsonb(ev.payload)->>'return_value') > $1
 				THEN 1 ELSE 0
 			END), 0) AS oversized
 		FROM tool_events ev
 		JOIN executions ex ON ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $2
-		  AND COALESCE(ev.payload::jsonb->>'status', 'ok') != 'failed'
+		  AND COALESCE(readable_jsonb(ev.payload)->>'status', 'ok') != 'failed'
 		  AND ev.timestamp >= $3
 	`,
 		maxBytes,

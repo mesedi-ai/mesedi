@@ -39,7 +39,7 @@ func postBody(h http.Handler, body io.Reader, contentLength int64) *httptest.Res
 }
 
 func TestRequestBodyLimitPassesABodyAtTheLimit(t *testing.T) {
-	h := RequestBodyLimit(1024)(echoBody())
+	h := RequestBodyLimit(1024, quietLogger())(echoBody())
 	rec := postBody(h, bytes.NewReader(make([]byte, 1024)), 1024)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"read":1024`) {
 		t.Fatalf("a body exactly at the limit: got %d %s", rec.Code, rec.Body.String())
@@ -47,7 +47,7 @@ func TestRequestBodyLimitPassesABodyAtTheLimit(t *testing.T) {
 }
 
 func TestRequestBodyLimitRefusesABodyOneByteOver(t *testing.T) {
-	h := RequestBodyLimit(1024)(echoBody())
+	h := RequestBodyLimit(1024, quietLogger())(echoBody())
 	// Declared length unknown (-1), as after decompression: the limit
 	// must come from counting, not from the header.
 	rec := postBody(h, bytes.NewReader(make([]byte, 1025)), -1)
@@ -60,7 +60,7 @@ func TestRequestBodyLimitRefusesABodyOneByteOver(t *testing.T) {
 }
 
 func TestRequestBodyLimitRefusesADeclaredOversizeBodyWithoutReadingIt(t *testing.T) {
-	h := RequestBodyLimit(1024)(echoBody())
+	h := RequestBodyLimit(1024, quietLogger())(echoBody())
 	rec := postBody(h, errReader{errors.New("the body must not be read")}, 4096)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("declared 4096 against 1024: got %d %s", rec.Code, rec.Body.String())
@@ -68,7 +68,7 @@ func TestRequestBodyLimitRefusesADeclaredOversizeBodyWithoutReadingIt(t *testing
 }
 
 func TestRequestBodyLimitOfZeroPassesEverything(t *testing.T) {
-	h := RequestBodyLimit(0)(echoBody())
+	h := RequestBodyLimit(0, quietLogger())(echoBody())
 	rec := postBody(h, bytes.NewReader(make([]byte, 3<<20)), -1)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"read":3145728`) {
 		t.Fatalf("limit switched off: got %d %s", rec.Code, rec.Body.String())
@@ -76,7 +76,7 @@ func TestRequestBodyLimitOfZeroPassesEverything(t *testing.T) {
 }
 
 func TestRequestBodyLimitKeepsTheReadErrorForTheHandler(t *testing.T) {
-	h := RequestBodyLimit(1024)(echoBody())
+	h := RequestBodyLimit(1024, quietLogger())(echoBody())
 	body := io.MultiReader(strings.NewReader("abc"), errReader{errors.New("corrupt stream")})
 	rec := postBody(h, body, -1)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "corrupt stream") ||

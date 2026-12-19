@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -213,6 +214,13 @@ func (h *Handlers) HandleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 				"recurrence_window_seconds must be at least "+
 					strconv.Itoa(store.RecurrenceMinWindowSeconds)+
 					" when recurrence_mode is \"throttled\"")
+			return
+		}
+		// The column holds a 32-bit number; a larger window would fail
+		// the save as a server error (about 68 years, so no real limit).
+		if recurrenceWindowSeconds > math.MaxInt32 {
+			writeError(w, http.StatusBadRequest,
+				"recurrence_window_seconds must be at most "+strconv.Itoa(math.MaxInt32))
 			return
 		}
 	} else {

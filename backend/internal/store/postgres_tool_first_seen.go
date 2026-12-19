@@ -63,18 +63,18 @@ func (s *PostgresStore) EarliestToolContract(
 	first := func(field string, value, execID *string) error {
 		where := ""
 		if field != "" {
-			where = ` AND COALESCE(ev.payload::jsonb->>'` + field + `', '') <> ''`
+			where = ` AND COALESCE(readable_jsonb(ev.payload)->>'` + field + `', '') <> ''`
 		}
 		col := "''"
 		if field != "" {
-			col = `(ev.payload::jsonb->>'` + field + `')`
+			col = `(readable_jsonb(ev.payload)->>'` + field + `')`
 		}
 		err := s.db.QueryRowContext(ctx, `
 			SELECT ev.execution_id, `+col+`
 			FROM tool_events ev
 			JOIN executions ex ON ex.execution_id = ev.execution_id
 			WHERE ex.project_id = $1
-			  AND (ev.payload::jsonb->>'tool_name') = $2`+where+`
+			  AND (readable_jsonb(ev.payload)->>'tool_name') = $2`+where+`
 			ORDER BY ev.timestamp ASC, ev.sequence ASC
 			LIMIT 1`, projectID, toolName).Scan(execID, value)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -103,11 +103,11 @@ func (s *PostgresStore) LatestToolContractInExecution(
 	out := ToolContract{DescriptionExecutionID: executionID, SchemaExecutionID: executionID}
 	last := func(field string, value *string) error {
 		err := s.db.QueryRowContext(ctx, `
-			SELECT (payload::jsonb->>'`+field+`')
+			SELECT (readable_jsonb(payload)->>'`+field+`')
 			FROM tool_events
 			WHERE execution_id = $1
-			  AND (payload::jsonb->>'tool_name') = $2
-			  AND COALESCE(payload::jsonb->>'`+field+`', '') <> ''
+			  AND (readable_jsonb(payload)->>'tool_name') = $2
+			  AND COALESCE(readable_jsonb(payload)->>'`+field+`', '') <> ''
 			ORDER BY sequence DESC
 			LIMIT 1`, executionID, toolName).Scan(value)
 		if errors.Is(err, sql.ErrNoRows) {

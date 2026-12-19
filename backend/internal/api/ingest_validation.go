@@ -81,6 +81,11 @@ func validateIngestBatch(
 		// duplicate from their own integrity check and then be handed a
 		// Mesedi report stating the record is clean. Mesedi would be the
 		// party making the false statement. See events.IsBackendMinted.
+		if !evt.Timestamp.IsZero() && timeOutOfRange(evt.Timestamp) {
+			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: reasonTimeOutOfRange})
+			logger.Warn("event rejected: timestamp out of range", "event_index", i, "event_id", evt.EventID)
+			continue
+		}
 		if events.IsBackendMinted(evt.EventType) {
 			refused = append(refused, ingestRefusal{EventID: evt.EventID, Reason: "event type " + string(evt.EventType) + " is written by Mesedi itself and cannot be sent"})
 			logger.Warn("event rejected: reserved event type",

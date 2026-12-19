@@ -2,6 +2,9 @@
 // Split out of postgres.go on 2026-09-12; every declaration moved verbatim.
 package store
 
+// Totals of run tokens and cost stop at the largest value their type
+// holds rather than fail (capped_totals.go).
+
 import (
 	"context"
 	"database/sql"
@@ -137,7 +140,7 @@ func scanExecutionRowsPg(rows *sql.Rows) ([]*events.Execution, error) {
 			e.TotalTokensOut = int(tokensOut.Int64)
 		}
 		if costUSD.Valid {
-			e.EstimatedCostUSD = costUSD.Float64
+			e.EstimatedCostUSD = finiteNumber(costUSD.Float64)
 		}
 		if sdkLang.Valid {
 			e.SDKLanguage = sdkLang.String
@@ -235,7 +238,7 @@ func (s *PostgresStore) SumExecutionCostByProjectSince(
 	projectID string,
 	since time.Time,
 ) (float64, int, error) {
-	query := "SELECT COALESCE(SUM(estimated_cost_usd), 0), COUNT(*) FROM executions WHERE project_id = $1"
+	query := "SELECT LEAST(GREATEST(COALESCE(SUM(NULLIF(estimated_cost_usd, 'NaN')::numeric), 0), -1.7976931348623157e308), 1.7976931348623157e308)::double precision, COUNT(*) FROM executions WHERE project_id = $1"
 	args := []any{projectID}
 	if !since.IsZero() {
 		query += " AND started_at >= $2"
@@ -264,10 +267,10 @@ func (s *PostgresStore) GetCostByTenant(
 	query := `
 		SELECT
 			COALESCE(tenant_id, '') AS tenant_id,
-			COALESCE(SUM(estimated_cost_usd), 0) AS total_cost_usd,
+			LEAST(GREATEST(COALESCE(SUM(NULLIF(estimated_cost_usd, 'NaN')::numeric), 0), -1.7976931348623157e308), 1.7976931348623157e308)::double precision AS total_cost_usd,
 			COUNT(*) AS execution_count,
-			COALESCE(SUM(total_tokens_in), 0) AS total_tokens_in,
-			COALESCE(SUM(total_tokens_out), 0) AS total_tokens_out
+			LEAST(GREATEST(COALESCE(SUM(total_tokens_in), 0), -9223372036854775808), 9223372036854775807)::bigint AS total_tokens_in,
+			LEAST(GREATEST(COALESCE(SUM(total_tokens_out), 0), -9223372036854775808), 9223372036854775807)::bigint AS total_tokens_out
 		FROM executions
 		WHERE project_id = $1
 	`

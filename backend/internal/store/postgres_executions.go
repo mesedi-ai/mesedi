@@ -8,32 +8,61 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
 )
 
 func (s *PostgresStore) CreateExecution(ctx context.Context, e *events.Execution) error {
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.insertExecution(ctx, e, "", false)
+	return err
+}
+
+// CreateExecutionSent saves a run's start with its fingerprint as sent
+// and reports whether it was saved now; a run id already saved is left
+// as it is and reported as not created (migration 069).
+func (s *PostgresStore) CreateExecutionSent(ctx context.Context, e *events.Execution, sent string) (bool, error) {
+	return s.insertExecution(ctx, e, sent, true)
+}
+
+func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool) (bool, error) {
+	if unstorableRun(e) {
+		return false, ErrUnstorable
+	}
+	s.RepairRunText(e)
+	conflict := ""
+	if skipSaved {
+		conflict = "ON CONFLICT (execution_id) DO NOTHING"
+	}
+	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
 			execution_id, project_id, parent_execution_id, status,
 			started_at, ended_at, duration_ms,
 			total_tokens_in, total_tokens_out, estimated_cost_usd,
 			input_summary, output_summary, crash_signature,
-			sdk_version, sdk_language, tenant_id, api_key_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-	`,
+			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+	`+conflict,
 		e.ExecutionID, e.ProjectID, nullStringPtr(e.ParentExecutionID), e.Status,
 		e.StartedAt, nullTime(e.EndedAt), nullInt64(e.DurationMs),
 		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
 		nullString(e.InputSummary), nullString(e.OutputSummary), nullString(e.CrashSignature),
 		nullString(e.SDKVersion), nullString(e.SDKLanguage), nullStringPtr(e.TenantID),
-		nullStringPtr(e.APIKeyID),
+		nullStringPtr(e.APIKeyID), sent,
 	)
-	if err != nil {
-		return fmt.Errorf("insert execution: %w", err)
+	if tooLongToIndex(err) {
+		return false, ErrUnstorable
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("insert execution: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("insert execution: %w", err)
+	}
+	return n == 1, nil
 }
 
 // PauseExecution is the Postgres twin of the SQLite method of the
@@ -111,6 +140,10 @@ func (s *PostgresStore) ResumeExecution(ctx context.Context, executionID, projec
 }
 
 func (s *PostgresStore) UpdateExecution(ctx context.Context, e *events.Execution) error {
+	if unstorableRun(e) {
+		return ErrUnstorable
+	}
+	s.RepairRunText(e)
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE executions SET
 			status              = COALESCE(NULLIF($1, ''), status),
@@ -186,7 +219,7 @@ func (s *PostgresStore) GetExecution(ctx context.Context, executionID string) (*
 		e.TotalTokensOut = int(tokensOut.Int64)
 	}
 	if costUSD.Valid {
-		e.EstimatedCostUSD = costUSD.Float64
+		e.EstimatedCostUSD = finiteNumber(costUSD.Float64)
 	}
 	if inputSum.Valid {
 		e.InputSummary = inputSum.String
@@ -228,13 +261,40 @@ func (s *PostgresStore) GetExecution(ctx context.Context, executionID string) (*
 	return e, nil
 }
 
-func (s *PostgresStore) SaveEvents(ctx context.Context, batch []events.Event) error {
+// SaveEventsSent saves a batch with what the upload handler knows about
+// it (SentInfo) and returns the ids it inserted now. An id already saved
+// is skipped when it is the same event and refused with ErrEventChanged
+// when it is not; a finding whose event was not inserted now is skipped.
+func (s *PostgresStore) SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+	for i := range batch {
+		if unstorableEvent(&batch[i]) {
+			return nil, &EventRefusedError{EventID: batch[i].EventID, Kind: RefusedUnstorable}
+		}
+	}
+	s.RepairEvents(batch)
+	// Events are saved in one order, client events by id and then
+	// Mesedi's findings, so two uploads holding the same ids lock them in
+	// the same order and cannot deadlock. A deadlock Postgres still
+	// reports is saved again (at most three tries in all).
+	batch = lockOrder(batch, info)
+	for try := 1; ; try++ {
+		inserted, err := s.saveEventsSentOnce(ctx, batch, info)
+		var pgErr *pgconn.PgError
+		if try < 3 && errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+			continue
+		}
+		return inserted, err
+	}
+}
+
+func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+	inserted := make(map[string]bool, len(batch)) // max: one entry per event in the batch
 	if len(batch) == 0 {
-		return nil
+		return inserted, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return nil, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -245,35 +305,52 @@ func (s *PostgresStore) SaveEvents(ctx context.Context, batch []events.Event) er
 	// precision Postgres keeps, so the stored value is the hashed value on
 	// both databases (the outside review of 2026-11-15).
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = $8))
+		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = $8), $9)
+		ON CONFLICT (event_id) DO NOTHING
 	`)
 	if err != nil {
-		return fmt.Errorf("prepare event insert: %w", err)
+		return nil, fmt.Errorf("prepare event insert: %w", err)
 	}
 	defer stmt.Close()
 
 	for i := range batch {
 		evt := &batch[i]
+		if parent, isFinding := info.ParentOf[evt.EventID]; isFinding && !inserted[parent] {
+			continue
+		}
 		payload := []byte(evt.Payload)
 		if len(payload) == 0 {
 			payload = []byte("null")
 		}
 		if !json.Valid(payload) {
-			return fmt.Errorf("event %s: invalid JSON payload", evt.EventID)
+			return nil, fmt.Errorf("event %s: invalid JSON payload", evt.EventID)
 		}
-		if _, err := stmt.ExecContext(ctx,
+		ts := evt.Timestamp.UTC().Truncate(time.Microsecond)
+		res, err := stmt.ExecContext(ctx,
 			evt.EventID, evt.ExecutionID, evt.EventType, evt.Sequence,
-			evt.Timestamp.UTC().Truncate(time.Microsecond), nullInt64(evt.DurationMs), string(payload),
-			evt.ExecutionID,
-		); err != nil {
-			return fmt.Errorf("insert event %s: %w", evt.EventID, err)
+			ts, nullInt64(evt.DurationMs), string(payload),
+			evt.ExecutionID, sentFingerprint(info, evt.EventID),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
+		}
+		// A resent event: skipped when identical, refused when changed
+		// (event_repeats.go).
+		if n, err := res.RowsAffected(); err != nil {
+			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
+		} else if n == 0 {
+			if err := checkRepeatedEvent(ctx, tx, true, evt, ts, string(payload), info); err != nil {
+				return nil, err
+			}
+		} else {
+			inserted[evt.EventID] = true
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit events: %w", err)
+		return nil, fmt.Errorf("commit events: %w", err)
 	}
-	return nil
+	return inserted, nil
 }
 
 func (s *PostgresStore) SetExecutionCost(ctx context.Context, executionID string, cost float64) error {
@@ -283,11 +360,24 @@ func (s *PostgresStore) SetExecutionCost(ctx context.Context, executionID string
 	_, err := s.db.ExecContext(
 		ctx,
 		`UPDATE executions SET estimated_cost_usd = $1 WHERE execution_id = $2`,
-		cost,
+		finiteNumber(cost),
 		executionID,
 	)
 	if err != nil {
 		return fmt.Errorf("set execution cost: %w", err)
 	}
 	return nil
+}
+
+// unstorableRun reports a run Postgres cannot hold: an id (its own, its
+// parent's, its tenant's, its key's or its group's) holding a NUL
+// character or too long to index. A NUL character in the run's own text
+// is repaired, never refused (RepairRunText).
+func unstorableRun(e *events.Execution) bool {
+	for _, p := range []*string{e.ParentExecutionID, e.TenantID, e.APIKeyID, e.FailureGroupID} {
+		if p != nil && unstorableID(*p) {
+			return true
+		}
+	}
+	return unstorableID(e.ExecutionID) || unstorableID(e.ProjectID) || strings.ContainsRune(string(e.Status), 0)
 }

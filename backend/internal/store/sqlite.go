@@ -43,6 +43,7 @@ func OpenSQLite(dsn string, logger *slog.Logger) (*SQLiteStore, error) {
 	}
 	// SQLite is single-writer; pool size > 1 wastes memory without helping.
 	// Setting max-open=1 also avoids "database is locked" errors under load.
+	// Migration 070 also depends on it (see applyMigrations).
 	db.SetMaxOpenConns(1)
 
 	// Enforce foreign keys explicitly regardless of what the DSN
@@ -83,10 +84,13 @@ func (s *SQLiteStore) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
 
-// applyMigrations runs every embedded migration file in lexical order.
-// Each file is wrapped in a transaction; if any statement fails, the
-// whole file rolls back. Already-applied migrations (tracked in the
-// schema_migrations table) are skipped.
+// applyMigrations runs every embedded migration file in lexical order,
+// one statement at a time on the store's single connection, with no
+// transaction around the file: a file that needs one opens its own.
+// Migration 070 depends on both: it turns foreign keys off for its
+// rebuild, which SQLite ignores inside a transaction and applies only
+// to the connection that sets it. Already-applied migrations (tracked
+// in the schema_migrations table) are skipped.
 func (s *SQLiteStore) applyMigrations(ctx context.Context) error {
 	// Bootstrap schema_migrations table so we can track what's been applied.
 	if _, err := s.db.ExecContext(ctx, `

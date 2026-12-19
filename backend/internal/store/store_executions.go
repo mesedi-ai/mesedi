@@ -25,6 +25,13 @@ import (
 type ExecutionStore interface {
 	// Executions.
 	CreateExecution(ctx context.Context, exec *events.Execution) error
+	// CreateExecutionSent saves a run's start with its fingerprint as
+	// sent and reports whether it was saved now; an id already saved is
+	// left as it is (migration 069).
+	CreateExecutionSent(ctx context.Context, exec *events.Execution, sent string) (bool, error)
+	// GetRunStart returns who owns a run id and its start's fingerprint,
+	// or nil when no run has that id.
+	GetRunStart(ctx context.Context, executionID string) (*RunStart, error)
 	UpdateExecution(ctx context.Context, exec *events.Execution) error
 	GetExecution(ctx context.Context, executionID string) (*events.Execution, error)
 	// PauseExecution transitions a started execution into the

@@ -25,6 +25,7 @@
  */
 
 import { decode, decodePass } from "./redact_decode.js";
+import { cutAt } from "./text_cut.js";
 
 /**
  * [rule id, pattern, severity, guard, keep-if, skip in number, need], in
@@ -761,13 +762,13 @@ export function truncateClean(text: string, max: number): string {
   if (text.length <= max) return text;
   const cleaned = redactText(text).text;
   if (cleaned.length <= max) return cleaned;
-  return cleaned.slice(0, max - 3) + "...";
+  return cutAt(cleaned, max - 3) + "...";
 }
 
 /** text cut to its first max characters, secrets removed first. */
 export function cutClean(text: string, max: number): string {
   if (text.length <= max) return text;
-  return redactText(text).text.slice(0, max);
+  return cutAt(redactText(text).text, max);
 }
 
 /** The scan's parts, for the tests only; the package does not export this module. */

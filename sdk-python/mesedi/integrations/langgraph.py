@@ -55,8 +55,8 @@ Out of scope for v1:
 from __future__ import annotations
 
 import time
-import uuid
 from typing import Any, Dict, Optional
+from .._ids import new_event_id
 
 from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
@@ -299,7 +299,7 @@ class MesediLangGraphHandler(MesediCallbackHandler):
 
         client = get_client()
         client.submit_event(Event(
-            event_id=f"evt-{uuid.uuid4().hex[:12]}",
+            event_id=new_event_id(),
             execution_id=ctx.execution_id,
             event_type=EventType.CHECKPOINT,
             sequence=ctx.next_sequence(),
@@ -334,7 +334,7 @@ class MesediLangGraphHandler(MesediCallbackHandler):
         }
         client = get_client()
         client.submit_event(Event(
-            event_id=f"evt-{uuid.uuid4().hex[:12]}",
+            event_id=new_event_id(),
             execution_id=ctx.execution_id,
             event_type=EventType.AGENT_HANDOFF,
             sequence=ctx.next_sequence(),

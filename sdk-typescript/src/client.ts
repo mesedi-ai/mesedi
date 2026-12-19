@@ -44,6 +44,25 @@ import {
 
 export const DEFAULT_BASE_URL = "https://api.mesedi.ai";
 export const DEFAULT_TIMEOUT_MS = 10_000;
+
+/**
+ * How long to wait for the server's answer to an upload, by its size.
+ * The server checks every byte of an upload for secrets and planted
+ * instructions before it answers, and a large upload of prompt text
+ * takes about 3 seconds per MB on a fast machine (an 8 MB upload took
+ * about 25 seconds). Until 0.16.2 the SDK waited a flat 10 seconds,
+ * gave up on such an upload, sent it again the same way and dropped it
+ * after four tries. The wait is now 10 seconds plus 8 seconds per MB
+ * sent with the default timeout, measured before compression (what the
+ * server checks), about 74 seconds for 8 MB. A `timeoutMs` passed to
+ * configure() is used exactly as given.
+ */
+export const UPLOAD_WAIT_BASE_MS = 10_000;
+export const UPLOAD_WAIT_MS_PER_MB = 8_000;
+
+export function uploadWaitMs(nBytes: number): number {
+  return UPLOAD_WAIT_BASE_MS + (UPLOAD_WAIT_MS_PER_MB * nBytes) / (1024 * 1024);
+}
 /**
  * How long the process waits at exit for undelivered telemetry. Bounded
  * so a Mesedi outage never holds the host program open; configurable so
@@ -141,7 +160,13 @@ export interface ConfigureOptions {
    * "https://api.mesedi.ai" (production). Override to localhost for local dev.
    */
   baseUrl?: string;
-  /** Per-request timeout in milliseconds. Default 10s. */
+  /**
+   * Per-request timeout in milliseconds. Default 10s; with the default,
+   * an event upload waits 10s plus 8s per MB of the upload before
+   * compression, because the server checks every byte for secrets and
+   * planted instructions before it answers. A value you pass is used
+   * exactly as given.
+   */
   timeoutMs?: number;
   /**
    * How long the process waits at exit for telemetry not yet delivered,
@@ -212,6 +237,8 @@ export class MesediClient {
   readonly apiKey: string;
   readonly baseUrl: string;
   readonly timeoutMs: number;
+  /** True when the caller kept the default timeout: uploads then wait by size (uploadWaitMs). */
+  private readonly uploadWaitBySize: boolean;
   readonly shutdownTimeoutMs: number;
   readonly addressesNeverContainPasswords: boolean;
   private readonly chainer: ReportChainer;
@@ -264,6 +291,7 @@ export class MesediClient {
     this.apiKey = apiKey;
     this.baseUrl = (opts.baseUrl ?? process.env["MESEDI_BASE_URL"] ?? DEFAULT_BASE_URL).replace(/\/$/, "");
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.uploadWaitBySize = opts.timeoutMs === undefined;
     this.shutdownTimeoutMs = opts.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
     this.flushIntervalMs = opts.flushIntervalMs ?? 250;
     this.batchSize = opts.batchSize ?? 100;
@@ -552,8 +580,9 @@ export class MesediClient {
 
   /**
    * One HTTP call with up to 3 retries on transient failure
-   * (network errors, 5xx). 4xx responses drop with a warning, the
-   * request is malformed and retrying won't help.
+   * (network errors, 5xx, 408 for a body sent too slowly, and 429).
+   * Other 4xx responses drop with a warning: the request is malformed
+   * and retrying won't help.
    */
   private async sendWithRetry(
     method: string,
@@ -569,6 +598,7 @@ export class MesediClient {
     const { body: finalBody, extraHeaders } = maybeCompress(rawBody);
 
     const backoffs = [100, 500, 2000];
+    const waitMs = this.requestTimeoutMs(rawBody.byteLength);
     let lastErr: unknown = null;
     for (let attempt = 0; attempt <= backoffs.length; attempt++) {
       // After shutdown gave up waiting, stop: its warning already
@@ -583,10 +613,15 @@ export class MesediClient {
             Authorization: `Bearer ${this.apiKey}`,
             "Content-Type": "application/json",
             "X-Mesedi-Schema-Version": SCHEMA_VERSION,
+            // How long this send waits for its answer, so an upload
+            // queued behind the project's earlier uploads is answered
+            // "busy, try again" (429, retried below) rather than checked
+            // after this send has given up.
+            "X-Mesedi-Wait-Seconds": String(waitMs / 1000),
             ...extraHeaders,
           },
           body: finalBody,
-          timeoutMs: this.timeoutMs,
+          timeoutMs: waitMs,
           signal: controller.signal,
         });
         if (resp.status < 400) {
@@ -608,7 +643,12 @@ export class MesediClient {
           }
           continue;
         }
-        if (resp.status >= 400 && resp.status < 500) {
+        if (resp.status === 408) {
+          // The body arrived slower than the server's upload speed
+          // floor. Temporary, like a network error: the next attempt
+          // may be faster. Until 0.16.2 it was dropped as permanent.
+          lastErr = `HTTP 408`;
+        } else if (resp.status >= 400 && resp.status < 500) {
           // Permanent failure, retrying won't help.
           this.rejectedCount++;
           console.warn(
@@ -633,6 +673,15 @@ export class MesediClient {
     console.warn(
       `mesedi: ${description} failed after ${backoffs.length + 1} attempts: ${String(lastErr)}`,
     );
+  }
+
+  /**
+   * How long one send waits for its answer. With the default timeout,
+   * as long as the server may take to check an upload of this size; a
+   * timeoutMs the caller chose is used exactly as given.
+   */
+  private requestTimeoutMs(bodyBytes: number): number {
+    return this.uploadWaitBySize ? Math.max(this.timeoutMs, uploadWaitMs(bodyBytes)) : this.timeoutMs;
   }
 
   /**

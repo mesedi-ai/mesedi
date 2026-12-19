@@ -2,6 +2,9 @@
 // Split out of postgres.go on 2026-09-12; every declaration moved verbatim.
 package store
 
+// Totals of run tokens and cost stop at the largest value their type
+// holds rather than fail (capped_totals.go).
+
 import (
 	"context"
 	"database/sql"
@@ -93,9 +96,9 @@ func (s *PostgresStore) ListFailureGroups(ctx context.Context, projectID string,
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			LEAST(GREATEST(COALESCE(SUM(NULLIF(e.estimated_cost_usd, 'NaN')::numeric), 0), -1.7976931348623157e308), 1.7976931348623157e308)::double precision AS computed_cost,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_in), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_in,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_out), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,
@@ -183,9 +186,9 @@ func (s *PostgresStore) GetFailureGroup(ctx context.Context, groupID string) (*F
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			LEAST(GREATEST(COALESCE(SUM(NULLIF(e.estimated_cost_usd, 'NaN')::numeric), 0), -1.7976931348623157e308), 1.7976931348623157e308)::double precision AS computed_cost,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_in), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_in,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_out), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,
@@ -331,9 +334,9 @@ func (s *PostgresStore) ListAnalyzedFailureGroupsByProject(
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			LEAST(GREATEST(COALESCE(SUM(NULLIF(e.estimated_cost_usd, 'NaN')::numeric), 0), -1.7976931348623157e308), 1.7976931348623157e308)::double precision AS computed_cost,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_in), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_in,
+			LEAST(GREATEST(COALESCE(SUM(e.total_tokens_out), 0), -9223372036854775808), 9223372036854775807)::bigint AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,

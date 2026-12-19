@@ -62,8 +62,8 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from typing import Any, List, Optional, Type
+from ._ids import new_event_id
 
 from mesedi._redact import truncate_clean
 from mesedi._context import current_execution_context
@@ -172,7 +172,7 @@ def _instrument_sync_anthropic(messages_class: Optional[Type[Any]]) -> bool:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -322,7 +322,7 @@ def _instrument_async_anthropic(async_messages_class: Optional[Type[Any]]) -> bo
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -441,7 +441,7 @@ def _patch_anthropic_sync_stream(messages_class: Optional[Type[Any]]) -> bool:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -509,7 +509,7 @@ def _patch_anthropic_async_stream(async_messages_class: Optional[Type[Any]]) -> 
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 

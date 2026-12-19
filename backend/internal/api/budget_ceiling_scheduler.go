@@ -168,7 +168,7 @@ func (s *BudgetCeilingScheduler) evaluate(
 				"project_id", p.ProjectID, "error", err.Error())
 			continue
 		}
-		totalBurn += cost
+		totalBurn = cappedSum(totalBurn, cost)
 	}
 
 	// Update evaluation timestamp regardless of breach state, so the

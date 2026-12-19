@@ -15,7 +15,6 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
 import { BudgetTracker } from "./halt.js";
 
 export class ExecutionContext {
@@ -94,20 +93,5 @@ export function runInExecutionContext<T>(
   return storage.run(ctx, fn);
 }
 
-/**
- * Generate a fresh execution_id matching the Python SDK's format:
- * `exec-<12 hex chars>`. UUID4-derived; the short-prefix variant is
- * easier on the eyes in logs than a full UUID and collision-resistant
- * at any plausible single-tenant scale.
- */
-export function newExecutionId(): string {
-  return "exec-" + randomUUID().replace(/-/g, "").slice(0, 12);
-}
-
-/**
- * Generate a fresh event_id matching the Python SDK's format:
- * `evt-<12 hex chars>`.
- */
-export function newEventId(): string {
-  return "evt-" + randomUUID().replace(/-/g, "").slice(0, 12);
-}
+// Ids are made in one place, ids.ts, the twin of the Python SDK's _ids.py.
+export { ID_RANDOM_BYTES, newEventId, newExecutionId } from "./ids.js";

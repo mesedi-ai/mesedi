@@ -44,6 +44,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -69,7 +71,9 @@ var supportedRequestEncodings = []string{EncodingZstd, EncodingGzip}
 
 // decompressMiddleware wraps r.Body with the matching decoder when
 // the client declared a recognized Content-Encoding. No-op when the
-// header is absent. Returns 415 on any other declared encoding.
+// header is absent. Returns 415 on any other declared encoding. A body
+// that fell below the upload speed floor while the decoder read its
+// header gets the floor's 408, not a stream error.
 func decompressMiddleware() Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,22 +85,37 @@ func decompressMiddleware() Middleware {
 			case EncodingZstd:
 				zr, err := zstd.NewReader(r.Body)
 				if err != nil {
+					if slow := floorReaderFrom(r.Context()); slow != nil && slow.tooSlow {
+						writeUploadTooSlow(w, slow.perSec)
+						return
+					}
 					writeError(w, http.StatusBadRequest,
 						"invalid Content-Encoding: zstd reader rejected the stream: "+err.Error())
 					return
 				}
-				r.Body = &zstdRequestBody{decoder: zr, underlying: r.Body}
+				body := &zstdRequestBody{decoder: zr, underlying: r.Body}
+				// Closed when the handler returns on every path (a 413 or
+				// 408 included): the server closes only the body it made,
+				// and an unclosed zstd decoder keeps its goroutines.
+				defer closeDecodedBody(w, body, &body.ended)
+				r.Body = body
 				clearEncodingMetadata(r)
 				next.ServeHTTP(w, r)
 				return
 			case EncodingGzip:
 				gr, err := gzip.NewReader(r.Body)
 				if err != nil {
+					if slow := floorReaderFrom(r.Context()); slow != nil && slow.tooSlow {
+						writeUploadTooSlow(w, slow.perSec)
+						return
+					}
 					writeError(w, http.StatusBadRequest,
 						"invalid Content-Encoding: gzip reader rejected the stream: "+err.Error())
 					return
 				}
-				r.Body = &gzipRequestBody{decoder: gr, underlying: r.Body}
+				body := &gzipRequestBody{decoder: gr, underlying: r.Body}
+				defer closeDecodedBody(w, body, &body.ended)
+				r.Body = body
 				clearEncodingMetadata(r)
 				next.ServeHTTP(w, r)
 				return
@@ -118,6 +137,24 @@ func clearEncodingMetadata(r *http.Request) {
 	r.ContentLength = -1
 }
 
+// closeDecodedBody closes a decompressed body when the handler returns.
+// A body refused before its end (413 or 408) may still have a read
+// waiting on the connection: the zstd decoder reads ahead, and closing
+// the server's body reads on to discard the rest. Against a client that
+// has stopped sending, either would hold the answer back. So when the
+// body was not read to its end, the connection's read deadline is set
+// to now first: the waiting read returns at once, and the server then
+// closes the connection rather than wait for the rest. A body read to
+// its end is closed as it is: the server is by then reading the
+// connection itself, and a deadline of now would cut that read and
+// cancel the request's context while outer middleware still uses it.
+func closeDecodedBody(w http.ResponseWriter, body io.Closer, ended *bool) {
+	if !*ended {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	}
+	_ = body.Close()
+}
+
 // zstdRequestBody adapts a zstd.Decoder into the io.ReadCloser shape
 // http.Request.Body expects. The decoder itself is an io.Reader; we
 // own the Close so we can release both the decoder's internal buffers
@@ -127,15 +164,27 @@ func clearEncodingMetadata(r *http.Request) {
 type zstdRequestBody struct {
 	decoder    *zstd.Decoder
 	underlying io.ReadCloser
+	ended      bool // a read reached the end of the body
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func (z *zstdRequestBody) Read(p []byte) (int, error) {
-	return z.decoder.Read(p)
+	n, err := z.decoder.Read(p)
+	if err == io.EOF {
+		z.ended = true
+	}
+	return n, err
 }
 
+// Close is safe to call more than once: the middleware closes the body
+// when the handler returns, and the handler may have closed it too.
 func (z *zstdRequestBody) Close() error {
-	z.decoder.Close()
-	return z.underlying.Close()
+	z.closeOnce.Do(func() {
+		z.decoder.Close()
+		z.closeErr = z.underlying.Close()
+	})
+	return z.closeErr
 }
 
 // gzipRequestBody mirrors zstdRequestBody for the gzip case. The
@@ -146,13 +195,24 @@ func (z *zstdRequestBody) Close() error {
 type gzipRequestBody struct {
 	decoder    *gzip.Reader
 	underlying io.ReadCloser
+	ended      bool // a read reached the end of the body
+	closeOnce  sync.Once
+	closeErr   error
 }
 
 func (g *gzipRequestBody) Read(p []byte) (int, error) {
-	return g.decoder.Read(p)
+	n, err := g.decoder.Read(p)
+	if err == io.EOF {
+		g.ended = true
+	}
+	return n, err
 }
 
+// Close is safe to call more than once, as zstdRequestBody's is.
 func (g *gzipRequestBody) Close() error {
-	_ = g.decoder.Close()
-	return g.underlying.Close()
+	g.closeOnce.Do(func() {
+		_ = g.decoder.Close()
+		g.closeErr = g.underlying.Close()
+	})
+	return g.closeErr
 }

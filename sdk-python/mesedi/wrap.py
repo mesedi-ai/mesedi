@@ -36,8 +36,8 @@ import hashlib
 import inspect
 import time
 import traceback
-import uuid
 from typing import Any, Callable, Optional, TypeVar
+from ._ids import new_execution_id
 
 from mesedi._context import (
     current_execution_context,
@@ -199,7 +199,7 @@ class _Run:
         execution_mode: Optional[str],
     ) -> None:
         self.client = get_client()
-        execution_id = f"exec-{uuid.uuid4().hex[:12]}"
+        execution_id = new_execution_id()
         # A run opened inside another run records the outer one as its
         # parent, as the multi-agent docs promise (the outside review of 2026-11-15). Read the
         # context BEFORE pushing this run's own.

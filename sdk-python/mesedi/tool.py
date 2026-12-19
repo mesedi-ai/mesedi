@@ -29,8 +29,8 @@ from __future__ import annotations
 import functools
 import json
 import time
-import uuid
 from typing import Any, Callable, Dict, List, Optional, TypeVar
+from ._ids import new_event_id
 
 from mesedi._redact import cut_clean, truncate_clean
 from mesedi._context import current_execution_context
@@ -351,7 +351,7 @@ def tool(func: F) -> F:
         # friends) to the object the caller holds, which is inner.
         schema_hash = _input_schema_hash(inner)
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         args_summary = _summarize_args(args, kwargs)
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()

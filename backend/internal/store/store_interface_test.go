@@ -50,8 +50,18 @@ import (
 // 302 the same day: ListLLMCallCostsInRange for the daily spend report
 // the self-run spend check reads, deliberate. 303 since 2026-11-30:
 // ExecutionDigestAlgorithm, so a run's digest is rebuilt with the method
-// its hour was anchored with, deliberate.
-const StoreMethodCount = 303
+// its hour was anchored with, deliberate. 306 since 2026-12-18: resent
+// uploads and the run owner check added SaveEventsSent, SentFingerprints
+// and OwnedExecutionIDs (migration 068), all deliberate. 307 the same
+// day: EventIDsUsedElsewhere, so an id another project uses refuses one
+// event, not an upload, deliberate. 309 the same day: CreateExecutionSent
+// and GetRunStart, so a resent run start follows the same rules as a
+// resent event (migration 069), deliberate. 310 the same day:
+// UnstorableEvents, so an upload refuses every event Postgres cannot keep
+// in one pass, deliberate. 312 the same day: RepairEvents and
+// RepairRunText, so content Postgres cannot keep is repaired and checked
+// rather than refused (owner decision, repair and keep), deliberate.
+const StoreMethodCount = 312
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()

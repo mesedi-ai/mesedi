@@ -2,6 +2,9 @@
 // Split out of sqlite.go on 2026-09-12; every declaration moved verbatim.
 package store
 
+// Totals of run tokens and cost stop at the largest value their type
+// holds rather than fail (capped_totals.go).
+
 import (
 	"context"
 	"database/sql"
@@ -102,9 +105,9 @@ func (s *SQLiteStore) ListFailureGroups(
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			MIN(MAX(TOTAL(e.estimated_cost_usd), -1.7976931348623157e308), 1.7976931348623157e308) AS computed_cost,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_in), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_in,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_out), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,
@@ -144,9 +147,9 @@ func (s *SQLiteStore) GetFailureGroup(
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			MIN(MAX(TOTAL(e.estimated_cost_usd), -1.7976931348623157e308), 1.7976931348623157e308) AS computed_cost,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_in), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_in,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_out), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,
@@ -297,7 +300,7 @@ func scanFailureGroup(r rowScanner) (*FailureGroup, error) {
 		g.TotalTokensOut = &v
 	}
 	if (tokensIn.Valid && tokensIn.Int64 > 0) || (tokensOut.Valid && tokensOut.Int64 > 0) {
-		v := tokensIn.Int64 + tokensOut.Int64
+		v := cappedTokenSum(tokensIn.Int64, tokensOut.Int64)
 		g.TotalTokens = &v
 	}
 	if sampleID.Valid {
@@ -490,9 +493,9 @@ func (s *SQLiteStore) ListAnalyzedFailureGroupsByProject(
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
 			fg.event_count, fg.affected_executions,
-			COALESCE(SUM(e.estimated_cost_usd), 0) AS computed_cost,
-			COALESCE(SUM(e.total_tokens_in), 0) AS computed_tokens_in,
-			COALESCE(SUM(e.total_tokens_out), 0) AS computed_tokens_out,
+			MIN(MAX(TOTAL(e.estimated_cost_usd), -1.7976931348623157e308), 1.7976931348623157e308) AS computed_cost,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_in), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_in,
+			CAST(MIN(MAX(TOTAL(e.total_tokens_out), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS computed_tokens_out,
 			fg.sample_execution_id,
 			fg.analysis_markdown, fg.analyzed_at, fg.analysis_model,
 			fg.analysis_playbook_signature,

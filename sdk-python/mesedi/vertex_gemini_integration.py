@@ -33,8 +33,8 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from typing import Any, Dict, Optional, Type
+from ._ids import new_event_id
 
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
@@ -121,7 +121,7 @@ def _patch_vertex_gemini_sync(model_class: Type[Any]) -> bool:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 
@@ -203,7 +203,7 @@ def _patch_vertex_gemini_async(model_class: Type[Any]) -> bool:
 
         client = get_client()
         sequence = ctx.next_sequence()
-        event_id = f"evt-{uuid.uuid4().hex[:12]}"
+        event_id = new_event_id()
         if ctx.budget_tracker is not None:
             ctx.budget_tracker.increment_steps()
 

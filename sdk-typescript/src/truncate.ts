@@ -38,6 +38,8 @@
  * rest of the SDK.
  */
 
+import { cutAt } from "./text_cut.js";
+
 /**
  * Default per-event payload cap. Covers ~99% of real-world event
  * shapes. Customers can override via `configure({ maxPayloadBytes:
@@ -125,7 +127,7 @@ export function maybeTruncate(
 
       const currentVal = result[longestKey] as string;
       const newLen = Math.max(MIN_KEEP_CHARS, Math.floor(currentVal.length / 2));
-      result[longestKey] = currentVal.slice(0, newLen) + TRUNCATION_SUFFIX;
+      result[longestKey] = cutAt(currentVal, newLen) + TRUNCATION_SUFFIX;
       if (!truncatedFields.includes(longestKey)) {
         truncatedFields.push(longestKey);
       }

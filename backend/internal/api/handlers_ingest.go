@@ -3,8 +3,11 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
@@ -15,11 +18,20 @@ import (
 // and records the start of a run. Phase 1 implementation just validates
 // shape and logs; Phase 1.5 persists to Postgres.
 func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request) {
+	received := time.Now()
 	var exec events.Execution
-	if err := decodeJSON(r, &exec); err != nil {
+	sent, err := decodeRunStart(r.Body, &exec)
+	if errors.Is(err, errIDRewritten) {
+		writeError(w, http.StatusBadRequest, runIDRewritten)
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	// Text Postgres cannot keep is repaired before any check reads it
+	// (store.RepairRunText); SQLite keeps it as sent.
+	h.Store.RepairRunText(&exec)
 	if exec.ExecutionID == "" {
 		writeError(w, http.StatusBadRequest, "execution_id is required")
 		return
@@ -59,6 +71,31 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	if exec.Status == "" {
 		exec.Status = events.StatusStarted
 	}
+	timeFilled := exec.StartedAt.IsZero()
+	if timeFilled {
+		exec.StartedAt = time.Now().UTC()
+	}
+
+	// A start sent again, as an SDK that missed the answer sends it, is
+	// answered before any check, the billing cap or any count, so a
+	// setting changed since cannot refuse it (run_resends.go).
+	lookupStart := time.Now()
+	if saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID); err != nil {
+		if h.senderLeftDuringSave(w, r, exec.ProjectID, err, lookupStart) {
+			return
+		}
+		h.Logger.Error("read run start failed", "project_id", exec.ProjectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read this run: "+err.Error())
+		return
+	} else if saved != nil {
+		h.answerRepeatedStart(w, r, &exec, sent, timeFilled, saved, received)
+		return
+	}
+
+	if runTimesOutOfRange(exec.StartedAt, exec.EndedAt) {
+		writeError(w, http.StatusBadRequest, runTimeOutOfRange)
+		return
+	}
 	if !validExecutionStatus(exec.Status) {
 		writeError(w, http.StatusBadRequest, "status must be one of started, awaiting_human, completed, crashed, halted, timeout, validation_failed")
 		return
@@ -70,10 +107,6 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, keyShapedIDMessage)
 		return
 	}
-	if exec.StartedAt.IsZero() {
-		exec.StartedAt = time.Now().UTC()
-	}
-
 	// Billing cap enforcement (Mesedi pricing alignment).
 	//
 	// Before persisting the execution, check whether the project's
@@ -105,7 +138,16 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	// are removed before it is stored (outside review round 6, N24).
 	secretFields, secretHits := h.cleanExecutionText(r.Context(), &exec)
 
-	if err := h.Store.CreateExecution(r.Context(), &exec); err != nil {
+	saveStart := time.Now()
+	created, err := h.Store.CreateExecutionSent(r.Context(), &exec, sent)
+	if errors.Is(err, store.ErrUnstorable) {
+		writeError(w, http.StatusBadRequest, runStartUnstorable)
+		return
+	}
+	if err != nil {
+		if h.senderLeftDuringSave(w, r, exec.ProjectID, err, saveStart) {
+			return
+		}
 		h.Logger.Error("create execution failed",
 			"execution_id", exec.ExecutionID,
 			"error", err.Error(),
@@ -113,15 +155,34 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "persist failed: "+err.Error())
 		return
 	}
+	if !created {
+		// Saved by another request since the check above: answered by
+		// the same rules, and counted and alerted on only once.
+		saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID)
+		if err != nil && h.senderLeftDuringSave(w, r, exec.ProjectID, err, saveStart) {
+			return
+		}
+		if err != nil || saved == nil {
+			h.Logger.Error("read run start failed", "project_id", exec.ProjectID)
+			writeError(w, http.StatusInternalServerError, "could not read this run")
+			return
+		}
+		h.answerRepeatedStart(w, r, &exec, sent, timeFilled, saved, received)
+		return
+	}
 
-	h.alertOnExecutionText(r.Context(), &exec, secretFields, secretHits)
+	// The run is saved: its alert and count go ahead even if the sender
+	// has left, as a resend is answered without repeating them.
+	done, cancelDone := context.WithTimeout(context.WithoutCancel(r.Context()), afterSaveLimit)
+	defer cancelDone()
+	h.alertOnExecutionText(done, &exec, secretFields, secretHits)
 
 	// , increment the per-period execution counter. Best-effort:
 	// a failure here logs a warning but does not propagate to the
 	// caller. Counting must never block ingest. Enforcement (Hobby
 	// silent-drop, Pro overage metering) lands in a follow-up slice
 	// that gates on this counter before the CreateExecution call.
-	if err := h.Store.IncrementExecutionsThisPeriod(r.Context(), exec.ProjectID); err != nil {
+	if err := h.Store.IncrementExecutionsThisPeriod(done, exec.ProjectID); err != nil {
 		h.Logger.Warn("increment executions counter failed (continuing)",
 			"project_id", exec.ProjectID,
 			"error", err.Error(),
@@ -181,22 +242,87 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "no project context")
 		return
 	}
-	var batch []events.Event
-	if err := decodeJSON(r, &batch); err != nil {
+	// The body is counted as it is read, after decompression, so the
+	// time kept for checking it in line matches what is checked
+	// (scan_lane_wait.go). Each event is fingerprinted from its bytes as
+	// sent (ingest_resends.go).
+	counted := &countingBody{ReadCloser: r.Body}
+	r.Body = counted
+	batch, fps, err := decodeUpload(r.Body)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
+	batch, fps, idsRefused := withoutRewrittenIDs(batch, fps)
+	for i := range idsRefused {
+		idsRefused[i].EventID = h.shownID(r.Context(), authProjectID, idsRefused[i].EventID)
+	}
+	bodyDone := time.Now()
+	if len(idsRefused) > 0 {
+		h.Logger.Warn("events refused: an id could not be kept as sent",
+			"project_id", authProjectID, "events", len(idsRefused))
+	}
 	if len(batch) == 0 {
+		if len(idsRefused) > 0 {
+			// Every event was refused for its id: each is listed with
+			// its reason, like any other refused event.
+			writeIngestReply(w, 0, idsRefused)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "empty event batch")
+		return
+	}
+
+	// Each event's fingerprint as sent, before anything changes it
+	// (ingest_resends.go). An event sent twice in this upload with
+	// different content refuses the upload before anything is saved.
+	up := fingerprintUpload(batch, fps)
+	if len(up.changed) > 0 {
+		h.refuseChangedEvents(w, r, authProjectID, h.changedEventsDetail(r.Context(), authProjectID, up.changed)+" sent twice in this upload with different content", bodyDone, pageCauseClient)
+		return
+	}
+
+	// Events already saved are answered as saved and skipped before any
+	// check runs, validation included, so a resend repeats no finding,
+	// count or alarm. An event saved with a different fingerprint
+	// refuses the whole upload.
+	resends, err := h.skipResends(r.Context(), authProjectID, up.batch, up.info.Sent)
+	if err != nil {
+		if h.senderLeftDuringSave(w, r, authProjectID, err, bodyDone) {
+			return
+		}
+		h.Logger.Error("sort upload failed", "project_id", authProjectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read this project's saved events: "+err.Error())
+		return
+	}
+	if len(resends.changed) > 0 {
+		h.refuseChangedEvents(w, r, authProjectID, h.changedEventsDetail(r.Context(), authProjectID, resends.changed)+" already saved with different content", bodyDone, pageCauseClient)
 		return
 	}
 
 	// First pass: validate and defaulting. Reject malformed events
 	// individually so a single bad event in a batch doesn't poison the
 	// whole transaction.
-	accepted, refused := validateIngestBatch(batch, h.Logger, func(id string) bool {
-		return h.keyShapedID(r.Context(), authProjectID, id)
-	})
+	// The project's settings are read once for the whole upload.
+	accepted, refused := validateIngestBatch(resends.keep, h.Logger, h.keyShapedIDChecker(r.Context(), authProjectID))
+	refused = append(idsRefused, refused...)
+
+	// An upload writes only into its own project's runs, and an id
+	// another project already uses is refused for that event alone.
+	accepted, foreign, err := h.refuseForeignEvents(r.Context(), authProjectID, accepted)
+	if err != nil {
+		if h.senderLeftDuringSave(w, r, authProjectID, err, bodyDone) {
+			return
+		}
+		h.Logger.Error("sort upload failed", "project_id", authProjectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read this project's runs: "+err.Error())
+		return
+	}
+	refused = append(refused, foreign...)
+	if len(accepted) == 0 {
+		writeIngestReply(w, resends.alreadySaved, refused)
+		return
+	}
 
 	// Report chaining and signing, before anything rewrites a payload:
 	// each chained report is fingerprinted exactly as received, and a
@@ -204,7 +330,46 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// report_chain.go.
 	accepted, chainRows, chainRefused := h.prepareReportChain(r.Context(), authProjectID, accepted)
 	refused = append(refused, chainRefused...)
-	rejected := len(refused)
+
+	// Content Postgres cannot keep or read back (a NUL character, half a
+	// character, bytes that are not UTF-8, a number beyond its range) is
+	// repaired here, after each event is fingerprinted as sent and before
+	// any check reads it, so every check sees the event and it is kept
+	// (owner decision of 18 December 2026). SQLite keeps it as sent.
+	if n := h.Store.RepairEvents(accepted); n > 0 {
+		h.Logger.Info("event content repaired for this database", "project_id", authProjectID, "repairs", n)
+	}
+
+	// The checks below are the most expensive part of an upload, so
+	// they run in one of the project's scan lanes: a project's heavy
+	// uploads queue behind each other (scan_lanes.go).
+	// An upload whose sender has gone is answered 499, not 5xx: nobody
+	// is left to read the answer, and a 5xx pages the operator
+	// (middleware.go), so a client that queues uploads and disconnects
+	// could otherwise set off a page per upload.
+	// An upload whose stated wait no longer leaves room for its check
+	// is answered 429 with Retry-After, which the SDKs resend after
+	// (scan_lane_wait.go): checking it now would be wasted work.
+	leaveLane, laneErr := h.enterScanLaneWithin(r, authProjectID, bodyDone, counted.n)
+	if errors.Is(laneErr, errLineWaitTooLong) {
+		h.Logger.Warn("upload answered busy: its stated wait leaves no room for its check",
+			"project_id", authProjectID, "body_bytes", counted.n)
+		w.Header().Set("Retry-After", strconv.Itoa(busyRetryAfterSeconds))
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
+			"this project's earlier uploads are still being checked, and this upload could not be checked within the time its sender waits; try again in %d seconds",
+			busyRetryAfterSeconds))
+		return
+	}
+	if laneErr != nil {
+		h.Logger.Warn("upload abandoned while waiting for a scan lane",
+			"project_id", authProjectID, "error", laneErr.Error())
+		writeError(w, statusClientClosedRequest,
+			"the request ended while waiting for this project's earlier uploads to be checked; send it again")
+		return
+	}
+	// leaveLane is safe to call twice; the deferred call frees the lane
+	// if a check panics, so the project is never left waiting forever.
+	defer leaveLane()
 
 	// +  scan + redact outbound LLM /
 	// tool payloads against the DLP rule registry (built-ins) plus
@@ -213,44 +378,107 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// hits also generate a sibling dlp_scan_result event that the
 	// data_leakage detector consumes downstream. Nil scanner (local
 	// dev) leaves the batch unchanged.
-	var customMatched []string
+	var customMatched []patternMatch
 	accepted, customMatched = h.applyDLPToBatch(r.Context(), authProjectID, accepted)
-	//  increment match_count once per matched custom
-	// pattern_id (de-dup; a single pattern firing 10 times in one
-	// batch should bump the counter once, not ten times, the
-	// dashboard "this rule is doing work" signal is more useful as
-	// "fired on N executions" than "matched N times across executions").
-	for _, pid := range uniqueStrings(customMatched) {
-		h.incrementCustomPatternMatch(r.Context(), authProjectID, pid)
-	}
 
 	// Injected instructions in what tools and MCP servers returned, or
 	// in their descriptions. Runs after redaction so the recorded
 	// excerpt never holds a secret. See tool_output_injection.go.
-	var injectionMatched []string
+	var injectionMatched []patternMatch
 	accepted, injectionMatched = h.scanToolOutputForInjection(r.Context(), authProjectID, accepted)
-	for _, pid := range uniqueStrings(injectionMatched) {
-		h.incrementCustomPatternMatch(r.Context(), authProjectID, pid)
+	leaveLane()
+	if err := r.Context().Err(); err != nil {
+		// The sender has gone, so the checks stopped early and the
+		// batch may be only partly checked: save nothing. The SDK sends
+		// the batch again, and it is checked in full then.
+		h.Logger.Warn("upload abandoned during its checks; nothing saved",
+			"project_id", authProjectID, "error", err.Error())
+		writeError(w, statusClientClosedRequest,
+			"the request ended while this upload was being checked; nothing was saved; send it again")
+		return
 	}
-
 	// Chain rows go first. A batch whose events then fail to save is
 	// retried by the SDK, and the rows are idempotent; the completion
 	// check counts only rows whose report was stored.
+	saveStart := time.Now()
 	if err := h.Store.SaveReportChainRows(r.Context(), chainRows); err != nil {
+		if h.senderLeftDuringSave(w, r, authProjectID, err, saveStart) {
+			return
+		}
 		h.Logger.Error("save report chain failed", "error", err.Error(), "batch_size", len(chainRows))
 		writeError(w, http.StatusInternalServerError, "persist failed: "+err.Error())
 		return
 	}
 
-	if err := h.Store.SaveEvents(r.Context(), accepted); err != nil {
+	// Each finding Mesedi wrote is saved only with its event, so two
+	// copies of one upload arriving at once, or a resent event saved
+	// before fingerprints were kept, never add a second finding.
+	linkFindings(accepted, up.info)
+	inserted, err := h.Store.SaveEventsSent(r.Context(), accepted, up.info)
+	// An event the store refuses alone (an id another project took
+	// after the check above, a run removed since, or an id the database
+	// cannot store) is refused and logged; the rest is saved again
+	// without it and its findings.
+	// Refusals at the save are rare (two uploads racing); each costs one
+	// more save, and a sender who left stops them.
+	for tries := 0; err != nil && tries < len(batch) && r.Context().Err() == nil; tries++ {
+		var one *store.EventRefusedError
+		if !errors.As(err, &one) {
+			break
+		}
+		reason := storeRefusalReason(one.Kind)
+		h.Logger.Warn("event refused as it was saved", "project_id", authProjectID, "reason", reason)
+		refused = append(refused, ingestRefusal{EventID: h.shownID(r.Context(), authProjectID, one.EventID), Reason: reason})
+		accepted = withoutEvent(accepted, one.EventID, up.info.ParentOf)
+		inserted, err = h.Store.SaveEventsSent(r.Context(), accepted, up.info)
+	}
+	if pending := (*store.EventRefusedError)(nil); errors.As(err, &pending) && r.Context().Err() != nil {
+		err = r.Context().Err() // the sender left while refusals were saved again
+	}
+	if err != nil {
+		// The store's own comparison, for two copies arriving at once
+		// and events saved before fingerprints were kept.
+		var changed *store.EventChangedError
+		if errors.As(err, &changed) {
+			h.refuseChangedEvents(w, r, authProjectID, h.changedEventsDetail(r.Context(), authProjectID, []string{changed.EventID})+" already saved with different content", saveStart, pageCauseStore)
+			return
+		}
+		if h.senderLeftDuringSave(w, r, authProjectID, err, saveStart) {
+			return
+		}
 		h.Logger.Error("save events failed", "error", err.Error(), "batch_size", len(accepted))
 		writeError(w, http.StatusInternalServerError, "persist failed: "+err.Error())
 		return
 	}
 
-	h.signalEventsAfterDigest(r, authProjectID, accepted)
+	// Increment match_count once per matched custom pattern_id (de-dup;
+	// a single pattern firing 10 times in one batch should bump the
+	// counter once, not ten times, the dashboard "this rule is doing
+	// work" signal is more useful as "fired on N executions" than
+	// "matched N times across executions"). Counted only for events
+	// saved now, so an abandoned upload, a resend and a second copy
+	// arriving at once are not counted again.
+	// The events are saved: their counts go ahead even if the sender has
+	// left, as a resend is answered without repeating them.
+	afterSave, cancelAfterSave := context.WithTimeout(context.WithoutCancel(r.Context()), afterSaveLimit)
+	defer cancelAfterSave()
+	for _, pid := range patternsOfSaved(customMatched, inserted) {
+		h.incrementCustomPatternMatch(afterSave, authProjectID, pid)
+	}
+	for _, pid := range patternsOfSaved(injectionMatched, inserted) {
+		h.incrementCustomPatternMatch(afterSave, authProjectID, pid)
+	}
 
+	saved := make([]events.Event, 0, len(accepted))
+	sentSaved := 0
 	for _, evt := range accepted {
+		if _, sentByClient := up.info.Sent[evt.EventID]; sentByClient {
+			sentSaved++
+		}
+		if !inserted[evt.EventID] {
+			continue
+		}
+		saved = append(saved, evt)
 		h.Logger.Info("event ingested",
 			"event_id", evt.EventID,
 			"execution_id", evt.ExecutionID,
@@ -260,18 +488,45 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 			"payload_bytes", len(evt.Payload),
 		)
 	}
+	if len(saved) > 0 {
+		h.signalEventsAfterDigest(r.WithContext(afterSave), authProjectID, saved)
+	}
 
+	// accepted counts the client's own events that are saved, now or
+	// before (an SDK's resend), never the findings Mesedi wrote.
+	writeIngestReply(w, sentSaved+resends.alreadySaved, refused)
+}
+
+// writeIngestReply answers a saved upload. accepted counts events saved
+// now and events already saved before (an SDK's resend). Each refused
+// report and why are listed; SDKs that predate that field read only the
+// status code, so adding it breaks none of them.
+func writeIngestReply(w http.ResponseWriter, accepted int, refused []ingestRefusal) {
 	reply := map[string]any{
 		"ok":       true,
-		"accepted": len(accepted),
-		"rejected": rejected,
+		"accepted": accepted,
+		"rejected": len(refused),
 	}
-	// Each refused report and why. SDKs that predate this field read
-	// only the status code, so adding it breaks none of them.
 	if len(refused) > 0 {
 		reply["refused"] = refused
 	}
 	writeJSON(w, http.StatusOK, reply)
+}
+
+// refuseChangedEvents answers 409 for an upload holding an event whose
+// content differs from what is saved, or from another copy in the same
+// upload: nothing of its events is saved, and the operator is paged,
+// because a saved event should never change; pages for this cause are
+// limited per project (changed_event_pages.go), the log never is. 409
+// is permanent to the SDKs, so they do not send it again.
+func (h *Handlers) refuseChangedEvents(w http.ResponseWriter, r *http.Request, projectID, detail string, started time.Time, cause string) {
+	detail = h.cleanText(r.Context(), detail)
+	h.Logger.Error("upload refused: an event changed", "project_id", projectID, "cause", cause, "detail", detail)
+	if changedEventPages.allow(projectID, time.Now()) {
+		fireAlertWebhook(r, http.StatusConflict, time.Since(started).Milliseconds(), projectID, h.Logger)
+	}
+	writeError(w, http.StatusConflict,
+		"an event in this upload differs from one already saved or sent with the same id, so none of this upload's events were saved: "+detail)
 }
 
 // RecordIntegritySigAfterDigest is the record_integrity signature for an
@@ -323,4 +578,42 @@ func (h *Handlers) groupEventsAfterAnchoring(r *http.Request, projectID, executi
 	h.Logger.Info("record integrity signal",
 		"execution_id", executionID, "signature", RecordIntegritySigAfterDigest, "events_after_anchoring", n)
 	h.maybeFireWebhook(r, projectID, store.FailureClassRecordIntegrity, RecordIntegritySigAfterDigest, isNew, gErr)
+}
+
+// saveHangLimit is how long a save may run before a cut-off save is
+// read as the database's fault rather than the sender's. Saves of an
+// upload take milliseconds; one still running after this long means
+// the database is not answering.
+var saveHangLimit = 5 * time.Second
+
+// afterSaveLimit bounds the counts, alerts and alarms that go ahead after
+// a save even when the sender has left: they are not stopped by the
+// sender, so they are stopped by this instead of waiting as long as the
+// database does.
+const afterSaveLimit = 30 * time.Second
+
+// senderLeftDuringSave answers 499 when a save failed only because the
+// sender had already gone: the save ran on the request's context, so it
+// was cancelled with it, and the transaction saved nothing. Nobody is
+// left to read the answer, and a 5xx would page the operator
+// (middleware.go) for every upload whose sender gave up. The SDK sends
+// the batch again; saved chain rows are idempotent and the events were
+// not saved.
+//
+// It does not answer when the save failed for another reason, or when
+// the save had already run past saveHangLimit: a database that hangs
+// until every sender gives up is a fault, and the caller's 5xx pages
+// the operator for it. Reports whether it answered.
+func (h *Handlers) senderLeftDuringSave(w http.ResponseWriter, r *http.Request, projectID string, err error, saveStart time.Time) bool {
+	if r.Context().Err() == nil || !errors.Is(err, context.Canceled) {
+		return false
+	}
+	if time.Since(saveStart) > saveHangLimit {
+		return false
+	}
+	h.Logger.Warn("request abandoned while it was being saved; send it again",
+		"project_id", projectID, "error", err.Error())
+	writeError(w, statusClientClosedRequest,
+		"the request ended while it was being saved; send it again")
+	return true
 }

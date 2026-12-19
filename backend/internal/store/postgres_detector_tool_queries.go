@@ -17,11 +17,11 @@ func (s *PostgresStore) FindFirstFailedTool(ctx context.Context, executionID str
 	var name sql.NullString
 	var exc sql.NullString
 	err = s.db.QueryRowContext(ctx, `
-		SELECT (payload::jsonb->>'tool_name'),
-		       (payload::jsonb->>'exception_type')
+		SELECT (readable_jsonb(payload)->>'tool_name'),
+		       (readable_jsonb(payload)->>'exception_type')
 		FROM tool_events
 		WHERE execution_id = $1
-		  AND (payload::jsonb->>'status') = 'failed'
+		  AND (readable_jsonb(payload)->>'status') = 'failed'
 		ORDER BY sequence ASC
 		LIMIT 1
 	`, executionID).Scan(&name, &exc)
@@ -49,11 +49,11 @@ func (s *PostgresStore) FindFirstThrottlingSignal(ctx context.Context, execution
 	var reason, provider, dimension, circuitState sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
-			(payload::jsonb->>'event_type'),
-			(payload::jsonb->>'provider'),
-			(payload::jsonb->>'quota_dimension'),
-			(payload::jsonb->>'circuit_state')
-		FROM events
+			(readable_jsonb(payload)->>'event_type'),
+			(readable_jsonb(payload)->>'provider'),
+			(readable_jsonb(payload)->>'quota_dimension'),
+			(readable_jsonb(payload)->>'circuit_state')
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'infrastructure_event'
 		ORDER BY sequence ASC
@@ -102,14 +102,14 @@ func (s *PostgresStore) FindFirstDLPSignalForSeverities(
 		args = append(args, sev)
 	}
 	query := `
-		SELECT (payload::jsonb #>> '{hits,0,rule_id}')
-		FROM events
+		SELECT (readable_jsonb(payload) #>> '{hits,0,rule_id}')
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'dlp_scan_result'
-		  AND (payload::jsonb->>'highest_severity') IN (` +
+		  AND (readable_jsonb(payload)->>'highest_severity') IN (` +
 		strings.Join(placeholders, ",") + `)
 		ORDER BY
-			CASE (payload::jsonb->>'highest_severity')
+			CASE (readable_jsonb(payload)->>'highest_severity')
 				WHEN 'critical' THEN 0
 				WHEN 'high'     THEN 1
 				WHEN 'medium'   THEN 2
@@ -171,12 +171,12 @@ func (s *PostgresStore) ListSuccessfulToolReturns(
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (ev.payload::jsonb->>'return_value')
+		SELECT (readable_jsonb(ev.payload)->>'return_value')
 		FROM tool_events ev
 		JOIN executions ex ON ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
-		  AND (ev.payload::jsonb->>'tool_name') = $2
-		  AND COALESCE(ev.payload::jsonb->>'status', 'ok') != 'failed'
+		  AND (readable_jsonb(ev.payload)->>'tool_name') = $2
+		  AND COALESCE(readable_jsonb(ev.payload)->>'status', 'ok') != 'failed'
 		  AND ev.execution_id != $3
 		ORDER BY ev.timestamp DESC
 		LIMIT $4
@@ -216,11 +216,11 @@ func (s *PostgresStore) ListToolDescriptions(
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (ev.payload::jsonb->>'tool_description')
+		SELECT (readable_jsonb(ev.payload)->>'tool_description')
 		FROM tool_events ev
 		JOIN executions ex ON ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
-		  AND (ev.payload::jsonb->>'tool_name') = $2
+		  AND (readable_jsonb(ev.payload)->>'tool_name') = $2
 		  AND ev.execution_id != $3
 		ORDER BY ev.timestamp DESC
 		LIMIT $4
@@ -250,10 +250,10 @@ func (s *PostgresStore) ListToolDescriptions(
 // of the same name.
 func (s *PostgresStore) ListToolNamesInExecution(ctx context.Context, executionID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT (payload::jsonb->>'tool_name')
+		SELECT DISTINCT (readable_jsonb(payload)->>'tool_name')
 		FROM tool_events
 		WHERE execution_id = $1
-		  AND COALESCE(payload::jsonb->>'status', 'ok') != 'failed'
+		  AND COALESCE(readable_jsonb(payload)->>'status', 'ok') != 'failed'
 	`, executionID)
 	if err != nil {
 		return nil, fmt.Errorf("list tool names: %w", err)
@@ -309,13 +309,13 @@ func (s *PostgresStore) FindFirstFailedValidator(
 	var sev sql.NullString
 	var cat sql.NullString
 	err = s.db.QueryRowContext(ctx, `
-		SELECT (payload::jsonb->>'name'),
-		       (payload::jsonb->>'severity'),
-		       (payload::jsonb->>'category')
-		FROM events
+		SELECT (readable_jsonb(payload)->>'name'),
+		       (readable_jsonb(payload)->>'severity'),
+		       (readable_jsonb(payload)->>'category')
+		FROM readable_events
 		WHERE execution_id = $1
 		  AND event_type = 'validator_result'
-		  AND (payload::jsonb->>'passed') = 'false'
+		  AND (readable_jsonb(payload)->>'passed') = 'false'
 		ORDER BY sequence ASC
 		LIMIT 1
 	`, executionID).Scan(&name, &sev, &cat)

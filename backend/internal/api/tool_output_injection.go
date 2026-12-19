@@ -79,7 +79,7 @@ func (h *Handlers) scanToolOutputForInjection(
 	ctx context.Context,
 	projectID string,
 	batch []events.Event,
-) (newBatch []events.Event, customMatchedPatternIDs []string) {
+) (newBatch []events.Event, customMatched []patternMatch) {
 	if !batchHasToolCalls(batch) {
 		return batch, nil
 	}
@@ -89,9 +89,14 @@ func (h *Handlers) scanToolOutputForInjection(
 	}
 	custom, _ := h.loadCustomPatternsForDetector(ctx, projectID, "prompt_injection")
 
-	var matched []string
+	var matched []patternMatch
 	out := make([]events.Event, 0, len(batch))
 	for i := range batch {
+		if ctx.Err() != nil {
+			// The sender has gone; the caller saves nothing (see
+			// HandleIngestEvents), so stop and free the scan lane.
+			return out, matched
+		}
 		evt := batch[i]
 		out = append(out, evt)
 		finding, ok := findInjectionInToolEventWith(evt, custom, settings.ToolOutputPrecise, settings.CustomRuleWorkSteps())
@@ -99,7 +104,7 @@ func (h *Handlers) scanToolOutputForInjection(
 			continue
 		}
 		if finding.patternID != "" {
-			matched = append(matched, finding.patternID)
+			matched = append(matched, patternMatch{EventID: evt.EventID, PatternID: finding.patternID})
 		}
 		sibling, err := buildInjectionScanResultEvent(evt, finding)
 		if err != nil {

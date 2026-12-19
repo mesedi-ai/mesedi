@@ -18,7 +18,7 @@ about to be dispatched. This means a worst-case "fire 100 events then
 a PATCH" produces 2 HTTP calls (one batched events, one PATCH); a
 best-case "fire 100 events" produces 1 HTTP call.
 
-**Retry.** Transient failures (network errors, 5xx) retry up to 3 times
+**Retry.** Transient failures (network errors, 5xx, 408) retry up to 3 times
 with exponential backoff (0.1s, 0.5s, 2.0s). Permanent failures (4xx)
 drop the item with a warning log, retrying a malformed request never
 helps.
@@ -63,6 +63,28 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 # requests.body_limit_mb setting; set max_request_bytes to match a
 # lower one. Event uploads are split to stay under it.
 DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+# How long to wait for the server's answer to an upload, by its size.
+# The server checks every byte of an upload for secrets and planted
+# instructions before it answers, and a large upload of prompt text
+# takes about 3 seconds per MB on a fast machine (an 8 MB upload took
+# about 25 seconds). Until 0.14.2 the SDK waited a flat 10 seconds, gave
+# up on such an upload, sent it again the same way and dropped it after
+# four tries. With the default timeout the wait is now 10 seconds plus 8
+# seconds per MB sent, measured before compression (what the server
+# checks), about 74 seconds for 8 MB. A timeout passed to
+# mesedi.configure() is used exactly as given.
+UPLOAD_WAIT_BASE_SECONDS = 10.0
+UPLOAD_WAIT_SECONDS_PER_MB = 8.0
+
+# The header that tells the server how many seconds a send waits for
+# its answer (see the server's scan_lane_wait.go).
+WAIT_HEADER = "X-Mesedi-Wait-Seconds"
+
+
+def upload_wait_seconds(n_bytes: int) -> float:
+    """Seconds to wait for the answer to an upload of n_bytes."""
+    return UPLOAD_WAIT_BASE_SECONDS + UPLOAD_WAIT_SECONDS_PER_MB * n_bytes / (1024 * 1024)
 
 
 def encode_event_batches(dicts: List[Any], max_request_bytes: int) -> List[Tuple[int, bytes]]:
@@ -183,8 +205,13 @@ class EventShipper:
         endpoint: str = "",
         max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
         report_signer: Optional[ReportSigner] = None,
+        upload_wait_by_size: bool = False,
     ):
         self._http = http
+        # True when the caller kept the default timeout: then an upload
+        # waits for its answer by its size (upload_wait_seconds). A
+        # timeout the caller chose is used exactly as given.
+        self._upload_wait_by_size = upload_wait_by_size
         # Report chaining (and signing, when a signer is configured),
         # applied in this shipper's worker thread as each event leaves
         # the queue, in send order. See _chain.py.
@@ -510,11 +537,32 @@ class EventShipper:
         body, extra_headers = maybe_compress(serialized)
         headers = {"Content-Type": "application/json", **extra_headers}
 
+        # With the default timeout, wait for the answer as long as the
+        # server may take to check this upload. A timeout the caller
+        # chose is left exactly as it is.
+        timeout: Any = httpx.USE_CLIENT_DEFAULT
+        configured = self._http.timeout
+        wait = configured.read
+        if self._upload_wait_by_size:
+            wait = max(configured.read or 0.0, upload_wait_seconds(len(serialized)))
+            timeout = httpx.Timeout(
+                connect=configured.connect,
+                read=wait,
+                write=configured.write,
+                pool=configured.pool,
+            )
+        # Tell the server how long this send waits for its answer, so
+        # an upload queued behind the project's earlier uploads is
+        # answered "busy, try again" (429, retried below) rather than
+        # checked after this send has given up. No timeout, no header.
+        if wait:
+            headers[WAIT_HEADER] = f"{wait:g}"
+
         backoffs = [0.1, 0.5, 2.0]
         last_err: Any = None
         for attempt in range(self._max_retries + 1):
             try:
-                r = self._http.request(method, url, content=body, headers=headers)
+                r = self._http.request(method, url, content=body, headers=headers, timeout=timeout)
                 if r.status_code < 400:
                     self._delivered_count += 1
                     self._note_refused_reports(r, description)
@@ -531,6 +579,12 @@ class EventShipper:
                         wait = min(_retry_after_seconds(r), _MAX_RETRY_AFTER_SECONDS)
                         if wait > backoffs[attempt]:
                             time.sleep(wait - backoffs[attempt])
+                elif r.status_code == 408:
+                    # The body arrived slower than the server's upload
+                    # speed floor. Temporary, like a network error: the
+                    # next attempt may be faster. Until 0.14.2 it was
+                    # dropped as a permanent rejection.
+                    last_err = "HTTP 408"
                 elif 400 <= r.status_code < 500:
                     # Permanent failure: retrying won't help.
                     self._rejected_count += 1

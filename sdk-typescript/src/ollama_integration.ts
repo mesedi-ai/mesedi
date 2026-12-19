@@ -43,6 +43,7 @@ import { getClient } from "./client.js";
 import { currentExecutionContext, newEventId } from "./context.js";
 import { classifyOllamaException } from "./errors.js";
 import { Event, EventType, utcNowRfc3339 } from "./events.js";
+import { cutAt } from "./text_cut.js";
 
 const MAX_SYSTEM = 1000;
 const MAX_USER_MSG = 1000;
@@ -366,7 +367,7 @@ function truncate(s: string, limit: number): string {
   // Secrets out before cutting (see redact.ts truncateClean).
   const cleaned = redactText(s).text;
   if (cleaned.length <= limit) return cleaned;
-  return cleaned.slice(0, limit) + "...[truncated]";
+  return cutAt(cleaned, limit) + "...[truncated]";
 }
 
 // ──────────────────────────────────────────────────────────────────────

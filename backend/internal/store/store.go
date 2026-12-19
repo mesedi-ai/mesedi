@@ -788,9 +788,12 @@ type ListFailureGroupsOpts struct {
 //
 // Depth=0 is the root; each subsequent depth level is a generation
 // of children. Nodes within a level are ordered by started_at ASC.
-// Cycles are impossible in the current schema (parent_execution_id
-// points BACKWARD in time only), but the traversal guard depth still
-// enforces a hard cap so a malformed self-pointing row can't loop.
+// A parent link is kept as sent (migration 070), so links can form a
+// loop. Each run has one parent, so a loop below a run passes through
+// that run: the walk down never returns to it, and so visits each run
+// once. The walk up is one run per level up to the depth cap, and
+// oneNodePerRun keeps each run once, at the depth nearest the run asked
+// about.
 type TopologyNode struct {
 	ExecutionID       string     `json:"execution_id"`
 	ParentExecutionID *string    `json:"parent_execution_id,omitempty"`

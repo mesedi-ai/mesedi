@@ -354,6 +354,17 @@ func (r digestRepo) idsParam(ids []string) (string, string, error) {
 	if ids == nil {
 		ids = []string{}
 	}
+	if r.pg {
+		// An id holding a NUL character cannot be in a Postgres text
+		// column, so it matches nothing; asking would fail the query.
+		kept := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if !unstorableID(id) {
+				kept = append(kept, id)
+			}
+		}
+		ids = kept
+	}
 	raw, err := json.Marshal(ids)
 	if err != nil {
 		return "", "", fmt.Errorf("encode ids: %w", err)

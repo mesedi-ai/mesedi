@@ -25,6 +25,33 @@ import (
 type DetectionStore interface {
 	// Events (batch ingest path is the hot one; single-event ingest is for tests).
 	SaveEvents(ctx context.Context, batch []events.Event) error
+	// SaveEventsSent is SaveEvents with what the upload handler knows
+	// about the batch (SentInfo); it returns the ids inserted now. See
+	// event_repeats.go.
+	SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error)
+	// SentFingerprints returns, for each of ids already saved in one of
+	// projectID's runs, its fingerprint as sent ("" when saved before
+	// migration 068).
+	SentFingerprints(ctx context.Context, projectID string, ids []string) (map[string]string, error)
+	// OwnedExecutionIDs returns which of ids name runs of projectID; an
+	// upload may write only into its own project's runs.
+	OwnedExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error)
+	// EventIDsUsedElsewhere returns which of ids are saved in runs of
+	// other projects; event ids are unique across the whole server.
+	EventIDsUsedElsewhere(ctx context.Context, projectID string, ids []string) (map[string]bool, error)
+	// UnstorableEvents returns which events of batch this database
+	// cannot keep: on Postgres, ids or a type holding a NUL character or
+	// too long to index. SQLite keeps every event.
+	UnstorableEvents(ctx context.Context, batch []events.Event) (map[string]bool, error)
+	// RepairEvents repairs, in place, event content this database cannot
+	// keep or read back, and returns how many repairs it made: on
+	// Postgres a NUL character, half a character, bytes that are not
+	// UTF-8, or a number beyond its range. SQLite keeps every event as
+	// sent and repairs nothing.
+	RepairEvents(batch []events.Event) int
+	// RepairRunText repairs a run's own text the same way (its ids are
+	// never repaired), and returns how many repairs it made.
+	RepairRunText(e *events.Execution) int
 
 	// Failure groups (Phase 3a, crash detection, Phase 3b/4, loops).
 	//

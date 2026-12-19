@@ -33,6 +33,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from ._ids import new_event_id
 
 from mesedi._redact import cut_clean
 from mesedi._context import current_execution_context
@@ -97,7 +98,7 @@ def checkpoint(name: str, **metadata: Any) -> None:
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.CHECKPOINT,
         sequence=ctx.next_sequence(),
@@ -184,7 +185,7 @@ def validator_result(
         payload["category"] = cut_clean(category, _MAX_VALIDATOR_CATEGORY)
 
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.VALIDATOR_RESULT,
         sequence=ctx.next_sequence(),
@@ -290,7 +291,7 @@ def emit_llm_call(
         payload["output_tokens"] = int(output_tokens)
 
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.LLM_CALL,
         sequence=ctx.next_sequence(),
@@ -478,7 +479,7 @@ def emit_infrastructure_event(
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.INFRASTRUCTURE_EVENT,
         sequence=ctx.next_sequence(),
@@ -566,7 +567,7 @@ def emit_eval_score(
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.EVAL_SCORE,
         sequence=ctx.next_sequence(),
@@ -631,7 +632,7 @@ def emit_memory_operation(
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.MEMORY_OPERATION,
         sequence=ctx.next_sequence(),
@@ -733,7 +734,7 @@ def emit_agent_handoff(
 
     client = get_client()
     client.submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.AGENT_HANDOFF,
         sequence=ctx.next_sequence(),
@@ -921,7 +922,7 @@ class HumanInterventionHandle:
         # intervention event if the resume succeeds but the shipper
         # has not yet flushed.
         client.send_events([Event(
-            event_id=f"evt-{uuid.uuid4().hex[:12]}",
+            event_id=new_event_id(),
             execution_id=self.execution_id,
             event_type=EventType.HUMAN_INTERVENTION,
             sequence=0,  # ordering re-derived at the backend

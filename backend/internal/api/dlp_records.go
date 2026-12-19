@@ -12,6 +12,7 @@ import (
 
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
 	"mesedi/backend/internal/dlp"
+	"mesedi/backend/internal/store"
 )
 
 // Secrets in text written outside a report (outside review rounds 6 and
@@ -184,13 +185,30 @@ func (h *Handlers) projectBool(ctx context.Context, projectID, detector, key str
 // off by default; owner decision G7). Such an id is refused rather than
 // rewritten, because other records point to it.
 func (h *Handlers) keyShapedID(ctx context.Context, projectID, id string) bool {
-	if h.DLPScanner == nil || id == "" {
-		return false
+	return h.keyShapedIDChecker(ctx, projectID)(id)
+}
+
+// keyShapedIDChecker reads the project's settings once and checks any
+// number of ids with them, so an upload of many events reads them once,
+// not once per id.
+func (h *Handlers) keyShapedIDChecker(ctx context.Context, projectID string) func(id string) bool {
+	if h.DLPScanner == nil {
+		return func(string) bool { return false }
 	}
-	if _, hits := h.projectScanner(ctx, projectID).ScanAndRedactDecoded(id); len(hits) == 0 {
-		return false
+	scanner := h.projectScanner(ctx, projectID)
+	allowed, read := false, false
+	return func(id string) bool {
+		if id == "" {
+			return false
+		}
+		if _, hits := scanner.ScanAndRedactDecoded(id); len(hits) == 0 {
+			return false
+		}
+		if !read {
+			allowed, read = h.projectBool(ctx, projectID, "data_leakage", "allow_key_shaped_ids"), true
+		}
+		return !allowed
 	}
-	return !h.projectBool(ctx, projectID, "data_leakage", "allow_key_shaped_ids")
 }
 
 // keyShapedIDMessage is the refusal text; it never repeats the id.
@@ -237,7 +255,9 @@ func (h *Handlers) alertOnExecutionText(ctx context.Context, exec *events.Execut
 			"execution_id", exec.ExecutionID, "error", err.Error())
 		return
 	}
-	if err := h.Store.SaveEvents(ctx, []events.Event{result}); err != nil {
+	// Saved with the written-by-Mesedi mark, as every finding is, so a
+	// client event under its id is refused as changed before any check.
+	if _, err := h.Store.SaveEventsSent(ctx, []events.Event{result}, store.SentInfo{Sent: map[string]string{}}); err != nil {
 		h.Logger.Warn("dlp: save run-record scan result failed (record cleaned, no alert)",
 			"execution_id", exec.ExecutionID, "error", err.Error())
 	}

@@ -2,6 +2,9 @@
 // Split out of sqlite.go on 2026-09-12; every declaration moved verbatim.
 package store
 
+// Totals of run tokens and cost stop at the largest value their type
+// holds rather than fail (capped_totals.go).
+
 import (
 	"context"
 	"database/sql"
@@ -157,7 +160,7 @@ func scanExecutionRows(rows *sql.Rows) ([]*events.Execution, error) {
 			e.TotalTokensOut = int(tokensOut.Int64)
 		}
 		if costUSD.Valid {
-			e.EstimatedCostUSD = costUSD.Float64
+			e.EstimatedCostUSD = finiteNumber(costUSD.Float64)
 		}
 		if sdkLang.Valid {
 			e.SDKLanguage = sdkLang.String
@@ -268,7 +271,7 @@ func (s *SQLiteStore) SumExecutionCostByProjectSince(
 	projectID string,
 	since time.Time,
 ) (float64, int, error) {
-	query := "SELECT COALESCE(SUM(estimated_cost_usd), 0), COUNT(*) FROM executions WHERE project_id = ?"
+	query := "SELECT MIN(MAX(TOTAL(estimated_cost_usd), -1.7976931348623157e308), 1.7976931348623157e308), COUNT(*) FROM executions WHERE project_id = ?"
 	args := []any{projectID}
 	if !since.IsZero() {
 		query += " AND started_at >= ?"
@@ -299,10 +302,10 @@ func (s *SQLiteStore) GetCostByTenant(
 	query := `
 		SELECT
 			COALESCE(tenant_id, '') AS tenant_id,
-			COALESCE(SUM(estimated_cost_usd), 0) AS total_cost_usd,
+			MIN(MAX(TOTAL(estimated_cost_usd), -1.7976931348623157e308), 1.7976931348623157e308) AS total_cost_usd,
 			COUNT(*) AS execution_count,
-			COALESCE(SUM(total_tokens_in), 0) AS total_tokens_in,
-			COALESCE(SUM(total_tokens_out), 0) AS total_tokens_out
+			CAST(MIN(MAX(TOTAL(total_tokens_in), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS total_tokens_in,
+			CAST(MIN(MAX(TOTAL(total_tokens_out), -9223372036854775808.0), 9223372036854775807.0) AS INTEGER) AS total_tokens_out
 		FROM executions
 		WHERE project_id = ?
 	`

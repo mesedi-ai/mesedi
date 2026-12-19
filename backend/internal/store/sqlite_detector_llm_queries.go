@@ -187,7 +187,7 @@ func (s *SQLiteStore) ListHandoffEdgesInTopology(
 			SELECT e.execution_id, s.depth + 1
 			FROM executions e
 			JOIN subtree s ON e.parent_execution_id = s.execution_id
-			WHERE e.project_id = ? AND s.depth < ?
+			WHERE e.project_id = ? AND s.depth < ? AND e.execution_id <> ?
 		)
 		SELECT
 			e.execution_id,
@@ -198,7 +198,7 @@ func (s *SQLiteStore) ListHandoffEdgesInTopology(
 		JOIN subtree s ON s.execution_id = e.execution_id
 		WHERE e.event_type = 'agent_handoff'
 		ORDER BY e.timestamp ASC
-	`, rootExecutionID, projectID, projectID, maxDepth)
+	`, rootExecutionID, projectID, projectID, maxDepth, rootExecutionID)
 	if err != nil {
 		return nil, fmt.Errorf("list handoff edges in topology: %w", err)
 	}
@@ -338,7 +338,17 @@ func (s *SQLiteStore) CountHITLOutcomesInWindow(
 // parent_execution_id, descendants on children-of-current. The depth
 // guard is implemented as a level counter incremented per recursive
 // step; the LIMIT is enforced via WHERE level < ?.
-func (s *SQLiteStore) GetExecutionTopology(
+func (s *SQLiteStore) GetExecutionTopology(ctx context.Context, projectID, executionID string, maxDepth int) ([]TopologyNode, error) {
+	rows, err := s.executionTopologyRows(ctx, projectID, executionID, maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	return oneNodePerRun(rows), nil
+}
+
+// executionTopologyRows is the walk itself, every row as the query
+// returns it.
+func (s *SQLiteStore) executionTopologyRows(
 	ctx context.Context,
 	projectID, executionID string,
 	maxDepth int,
@@ -372,7 +382,7 @@ func (s *SQLiteStore) GetExecutionTopology(
 			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, d.depth + 1
 			FROM executions e
 			JOIN descendants d ON e.parent_execution_id = d.execution_id
-			WHERE e.project_id = ? AND d.depth < ?
+			WHERE e.project_id = ? AND d.depth < ? AND e.execution_id <> ?
 		)
 		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM ancestors
 		UNION
@@ -388,7 +398,7 @@ func (s *SQLiteStore) GetExecutionTopology(
 		executionID, projectID,
 		projectID, -maxDepth,
 		executionID, projectID,
-		projectID, maxDepth,
+		projectID, maxDepth, executionID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get execution topology: %w", err)
@@ -430,7 +440,10 @@ func (s *SQLiteStore) GetExecutionTopology(
 		}
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListModelsForExecution returns the distinct set of model names from

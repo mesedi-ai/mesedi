@@ -24,7 +24,9 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx" driver
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib" // also registers the "pgx" driver
 )
 
 // ErrPostgresNotYetPorted is retained as a documented sentinel even
@@ -50,10 +52,11 @@ func OpenPostgres(dsn string, logger *slog.Logger) (*PostgresStore, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("postgres dsn is empty")
 	}
-	db, err := sql.Open("pgx", dsn)
+	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(timesInUTC))
 	pingCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
@@ -178,3 +181,13 @@ func (s *PostgresStore) applyMigrations(ctx context.Context) error {
 // This file keeps the type and the open/migrate machinery.
 //
 // Cost-velocity grouping twins moved to postgres_cost_velocity.go.
+
+// timesInUTC makes every connection return times in UTC, as SQLite does,
+// whatever the server's own time zone. Otherwise a time near the end of
+// the year 9999 in UTC, which Mesedi accepts, falls in the year 10000 on
+// a server east of UTC, and no reply holding it can be written.
+func timesInUTC(_ context.Context, conn *pgx.Conn) error {
+	conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID,
+		Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+	return nil
+}

@@ -34,6 +34,10 @@ func (s *PostgresStore) groupExecutionPg(
 	// tolerated it (FKs default off), Postgres surfaced it in
 	// production as "violates foreign key constraint" warnings on
 	// every brand-new group. See lessons-learned for the trace.
+	// The group id comes from the whole signature; the group keeps it
+	// shortened (group_signatures.go).
+	full := signature
+	signature = boundedSignature(signature)
 	if executionID == "" || projectID == "" || failureClass == "" || signature == "" {
 		return false, fmt.Errorf("executionID, projectID, failureClass, signature all required")
 	}
@@ -52,7 +56,7 @@ func (s *PostgresStore) groupExecutionPg(
 	}
 	isPrimary := mayClaimPrimary && (!primaryExisting.Valid || primaryExisting.String == "")
 
-	groupID := deriveGroupID(projectID, failureClass, signature)
+	groupID := deriveGroupID(projectID, failureClass, full)
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	// Newness probe BEFORE the upsert for webhook escalation

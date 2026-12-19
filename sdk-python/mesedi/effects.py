@@ -22,8 +22,8 @@ because two names for one place look like two places.
 from __future__ import annotations
 
 import contextvars
-import uuid
 from typing import Any, Dict, Iterable, List, Optional, Union
+from ._ids import new_event_id
 
 from mesedi._context import current_execution_context
 from mesedi.client import get_client
@@ -99,7 +99,7 @@ def declare_effects(
         payload["note"] = note
 
     get_client().submit_event(Event(
-        event_id=f"evt-{uuid.uuid4().hex[:12]}",
+        event_id=new_event_id(),
         execution_id=ctx.execution_id,
         event_type=EventType.EFFECT_DECLARATION,
         sequence=ctx.next_sequence(),

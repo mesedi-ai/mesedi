@@ -307,6 +307,28 @@ func main() {
 		"api_test_key_set", cfg.StripeSecretKeyTest != "",
 	)
 
+	// Optional floor on how fast a request body must arrive, for every
+	// request on this server (upload_speed_floor.go). Unset or 0: off.
+	if raw := strings.TrimSpace(os.Getenv(api.UploadFloorEnv())); raw != "" {
+		if kb, err := api.ParseUploadFloor(raw); err != nil {
+			logger.Warn("upload speed floor setting is not valid; floor stays off",
+				"env", api.UploadFloorEnv(), "value", raw, "error", err.Error())
+		} else {
+			api.SetServerUploadFloor(kb)
+			logger.Info("upload speed floor set", "kb_per_sec", kb)
+		}
+	}
+	// How often an upload holding a changed event may page, per project
+	// (changed_event_pages.go). Unset: once an hour; 0: every time.
+	if raw := strings.TrimSpace(os.Getenv(api.ChangedEventPageEnv())); raw != "" {
+		if d, err := api.ParseChangedEventPageMinutes(raw); err != nil {
+			logger.Warn("changed event page setting is not valid; pages stay at most hourly",
+				"env", api.ChangedEventPageEnv(), "value", raw, "error", err.Error())
+		} else {
+			api.SetChangedEventPageInterval(d)
+			logger.Info("changed event page interval set", "minutes", int(d.Minutes()))
+		}
+	}
 	// 5xx alert webhook. When set, the request-log middleware
 	// POSTs an alert payload to this URL on every 5xx response so the
 	// operator gets paged before customers notice. Auto-detects Slack
@@ -464,7 +486,7 @@ func main() {
 	// in-process IP rate limiter bounds abuse.
 	signupMux := http.NewServeMux()
 	handlers.RegisterPublicRoutes(signupMux)
-	signupHandler := api.CORSMiddleware()(api.RequestBodyLimit(api.PublicRequestBodyLimit)(signupMux))
+	signupHandler := api.CORSMiddleware()(api.RequestBodyLimit(api.PublicRequestBodyLimit, logger)(api.NULTextGuard(st)(signupMux)))
 
 	// Founder-side admin dashboard. Two auth paths accepted by
 	// AdminAuth (see internal/api/admin.go):
@@ -475,7 +497,7 @@ func main() {
 	// dashboard at app.mesedi.ai can call cross-origin.
 	adminMux := http.NewServeMux()
 	handlers.RegisterAdminRoutes(adminMux)
-	adminHandler := api.CORSMiddleware()(api.AdminAuth(cfg.AdminToken, st)(api.RequestBodyLimit(api.SignedInRequestBodyLimit)(adminMux)))
+	adminHandler := api.CORSMiddleware()(api.AdminAuth(cfg.AdminToken, st)(api.RequestBodyLimit(api.SignedInRequestBodyLimit, logger)(api.NULTextGuard(st)(adminMux))))
 	logger.Info("admin endpoints configured",
 		"legacy_token", cfg.AdminToken != "",
 		"scoped_keys", true,
