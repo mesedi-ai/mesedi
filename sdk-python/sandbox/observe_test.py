@@ -7,7 +7,7 @@ called outside.
 
 Prereqs:
   - Backend running:
-      cd ../../backend && go run cmd/api/main.go
+      cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed in editable mode:
       cd ../ && python3 -m pip install -e .
 

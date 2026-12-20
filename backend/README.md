@@ -6,7 +6,7 @@ Go HTTP service that ingests AI agent execution telemetry, runs detection engine
 
 ## Quickstart (local development)
 
-Prerequisites: Go 1.21 or later (`brew install go` on macOS). go.mod asks for Go 1.27.4, and Go downloads that version automatically on first run.
+Prerequisites: Go 1.21 or later (`brew install go` on macOS). go.mod asks for Go 1.27.5, and Go downloads that version automatically on first run.
 
 ```bash
 cd backend

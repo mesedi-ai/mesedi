@@ -21,7 +21,7 @@ Python process:
 
 Prereqs:
   - Backend running with sub-slice 21b.1 deployed (the SSE endpoints).
-    cd ../../backend && go run cmd/api/main.go
+    cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed: pip install -e ..
 
 Run:

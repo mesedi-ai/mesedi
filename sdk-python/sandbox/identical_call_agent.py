@@ -16,7 +16,7 @@ Three runs:
      prompt-text than , so it gets a DIFFERENT signature hash.
 
 Prereqs:
-  - Backend running: cd ../../backend && go run cmd/api/main.go
+  - Backend running: cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed: pip install -e ..
 
 Run:

@@ -13,7 +13,7 @@ Verifies that ``instrument_crew``:
      llm_call would fire, we simulate the underlying LangChain
      handler dispatch directly)
 
-Run after starting the backend on :8080:
+Run after starting the backend on :8080 with MESEDI_DEV_BOOTSTRAP=1 (this script uses the public dev key):
 
     python3 sdk-python/sandbox/crewai_adapter_test.py
 

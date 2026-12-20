@@ -21,7 +21,8 @@ Lets you exercise the dashboard's operator Halt button end-to-end:
      result=None.
 
 Prereqs:
-  - Backend running with sub-slice 21b.1 + 21c deployed.
+  - Backend running with sub-slice 21b.1 + 21c deployed, started with
+    MESEDI_DEV_BOOTSTRAP=1 (this script uses the public dev key).
   - SDK installed (mesedi v0.0.8+).
 
 Run:

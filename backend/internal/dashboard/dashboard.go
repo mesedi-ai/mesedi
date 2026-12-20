@@ -6,10 +6,11 @@
 // What this is: a single static HTML file (with inline CSS + JS, no
 // build step, no framework) embedded in the Go binary and served at
 // GET /ui/. Hits the same backend's read-side endpoints to render
-// failure_groups live. Hardcodes the dev bearer token because that's
-// the only key that exists on localhost and the page is only served
-// when the backend is running locally, it's a dev convenience, not a
-// public surface.
+// failure_groups live. Sends the public dev bearer token unless a key
+// is saved in the browser, so it shows data only when the server runs
+// with MESEDI_DEV_BOOTSTRAP=1 or after a key is pasted into its "Sign in
+// as admin" prompt. It is mounted on every server, not only local ones;
+// it is a dev convenience and holds no secret of its own.
 //
 // Routing pattern: registering at `GET /ui/` lets us serve / under the
 // embedded `ui/` directory directly. The trailing slash is significant

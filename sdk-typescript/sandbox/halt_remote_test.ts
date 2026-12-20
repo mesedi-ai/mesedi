@@ -23,7 +23,8 @@
  * the SAME failure_group on the backend (deterministic group_id).
  *
  * Prereqs:
- *   - Backend running with sub-slice 21b.1 deployed.
+ *   - Backend running with sub-slice 21b.1 deployed, started with
+ *     MESEDI_DEV_BOOTSTRAP=1 (this script uses the public dev key).
  *   - SDK built: cd .. && npm run build:sandbox
  *
  * Run:

@@ -6,7 +6,7 @@
  * mesedi_sk_dev_local_only bootstrap key.
  *
  * Prereqs:
- *   - Backend running: cd ../../backend && go run cmd/api/main.go
+ *   - Backend running: cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
  *   - This package built: cd ../ && npm run build
  *
  * Run:

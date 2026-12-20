@@ -9,7 +9,7 @@ realistic agent execution looks like end-to-end, see what an SDK actually
 needs to do.
 
 Prereqs:
-  - Backend running: cd ../../backend && go run cmd/api/main.go
+  - Backend running: cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - httpx installed: pip install httpx --break-system-packages
     (or use a venv if you prefer)
 

@@ -9,7 +9,8 @@
  * the same wire format as hand-written Mesedi instrumentation.
  *
  * Prereqs:
- *   - Backend running on :8080
+ *   - Backend running on :8080, started with MESEDI_DEV_BOOTSTRAP=1
+ *     (this script uses the public dev key)
  *   - Package built: cd sdk-typescript && npm run build
  *
  * Run (after build):

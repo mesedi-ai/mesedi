@@ -16,7 +16,7 @@ new rows (one per signature bucket), each with failure_class=loops
 and an amber/warning badge.
 
 Prereqs:
-  - Backend running: cd ../../backend && go run cmd/api/main.go
+  - Backend running: cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed: pip install -e ..
 
 Run:

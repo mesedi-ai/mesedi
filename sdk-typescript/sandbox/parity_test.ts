@@ -6,7 +6,8 @@
  * injection_test.py} compressed into a single script.
  *
  * Prereqs:
- *   - Backend running on localhost:8080
+ *   - Backend running on localhost:8080, started with MESEDI_DEV_BOOTSTRAP=1
+ *     (this script uses the public dev key)
  *   - Package built: cd ../ && npm run build:sandbox
  *
  * Run:

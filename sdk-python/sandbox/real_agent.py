@@ -8,7 +8,7 @@ call (from @tool), all linked by execution_id and ordered by sequence.
 
 Prereqs:
   - Backend running:
-      cd ../../backend && go run cmd/api/main.go
+      cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed locally in editable mode:
       cd ../  &&  python3 -m pip install -e .
 

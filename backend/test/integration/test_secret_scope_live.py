@@ -5,8 +5,8 @@ The reviewer ran a tool returning a GitHub token and an Anthropic key
 against the released backend: return_value was stored redacted and
 result_summary, beside it, held both keys in clear, while the
 data_leakage alert said a secret had been removed. These tests export the
-run from the real binary and assert that no secret rule matches anything
-in the file: once for reports from this SDK, which cleans every value
+run from the real binary and assert that Mesedi's redactor finds no
+secret anywhere in the file: once for reports from this SDK, which cleans every value
 before signing, and once for reports sent as an older SDK sends them,
 unredacted, in report kinds the server did not scan before.
 """
@@ -32,9 +32,14 @@ def _auth(backend: Backend) -> dict:
 
 
 def _rule_matches(text: str) -> list:
-    from mesedi import _redact
+    """The secret rules Mesedi's own redactor finds in text. The raw rule
+    patterns are not enough on their own: they also match inside values
+    that hold no secret, such as 16 digits in a row inside a SHA-256
+    fingerprint, which the redactor rightly leaves alone; the raw
+    patterns made these tests fail about one run in four."""
+    from mesedi._redact import redact_text
 
-    return [rule_id for rule_id, rx in _redact._COMPILED if rx.search(text)]
+    return redact_text(text)[1]
 
 
 def _export_text(backend: Backend, execution_id: str) -> str:

@@ -16,7 +16,7 @@ new row (failure_class=loops, signature=step_count_10+) in addition
 to the existing crashes + time_budget groups.
 
 Prereqs:
-  - Backend running: cd ../../backend && go run cmd/api/main.go
+  - Backend running: cd ../../backend && MESEDI_DEV_BOOTSTRAP=1 go run ./cmd/api
   - SDK installed: pip install -e ..
 
 Run:

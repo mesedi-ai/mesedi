@@ -8,7 +8,7 @@ works regardless. The dispatch surface is the same shape LangChain's
 CallbackManager would use, so a passing test here implies the real
 LangChain integration works when langchain IS installed.
 
-Run after starting the backend on :8080:
+Run after starting the backend on :8080 with MESEDI_DEV_BOOTSTRAP=1 (this script uses the public dev key):
 
     python sdk-python/sandbox/langchain_adapter_test.py
 

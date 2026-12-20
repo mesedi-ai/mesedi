@@ -95,7 +95,9 @@ describe("shared redaction spec", () => {
     }
   });
 
-  it("changes nothing when it redacts a redacted text (batch 12 third attack pass)", () => {
+  // 20,000 seeded texts take about 3.5 s alone, too close to the 5 s
+  // default: it timed out once on a busy machine (20 December 2026).
+  it("changes nothing when it redacts a redacted text (batch 12 third attack pass)", { timeout: 60_000 }, () => {
     const texts: string[] = [...spec.ordinary_texts, ...spec.vectors.map((v) => v.text_parts.join(""))];
     // mulberry32, seeded, as in redact.speed.test.ts.
     let seed = 7;
