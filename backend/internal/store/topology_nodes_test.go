@@ -39,7 +39,7 @@ func TestLinksThatLoopShowEachRunOnce(t *testing.T) {
 				t.Fatalf("run naming itself: %+v %v", nodes, err)
 			}
 			handoff := json.RawMessage(`{"from_agent":"x","to_agent":"y"}`)
-			if err := c.st.SaveEvents(ctx, []events.Event{{EventID: "evt-h-" + a, ExecutionID: b, EventType: events.EventTypeAgentHandoff, Sequence: 1, Timestamp: now, Payload: handoff}}); err != nil {
+			if err := c.st.SaveEvents(ctx, proj, []events.Event{{EventID: "evt-h-" + a, ExecutionID: b, EventType: events.EventTypeAgentHandoff, Sequence: 1, Timestamp: now, Payload: handoff}}); err != nil {
 				t.Fatal(err)
 			}
 			edges, err := c.st.ListHandoffEdgesInTopology(ctx, a, proj, 8)

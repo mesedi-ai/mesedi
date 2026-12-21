@@ -309,7 +309,7 @@ func (s *BudgetCeilingScheduler) haltAllTenantExecutions(
 			continue
 		}
 		for _, e := range execs {
-			s.HaltSubs.TriggerHalt(e.ExecutionID, "tenant_budget_ceiling_breached")
+			s.HaltSubs.TriggerHalt(p.ProjectID, e.ExecutionID, "tenant_budget_ceiling_breached")
 			haltedTotal++
 		}
 	}

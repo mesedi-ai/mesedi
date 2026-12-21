@@ -31,6 +31,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -248,7 +249,7 @@ func (h *Handlers) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Request)
 			"magic-link verify not configured (MESEDI_SIGNIN_SECRET unset)")
 		return
 	}
-	if r.Header.Get(signinHeaderSecret) != h.SigninSecret {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(signinHeaderSecret)), []byte(h.SigninSecret)) != 1 {
 		writeError(w, http.StatusUnauthorized,
 			"magic-link verify requires server-to-server credential")
 		return

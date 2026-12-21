@@ -5,8 +5,9 @@ package api
 // start again when it never heard the answer. A start sent again exactly
 // as saved is answered as started, and the run is counted and alerted on
 // once; a changed one is refused with 409, nothing changes, and the
-// operator is alerted under MESEDI_CHANGED_EVENT_PAGE_MINUTES; a run id
-// another project uses is refused with no alert.
+// operator is alerted under MESEDI_CHANGED_EVENT_PAGE_MINUTES. Run ids
+// are unique within a project, so a start under an id another project
+// uses is a new run of this project, never refused or compared.
 
 import (
 	"bytes"
@@ -21,10 +22,6 @@ import (
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
 	"mesedi/backend/internal/store"
 )
-
-// runIDUsedElsewhere refuses a start whose run id another project uses;
-// run ids are unique across the whole server.
-const runIDUsedElsewhere = "this execution_id is already used; start the run with a new id"
 
 // runStartUnstorable refuses a run start or update this server's
 // database cannot hold.
@@ -63,13 +60,9 @@ func decodeRunStart(body io.Reader, exec *events.Execution) (string, error) {
 	return sentFingerprintOf(raw)
 }
 
-// answerRepeatedStart answers a start whose run id is already saved.
+// answerRepeatedStart answers a start whose run id is already saved in
+// the same project (store.GetRunStart looks in that project only).
 func (h *Handlers) answerRepeatedStart(w http.ResponseWriter, r *http.Request, exec *events.Execution, sent string, timeFilled bool, saved *store.RunStart, started time.Time) {
-	if saved.ProjectID != exec.ProjectID {
-		h.Logger.Warn("run start refused: its id is used by another project", "project_id", exec.ProjectID)
-		writeError(w, http.StatusConflict, runIDUsedElsewhere)
-		return
-	}
 	readStart := time.Now()
 	same, err := h.sameStart(r.Context(), exec, sent, timeFilled, saved)
 	if err != nil {
@@ -111,7 +104,7 @@ func (h *Handlers) sameStart(ctx context.Context, exec *events.Execution, sent s
 	if saved.Sent != "" {
 		return saved.Sent == sent, nil
 	}
-	old, err := h.Store.GetExecution(ctx, exec.ExecutionID)
+	old, err := h.Store.GetExecution(ctx, exec.ExecutionID, exec.ProjectID)
 	if err != nil {
 		return false, err
 	}

@@ -10,7 +10,8 @@
  * the bill needs the provider's admin key, which can manage the whole
  * AI account and has no read-only kind: this check reads it from an
  * environment variable and sends it only to the provider. The Mesedi
- * API key goes only to Mesedi (GET /me/spend/daily).
+ * API key goes only to Mesedi (GET /me/spend/daily), and must be a read,
+ * write or admin key, not the agent's send-only key.
  *
  * Mesedi's figure is estimated from token counts at list prices, so a
  * day is flagged only when the bill exceeds it by more than both

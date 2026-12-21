@@ -231,7 +231,7 @@ func TestPostgresRefusesEventsAndUpdatesItCannotStore(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
 	}
-	if got, err := c.h.Store.GetExecution(context.Background(), run); err != nil || got.OutputSummary != "a\uFFFD" || got.Status != events.StatusCompleted {
+	if got, err := c.h.Store.GetExecution(context.Background(), run, project); err != nil || got.OutputSummary != "a\uFFFD" || got.Status != events.StatusCompleted {
 		t.Fatalf("update saved %+v %v", got, err)
 	}
 	if _, isPG := c.h.Store.(*store.PostgresStore); !isPG {

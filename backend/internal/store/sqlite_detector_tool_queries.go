@@ -20,7 +20,7 @@ import (
 // stored as BLOB but JSON1 reads it transparently as JSON text.
 func (s *SQLiteStore) FindFirstFailedTool(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (toolName, exceptionType string, err error) {
 	var name sql.NullString
 	var exc sql.NullString
@@ -28,11 +28,11 @@ func (s *SQLiteStore) FindFirstFailedTool(
 		SELECT json_extract(payload, '$.tool_name'),
 		       json_extract(payload, '$.exception_type')
 		FROM tool_events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND json_extract(payload, '$.status') = 'failed'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&name, &exc)
+	`, executionID, projectID).Scan(&name, &exc)
 	if err == sql.ErrNoRows {
 		return "", "", nil
 	}
@@ -60,7 +60,7 @@ func (s *SQLiteStore) FindFirstFailedTool(
 // knowledge in the handler.
 func (s *SQLiteStore) FindFirstThrottlingSignal(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (string, error) {
 	var reason, provider, dimension, circuitState sql.NullString
 	err := s.db.QueryRowContext(ctx, `
@@ -70,11 +70,11 @@ func (s *SQLiteStore) FindFirstThrottlingSignal(
 			json_extract(payload, '$.quota_dimension'),
 			json_extract(payload, '$.circuit_state')
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'infrastructure_event'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&reason, &provider, &dimension, &circuitState)
+	`, executionID, projectID).Scan(&reason, &provider, &dimension, &circuitState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -98,12 +98,12 @@ func (s *SQLiteStore) FindFirstThrottlingSignal(
 // (e.g. "aws_access_key"), one failure_group per rule per project.
 func (s *SQLiteStore) FindFirstDLPSignal(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (string, error) {
 	// LEGACY: delegate to the new ForSeverities method with the
 	// historical default. Preserves backward compat for any caller
 	// or test fixture still hitting this signature directly.
-	return s.FindFirstDLPSignalForSeverities(ctx, executionID,
+	return s.FindFirstDLPSignalForSeverities(ctx, executionID, projectID,
 		[]string{"critical", "high"})
 }
 
@@ -114,18 +114,18 @@ func (s *SQLiteStore) FindFirstDLPSignal(
 // deterministic regardless of which severities are in scope.
 func (s *SQLiteStore) FindFirstDLPSignalForSeverities(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 	allowed []string,
 ) (string, error) {
 	if len(allowed) == 0 {
 		return "", fmt.Errorf("FindFirstDLPSignalForSeverities: allowed severities slice required")
 	}
 	// Build ?-placeholder list for the IN clause. args slice holds
-	// the execution_id first followed by every allowed severity in
+	// the execution_id and project first, then every allowed severity in
 	// the same order they appear in the IN clause.
 	placeholders := make([]string, len(allowed))
-	args := make([]any, 0, len(allowed)+1)
-	args = append(args, executionID)
+	args := make([]any, 0, len(allowed)+2) // any: database/sql's argument type
+	args = append(args, executionID, projectID)
 	for i, sev := range allowed {
 		placeholders[i] = "?"
 		args = append(args, sev)
@@ -133,7 +133,7 @@ func (s *SQLiteStore) FindFirstDLPSignalForSeverities(
 	query := `
 		SELECT json_extract(payload, '$.hits[0].rule_id')
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'dlp_scan_result'
 		  AND json_extract(payload, '$.highest_severity') IN (` +
 		strings.Join(placeholders, ",") + `)
@@ -167,15 +167,15 @@ func (s *SQLiteStore) FindFirstDLPSignalForSeverities(
 // detector can range over the result unconditionally.
 func (s *SQLiteStore) ListCheckpointPayloads(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'checkpoint'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoint payloads: %w", err)
 	}
@@ -209,7 +209,7 @@ func (s *SQLiteStore) ListSuccessfulToolReturns(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT json_extract(ev.payload, '$.return_value')
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND json_extract(ev.payload, '$.tool_name') = ?
 		  AND COALESCE(json_extract(ev.payload, '$.status'), 'ok') != 'failed'
@@ -250,7 +250,7 @@ func (s *SQLiteStore) ListToolDescriptions(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT json_extract(ev.payload, '$.tool_description')
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND json_extract(ev.payload, '$.tool_name') = ?
 		  AND ev.execution_id != ?
@@ -285,14 +285,14 @@ func (s *SQLiteStore) ListToolDescriptions(
 // to enumerate tools to query history for.
 func (s *SQLiteStore) ListToolNamesInExecution(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT json_extract(payload, '$.tool_name')
 		FROM tool_events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND COALESCE(json_extract(payload, '$.status'), 'ok') != 'failed'
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list tool names: %w", err)
 	}
@@ -316,14 +316,14 @@ func (s *SQLiteStore) ListToolNamesInExecution(
 // order, including failed calls. Used by the sandbox_escape detector.
 func (s *SQLiteStore) ListAllToolCallPayloads(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM tool_events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list all tool_call payloads: %w", err)
 	}
@@ -346,7 +346,7 @@ func (s *SQLiteStore) ListAllToolCallPayloads(
 // JSON-equivalent value json('false').
 func (s *SQLiteStore) FindFirstFailedValidator(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (validatorName, severityHint, category string, err error) {
 	var name sql.NullString
 	var sev sql.NullString
@@ -356,12 +356,12 @@ func (s *SQLiteStore) FindFirstFailedValidator(
 		       json_extract(payload, '$.severity'),
 		       json_extract(payload, '$.category')
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'validator_result'
 		  AND json_extract(payload, '$.passed') = 0
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&name, &sev, &cat)
+	`, executionID, projectID).Scan(&name, &sev, &cat)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
 	}

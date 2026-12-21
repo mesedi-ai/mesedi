@@ -61,7 +61,7 @@ func TestPauseResumeTransitionMatrix(t *testing.T) {
 	if err := st.ResumeExecution(ctx, "exec_lc", "proj_lc", now.Add(time.Second)); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	got, err := st.GetExecution(ctx, "exec_lc")
+	got, err := st.GetExecution(ctx, "exec_lc", "proj_lc")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -82,10 +82,10 @@ func TestExecutionCostAndEventCount(t *testing.T) {
 	st := newLifecycleTestStore(t)
 	ctx := context.Background()
 
-	if err := st.SetExecutionCost(ctx, "exec_lc", 1.25); err != nil {
+	if err := st.SetExecutionCost(ctx, "exec_lc", "proj_lc", 1.25); err != nil {
 		t.Fatalf("set cost: %v", err)
 	}
-	got, err := st.GetExecution(ctx, "exec_lc")
+	got, err := st.GetExecution(ctx, "exec_lc", "proj_lc")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestExecutionCostAndEventCount(t *testing.T) {
 
 	payload, _ := json.Marshal(map[string]any{"note": "count me"})
 	for i := 1; i <= 3; i++ {
-		if err := st.SaveEvents(ctx, []events.Event{{
+		if err := st.SaveEvents(ctx, "proj_lc", []events.Event{{
 			EventID: "evt_lc_" + string(rune('0'+i)), ExecutionID: "exec_lc",
 			EventType: events.EventTypeCheckpoint, Sequence: i,
 			Timestamp: time.Now().UTC(), Payload: payload,
@@ -103,7 +103,7 @@ func TestExecutionCostAndEventCount(t *testing.T) {
 			t.Fatalf("save event %d: %v", i, err)
 		}
 	}
-	n, err := st.CountEventsForExecution(ctx, "exec_lc")
+	n, err := st.CountEventsForExecution(ctx, "exec_lc", "proj_lc")
 	if err != nil {
 		t.Fatalf("count: %v", err)
 	}

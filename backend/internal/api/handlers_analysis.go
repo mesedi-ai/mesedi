@@ -259,7 +259,7 @@ func (h *Handlers) HandleAnalyzeFailureGroup(w http.ResponseWriter, r *http.Requ
 	// it just falls back to the metadata-only (-level) output.
 	var sampleEvents []*events.Event
 	if len(sampleExecs) > 0 && sampleExecs[0] != nil {
-		evs, eerr := h.Store.ListEventsForExecution(r.Context(), sampleExecs[0].ExecutionID)
+		evs, eerr := h.Store.ListEventsForExecution(r.Context(), sampleExecs[0].ExecutionID, sampleExecs[0].ProjectID)
 		if eerr != nil {
 			h.Logger.Warn("analyze: sample events fetch failed",
 				"group_id", groupID,

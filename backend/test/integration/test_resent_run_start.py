@@ -3,8 +3,10 @@
 Until batch 14 a second start of one run id was a server error, which
 paged the operator, and the SDK tried three more times. Now it follows
 the rules of a resent event (owner decision, 18 December 2026): an
-identical start is answered as started, a changed one is refused with
-409 and changes nothing, and an id another project uses is refused.
+identical start is answered as started and a changed one is refused with
+409 and changes nothing. Run ids are unique within a project (owner
+decision, 20 December 2026), so another project's start under the same id
+starts that project's own run and changes nothing of the first.
 """
 
 from __future__ import annotations
@@ -35,11 +37,14 @@ def test_a_resent_run_start_follows_the_event_rules(backend) -> None:
     assert resp.status_code == 409, resp.text
     assert "already started with different content" in resp.text
 
-    _, other_key = _signup_test_project(backend.base_url)
+    _, other_key, _ = _signup_test_project(backend.base_url)
+    theirs = dict(start, sdk_version="9.9")
     resp = requests.post(f"{backend.base_url}/executions", headers=_auth(other_key),
-                         json=start, timeout=5.0)
-    assert resp.status_code == 409, resp.text
-    assert "already used" in resp.text and run not in resp.text
+                         json=theirs, timeout=5.0)
+    assert resp.status_code == 200, resp.text
+    resp = requests.get(f"{backend.base_url}/executions/{run}", headers=_auth(other_key), timeout=5.0)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["execution"]["sdk_version"] == "9.9"
 
     resp = requests.get(f"{backend.base_url}/executions/{run}", headers=_auth(backend.api_key), timeout=5.0)
     assert resp.status_code == 200, resp.text

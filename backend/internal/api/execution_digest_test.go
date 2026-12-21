@@ -35,22 +35,22 @@ type stubDigestStore struct {
 
 // No run in these tests has an anchored digest or chain records yet, so
 // the endpoint builds the current method's digest.
-func (s *stubDigestStore) ExecutionDigestAlgorithm(_ context.Context, _ string) (string, bool, error) {
+func (s *stubDigestStore) ExecutionDigestAlgorithm(_ context.Context, _, _ string) (string, bool, error) {
 	return "", false, nil
 }
 
-func (s *stubDigestStore) ListReportChainRows(_ context.Context, _ string) ([]store.ReportChainRow, error) {
+func (s *stubDigestStore) ListReportChainRows(_ context.Context, _, _ string) ([]store.ReportChainRow, error) {
 	return nil, nil
 }
 
-func (s *stubDigestStore) GetExecution(_ context.Context, _ string) (*events.Execution, error) {
+func (s *stubDigestStore) GetExecution(_ context.Context, _, _ string) (*events.Execution, error) {
 	if s.execErr != nil {
 		return nil, s.execErr
 	}
 	return s.exec, nil
 }
 
-func (s *stubDigestStore) ListEventsForExecution(_ context.Context, _ string) ([]*events.Event, error) {
+func (s *stubDigestStore) ListEventsForExecution(_ context.Context, _, _ string) ([]*events.Event, error) {
 	if s.evtsErr != nil {
 		return nil, s.evtsErr
 	}
@@ -59,11 +59,11 @@ func (s *stubDigestStore) ListEventsForExecution(_ context.Context, _ string) ([
 
 // The digest endpoint reads the events the anchored digest covers.
 // This stub has no late events, so that is every event.
-func (s *stubDigestStore) ListDigestEventsForExecution(ctx context.Context, id string) ([]*events.Event, error) {
-	return s.ListEventsForExecution(ctx, id)
+func (s *stubDigestStore) ListDigestEventsForExecution(ctx context.Context, id, projectID string) ([]*events.Event, error) {
+	return s.ListEventsForExecution(ctx, id, projectID)
 }
 
-func (s *stubDigestStore) CountEventsAfterDigest(_ context.Context, _ []string) (map[string]int, error) {
+func (s *stubDigestStore) CountEventsAfterDigest(_ context.Context, _ string, _ []string) (map[string]int, error) {
 	return map[string]int{}, nil
 }
 

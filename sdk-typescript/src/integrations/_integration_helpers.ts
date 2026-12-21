@@ -74,15 +74,20 @@ export async function sleepMs(ms: number): Promise<void> {
 
 export interface TestBackend {
   baseUrl: string;
+  /** The project's admin key, for the tests' own reads and settings changes. */
   apiKey: string;
+  /** The send-only key signup returns for the agent; the SDK is configured with it. */
+  sendKey: string;
   projectId: string;
 }
 
 /**
- * Mint a fresh Mesedi test project + API key via /signup. Mirrors
+ * Mint a fresh Mesedi test project + its keys via /signup. Mirrors
  * conftest.py `_signup_test_project`. Each test suite runs in its
  * own project so cross-suite pollution (e.g. rate-window aggregate
- * detectors) is impossible.
+ * detectors) is impossible. Signup's api_key is the send-only key
+ * for the agent and admin_api_key the admin key; a backend from
+ * before the send-only key returns one admin key, used for both.
  */
 export async function signupTestProject(
   baseUrl: string,
@@ -101,6 +106,7 @@ export async function signupTestProject(
   const body = (await resp.json()) as {
     ok?: boolean;
     api_key?: string;
+    admin_api_key?: string;
     project_id?: string;
   };
   if (!body.ok || !body.api_key || !body.project_id) {
@@ -110,7 +116,8 @@ export async function signupTestProject(
   }
   return {
     baseUrl,
-    apiKey: body.api_key,
+    apiKey: body.admin_api_key ?? body.api_key,
+    sendKey: body.api_key,
     projectId: body.project_id,
   };
 }

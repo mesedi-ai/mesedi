@@ -9,24 +9,30 @@ package api
 // layer that turns "I know who you are" into "you may not do this."
 //
 // Roles (least to most privileged):
-//   read  -- view dashboard data, no mutations
-//   write -- everything read + create/edit webhooks, set retention,
-//            set severity routing
-//   admin -- everything write + invite/remove members, change roles,
-//            manage api keys, manage billing, set budget ceilings
+//   ingest -- "Send only": may send runs and events and listen for
+//             halts, and nothing else (key_roles.go). A key-only
+//             role: members are read, write or admin.
+//   read   -- view dashboard data, no mutations, no sending
+//   write  -- everything read + send runs and events, create/edit
+//             webhooks, set retention, set severity routing
+//   admin  -- everything write + invite/remove members, change roles,
+//             manage api keys, manage billing, set budget ceilings
 //
-// SDK ingest paths (POST /executions, PATCH /executions/{id},
-// /events) are deliberately NOT gated by these helpers because the
-// SDK key is provisioned by the admin and runs in the customer's
-// agent process; "Read" in this model is a dashboard-visibility
-// concept, not an SDK-suppression concept.
+// The routes an SDK sends on (POST /executions, PATCH /executions/{id},
+// POST /events) are gated by role in key_roles.go, before any handler
+// runs: a send-only key reaches only those routes and the halt stream,
+// and a read key is refused on them. Changes that weaken monitoring
+// also need a person signed in to the dashboard unless the project or
+// the server allows API keys to make them (weakening_changes.go).
 //
 // Backward compatibility: API keys minted before migration 014 have
-// no user_id (= empty in context). The role resolver treats those as
-// admin so existing customer integrations don't break overnight. The
-// customer can rotate to per-member keys voluntarily.
+// no user_id (= empty in context), and keys minted before migration
+// 056 have no role. The role resolver treats a key with neither as
+// admin, exactly as before, so existing customer integrations keep
+// working; a new role is never given to an existing key.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -35,10 +41,11 @@ import (
 
 // Role rank used for comparisons. Higher = more privileged.
 var roleRank = map[string]int{
-	"":      0, // unknown / not a member
-	"read":  1,
-	"write": 2,
-	"admin": 3,
+	"":       0, // unknown / not a member
+	"ingest": 1, // send only: below read, it may see nothing
+	"read":   2,
+	"write":  3,
+	"admin":  4,
 }
 
 // resolveCallerRole returns the org-role of the API key making this
@@ -49,7 +56,13 @@ var roleRank = map[string]int{
 // practice, but the empty-string result makes the safety check
 // explicit at the call site.
 func (h *Handlers) resolveCallerRole(r *http.Request) (string, error) {
-	projectID, ok := ProjectIDFromContext(r.Context())
+	return resolveRole(r.Context(), h.Store)
+}
+
+// resolveRole is resolveCallerRole for code that has the store but no
+// Handlers, such as the key role gate in the signed-in chain.
+func resolveRole(ctx context.Context, st store.Store) (string, error) {
+	projectID, ok := ProjectIDFromContext(ctx)
 	if !ok {
 		return "", errors.New("no project context")
 	}
@@ -59,11 +72,11 @@ func (h *Handlers) resolveCallerRole(r *http.Request) (string, error) {
 	// role column populated at mint time. Session-cookie callers and
 	// pre-056 API keys skip this branch and fall through to the
 	// existing tenant + membership lookup.
-	if keyRole, ok := APIKeyRoleFromContext(r.Context()); ok && keyRole != "" {
+	if keyRole, ok := APIKeyRoleFromContext(ctx); ok && keyRole != "" {
 		return keyRole, nil
 	}
 
-	tenantPtr, err := h.Store.GetProjectTenantID(r.Context(), projectID)
+	tenantPtr, err := st.GetProjectTenantID(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
@@ -74,14 +87,14 @@ func (h *Handlers) resolveCallerRole(r *http.Request) (string, error) {
 		return "admin", nil
 	}
 
-	caller, _ := UserIDFromContext(r.Context())
+	caller, _ := UserIDFromContext(ctx)
 	if caller == "" {
-		// Legacy key with no user_id. Falls through to admin so
-		// existing SDK / dashboard integrations keep working.
+		// Legacy key with no user_id and no role. Falls through to
+		// admin so existing SDK / dashboard integrations keep working.
 		return "admin", nil
 	}
 
-	member, err := h.Store.GetOrganizationMember(r.Context(), *tenantPtr, caller)
+	member, err := st.GetOrganizationMember(ctx, *tenantPtr, caller)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", nil

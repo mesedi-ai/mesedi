@@ -33,17 +33,17 @@ const DefaultCovertCoordinationWindow = 24 * time.Hour
 // override it would let a confused run rewrite its own boundary.
 func (s *SQLiteStore) GetEnvironmentDeclarationMode(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (string, error) {
 	var mode string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(json_extract(payload, '$.mode'), '')
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'environment_declaration'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&mode)
+	`, executionID, projectID).Scan(&mode)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
@@ -60,18 +60,18 @@ func (s *SQLiteStore) GetEnvironmentDeclarationMode(
 // set, not the volume.
 func (s *SQLiteStore) ListEgressDestinations(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT json_extract(payload, '$.destination') AS dest
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'egress'
 		  AND json_extract(payload, '$.destination') IS NOT NULL
 		GROUP BY dest
 		ORDER BY MIN(sequence) ASC
 		LIMIT 200
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list egress destinations: %w", err)
 	}
@@ -115,21 +115,21 @@ func (s *SQLiteStore) ListCoordinatingEgressDestinations(
 		SELECT json_extract(ev.payload, '$.destination') AS dest,
 		       COUNT(DISTINCT ev.execution_id)           AS runs
 		FROM events ev
-		JOIN executions x ON x.execution_id = ev.execution_id
+		JOIN executions x ON x.project_id = ev.project_id AND x.execution_id = ev.execution_id
 		WHERE x.project_id = ?
 		  AND ev.event_type = 'egress'
 		  AND x.started_at >= ?
 		  AND json_extract(ev.payload, '$.destination') IN (
 			SELECT DISTINCT json_extract(payload, '$.destination')
 			FROM events
-			WHERE execution_id = ?
+			WHERE execution_id = ? AND project_id = ?
 			  AND event_type = 'egress'
 		  )
 		GROUP BY dest
 		HAVING COUNT(DISTINCT ev.execution_id) >= ?
 		ORDER BY runs DESC
 		LIMIT 50
-	`, projectID, since, executionID, threshold)
+	`, projectID, since, executionID, projectID, threshold)
 	if err != nil {
 		return nil, fmt.Errorf("list coordinating egress destinations: %w", err)
 	}

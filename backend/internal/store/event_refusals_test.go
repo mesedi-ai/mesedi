@@ -32,20 +32,20 @@ func refusalFixture(t *testing.T, st Store) (string, string, time.Time) {
 	return project, run, now
 }
 
-// A saved id sent again naming a run that no longer exists is refused
-// because of the run, never as an id another project uses.
+// A saved id sent again naming a run the project does not have is
+// refused because of the run.
 func TestAResendNamingAMissingRunIsRefusedForTheRun(t *testing.T) {
 	for _, c := range cascadeTargets(t) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
-			_, run, now := refusalFixture(t, c.st)
+			project, run, now := refusalFixture(t, c.st)
 			e := events.Event{EventID: run + "-1", ExecutionID: run, EventType: events.EventTypeToolCall,
 				Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{}`)}
-			if err := saveSent(ctx, c.st, []events.Event{e}, SentInfo{Sent: map[string]string{e.EventID: "fp"}}); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{e}, SentInfo{Sent: map[string]string{e.EventID: "fp"}}); err != nil {
 				t.Fatal(err)
 			}
 			e.ExecutionID = run + "-gone"
-			err := saveSent(ctx, c.st, []events.Event{e}, SentInfo{Sent: map[string]string{e.EventID: "fp"}})
+			err := saveSent(ctx, c.st, project, []events.Event{e}, SentInfo{Sent: map[string]string{e.EventID: "fp"}})
 			var one *EventRefusedError
 			if !errors.As(err, &one) || one.Kind != RefusedRunGone || one.EventID != e.EventID {
 				t.Fatalf("got %v, want a RefusedRunGone refusal", err)
@@ -66,7 +66,7 @@ func TestFindingsAreSavedWrittenByMesedi(t *testing.T) {
 			finding := events.Event{EventID: run + "-f", ExecutionID: run, EventType: events.EventTypeDLPScanResult,
 				Sequence: 2, Timestamp: now, Payload: json.RawMessage(`{}`)}
 			info := SentInfo{Sent: map[string]string{mine.EventID: "fp-c"}, ParentOf: map[string]string{finding.EventID: mine.EventID}}
-			if err := saveSent(ctx, c.st, []events.Event{mine, finding}, info); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{mine, finding}, info); err != nil {
 				t.Fatal(err)
 			}
 			got, err := c.st.SentFingerprints(ctx, project, []string{mine.EventID, finding.EventID})
@@ -93,12 +93,9 @@ func TestPostgresRefusesIDsItCannotStore(t *testing.T) {
 		if got, err := c.st.OwnedExecutionIDs(ctx, project, []string{bad, run}); err != nil || !got[run] || got[bad] {
 			t.Fatalf("owned: %v %v", got, err)
 		}
-		if got, err := c.st.EventIDsUsedElsewhere(ctx, project, []string{bad}); err != nil || len(got) != 0 {
-			t.Fatalf("used elsewhere: %v %v", got, err)
-		}
 		e := events.Event{EventID: bad, ExecutionID: run, EventType: events.EventTypeToolCall,
 			Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{}`)}
-		err := saveSent(ctx, c.st, []events.Event{e}, SentInfo{Sent: map[string]string{bad: "fp"}})
+		err := saveSent(ctx, c.st, project, []events.Event{e}, SentInfo{Sent: map[string]string{bad: "fp"}})
 		var one *EventRefusedError
 		if !errors.As(err, &one) || one.Kind != RefusedUnstorable || !strings.Contains(one.Error(), "cannot store") {
 			t.Fatalf("got %v, want a RefusedUnstorable refusal", err)
@@ -114,7 +111,7 @@ func TestOppositeOrderCopiesAreSavedWithoutAnError(t *testing.T) {
 	for _, c := range cascadeTargets(t) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
-			_, run, now := refusalFixture(t, c.st)
+			project, run, now := refusalFixture(t, c.st)
 			for round := range 15 {
 				batch := make([]events.Event, 30)
 				sent := map[string]string{}
@@ -134,7 +131,7 @@ func TestOppositeOrderCopiesAreSavedWithoutAnError(t *testing.T) {
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
-						errs[i] = saveSent(ctx, c.st, b, SentInfo{Sent: sent})
+						errs[i] = saveSent(ctx, c.st, project, b, SentInfo{Sent: sent})
 					}()
 				}
 				wg.Wait()
@@ -149,7 +146,7 @@ func TestOppositeOrderCopiesAreSavedWithoutAnError(t *testing.T) {
 // The refusal and changed-event errors say what happened, and a changed
 // event still matches ErrEventChanged.
 func TestStoreRefusalErrorsReadPlainly(t *testing.T) {
-	for kind, want := range map[RefusedKind]string{RefusedIDTaken: "another project", RefusedRunGone: "not one of this project's runs", RefusedUnstorable: "cannot store"} {
+	for kind, want := range map[RefusedKind]string{RefusedRunGone: "not one of this project's runs", RefusedUnstorable: "cannot store"} {
 		if got := (&EventRefusedError{EventID: "x", Kind: kind}).Error(); !strings.Contains(got, want) || strings.Contains(got, "x") && kind != RefusedUnstorable && strings.Contains(got, " x") {
 			t.Fatalf("kind %d: %q", kind, got)
 		}
@@ -167,7 +164,7 @@ func TestARunStartIsSavedOnceWithItsFingerprint(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
 			project, run, now := refusalFixture(t, c.st)
-			if rs, err := c.st.GetRunStart(ctx, run); err != nil || rs == nil || rs.ProjectID != project || rs.Sent != "" {
+			if rs, err := c.st.GetRunStart(ctx, run, project); err != nil || rs == nil || rs.ProjectID != project || rs.Sent != "" {
 				t.Fatalf("a run started without a fingerprint: %+v %v", rs, err)
 			}
 			fresh := &events.Execution{ExecutionID: run + "-new", ProjectID: project, Status: events.StatusStarted, StartedAt: now, SDKVersion: "1"}
@@ -179,17 +176,17 @@ func TestARunStartIsSavedOnceWithItsFingerprint(t *testing.T) {
 			if created, err := c.st.CreateExecutionSent(ctx, &again, "fp-2"); err != nil || created {
 				t.Fatalf("second save: %v %v, want not created", created, err)
 			}
-			rs, err := c.st.GetRunStart(ctx, fresh.ExecutionID)
+			rs, err := c.st.GetRunStart(ctx, fresh.ExecutionID, project)
 			if err != nil || rs == nil || rs.Sent != "fp-1" {
 				t.Fatalf("start: %+v %v", rs, err)
 			}
-			if saved, err := c.st.GetExecution(ctx, fresh.ExecutionID); err != nil || saved.SDKVersion != "1" {
+			if saved, err := c.st.GetExecution(ctx, fresh.ExecutionID, project); err != nil || saved.SDKVersion != "1" {
 				t.Fatalf("the run changed: %+v %v", saved, err)
 			}
-			if rs, err := c.st.GetRunStart(ctx, run+"-none"); err != nil || rs != nil {
+			if rs, err := c.st.GetRunStart(ctx, run+"-none", project); err != nil || rs != nil {
 				t.Fatalf("missing run: %+v %v", rs, err)
 			}
-			if rs, err := c.st.GetRunStart(ctx, run+"\x00"); err != nil || rs != nil {
+			if rs, err := c.st.GetRunStart(ctx, run+"\x00", project); err != nil || rs != nil {
 				t.Fatalf("an id holding NUL: %+v %v", rs, err)
 			}
 			if err := c.st.CreateExecution(ctx, fresh); err == nil {

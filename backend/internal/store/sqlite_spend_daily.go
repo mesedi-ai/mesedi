@@ -16,7 +16,7 @@ func (s *SQLiteStore) ListLLMCallCostsInRange(ctx context.Context, projectID str
 		       json_extract(e.payload, '$.output_tokens'),
 		       json_extract(e.payload, '$.estimated_cost_usd')
 		FROM events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = ?
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= ?

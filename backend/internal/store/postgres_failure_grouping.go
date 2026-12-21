@@ -45,8 +45,8 @@ func (s *PostgresStore) groupExecutionPg(
 	var primaryExisting sql.NullString
 	err = s.db.QueryRowContext(
 		ctx,
-		`SELECT failure_group_id FROM executions WHERE execution_id = $1`,
-		executionID,
+		`SELECT failure_group_id FROM executions WHERE execution_id = $1 AND project_id = $2`,
+		executionID, projectID,
 	).Scan(&primaryExisting)
 	if err == sql.ErrNoRows {
 		return false, ErrNotFound
@@ -116,11 +116,11 @@ func (s *PostgresStore) groupExecutionPg(
 	// Step 2: insert the link. FK on group_id is now satisfied.
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO execution_failure_groups (
-			execution_id, group_id, is_primary, classified_at
+			project_id, execution_id, group_id, is_primary, classified_at
 		)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT(execution_id, group_id) DO NOTHING
-	`, executionID, groupID, isPrimary, now)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT(project_id, execution_id, group_id) DO NOTHING
+	`, projectID, executionID, groupID, isPrimary, now)
 	if err != nil {
 		return false, fmt.Errorf("link execution to failure_group: %w", err)
 	}
@@ -150,9 +150,9 @@ func (s *PostgresStore) groupExecutionPg(
 	if isPrimary {
 		_, err = s.db.ExecContext(
 			ctx,
-			`UPDATE executions SET failure_group_id = $1 WHERE execution_id = $2`,
+			`UPDATE executions SET failure_group_id = $1 WHERE execution_id = $2 AND project_id = $3`,
 			groupID,
-			executionID,
+			executionID, projectID,
 		)
 		if err != nil {
 			return false, fmt.Errorf("set primary failure_group on execution: %w", err)

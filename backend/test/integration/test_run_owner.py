@@ -31,7 +31,7 @@ def _event(execution_id: str, seq: int, note: str) -> dict:
 
 
 def test_another_projects_key_cannot_write_into_a_run(backend) -> None:
-    _, other_key = _signup_test_project(backend.base_url)
+    _, other_key, _ = _signup_test_project(backend.base_url)
     run = f"exec-{uuid.uuid4().hex[:12]}"
     resp = requests.post(f"{backend.base_url}/executions", headers=_auth(backend.api_key),
                          json={"execution_id": run, "status": "started"}, timeout=5.0)
@@ -58,14 +58,12 @@ def test_another_projects_key_cannot_write_into_a_run(backend) -> None:
     assert [e["event_id"] for e in resp.json()["events"]] == [own["event_id"]]
 
 
-USED_ELSEWHERE = "its event_id is already used; send this event with a new id"
-
-
-def test_an_id_another_project_uses_refuses_only_that_event(backend) -> None:
-    """Event ids are unique across the server. An id another project
-    already uses refuses that one event, with no 409, and the rest of the
-    upload is saved (owner decision, 18 December 2026)."""
-    _, other_key = _signup_test_project(backend.base_url)
+def test_an_id_another_project_uses_is_saved_in_each_project(backend) -> None:
+    """Event ids are unique within a project (owner decision, 20 December
+    2026). An id another project already uses is a new event of this
+    project, saved with the rest of its upload, and neither project sees
+    the other's event."""
+    _, other_key, _ = _signup_test_project(backend.base_url)
     mine = f"exec-{uuid.uuid4().hex}"
     theirs = f"exec-{uuid.uuid4().hex}"
     for key, run in ((backend.api_key, mine), (other_key, theirs)):
@@ -78,14 +76,15 @@ def test_an_id_another_project_uses_refuses_only_that_event(backend) -> None:
                          data=json.dumps([shared]), timeout=10.0)
     assert resp.status_code == 200 and resp.json()["accepted"] == 1, resp.text
 
-    clash = dict(_event(theirs, 1, "second"), event_id=shared["event_id"])
+    same_id = dict(_event(theirs, 1, "second"), event_id=shared["event_id"])
     own = _event(theirs, 2, "theirs")
     resp = requests.post(f"{backend.base_url}/events", headers=_auth(other_key),
-                         data=json.dumps([own, clash]), timeout=10.0)
+                         data=json.dumps([own, same_id]), timeout=10.0)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["accepted"] == 1, body
-    assert body["refused"] == [{"event_id": shared["event_id"], "reason": USED_ELSEWHERE}], body
+    assert body["accepted"] == 2 and body["rejected"] == 0, body
 
     resp = requests.get(f"{backend.base_url}/executions/{mine}", headers=_auth(backend.api_key), timeout=5.0)
     assert [e["payload"]["return_value"] for e in resp.json()["events"]] == ["first"]
+    resp = requests.get(f"{backend.base_url}/executions/{theirs}", headers=_auth(other_key), timeout=5.0)
+    assert sorted(e["payload"]["return_value"] for e in resp.json()["events"]) == ["second", "theirs"]

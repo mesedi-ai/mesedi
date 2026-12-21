@@ -2,8 +2,9 @@
 test_request_body_limit.py: the request size limit against the real server.
 
 Every request body is limited after decompression: 8 MB by default for
-requests with a key (a project can raise, lower or switch it off with
-requests.body_limit_mb), 1 MB for sign-up and sign-in. The SDK splits an
+requests with a key (a project can lower it, or raise it up to the
+server's ceiling, with requests.body_limit_mb), 1 MB for sign-up and
+sign-in. The SDK splits an
 event upload to stay under the limit, so a batch over 8 MB still lands
 in full. Each test runs in its own project, so a changed setting does
 not leak into other tests.
@@ -52,17 +53,24 @@ def test_a_small_compressed_upload_that_unpacks_past_8_mb_is_refused(fresh_proje
     assert resp.status_code == 413, resp.text[:300]
 
 
-def test_a_project_can_raise_or_switch_off_its_limit(fresh_project):
+def test_a_project_chooses_its_limit_up_to_the_ceiling(fresh_project):
+    # The server's ceiling is 8 MB unless the operator changes it
+    # (MESEDI_MAX_BODY_MB). A value above it is refused when saved; 0
+    # means as large as the ceiling allows, so 9 MB is still refused; a
+    # lower value applies.
     backend, _ = fresh_project
+    resp = requests.put(
+        f"{backend.base_url}/me/detector-thresholds/requests/body_limit_mb",
+        headers={"Authorization": f"Bearer {backend.api_key}"},
+        json={"value": 16},
+        timeout=5.0,
+    )
+    assert resp.status_code == 400 and "MESEDI_MAX_BODY_MB" in resp.text, resp.text[:300]
     oversize = b"[" + b" " * NINE_MB + b"]"
-    for value in (16, 0):
-        _set_limit(backend, value)
-        resp = requests.post(f"{backend.base_url}/events", headers=_auth(backend),
-                             data=oversize, timeout=60.0)
-        # The upload handler itself answers: the body got past the
-        # limit and was read, and an empty batch is its own refusal.
-        assert resp.status_code == 400 and "empty event batch" in resp.text, (
-            f"limit {value}: {resp.status_code} {resp.text[:300]}")
+    _set_limit(backend, 0)
+    resp = requests.post(f"{backend.base_url}/events", headers=_auth(backend),
+                         data=oversize, timeout=60.0)
+    assert resp.status_code == 413 and "8 MB" in resp.text, resp.text[:300]
     _set_limit(backend, 1)
     resp = requests.post(f"{backend.base_url}/events", headers=_auth(backend),
                          data=b"[" + b" " * (2 * 1024 * 1024) + b"]", timeout=30.0)
@@ -84,7 +92,7 @@ def test_the_sdk_splits_a_batch_over_8_mb_and_every_event_lands(fresh_project):
     from mesedi.events import Event, Execution
 
     backend, _ = fresh_project
-    client = MesediClient(api_key=backend.api_key, base_url=backend.base_url, timeout=60.0)
+    client = MesediClient(api_key=backend.send_key, base_url=backend.base_url, timeout=60.0)
     try:
         run_id = f"exec_split_{uuid.uuid4().hex[:12]}"
         client.create_execution(Execution(execution_id=run_id))

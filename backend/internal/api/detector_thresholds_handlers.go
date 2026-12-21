@@ -214,6 +214,10 @@ func (h *Handlers) HandleSetDetectorThreshold(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if h.thresholdChangeWeakens(r.Context(), authProjectID, spec, parsed) &&
+		!h.requireMayWeaken(w, r, "Changing the detector setting "+detector+"."+thresholdKey) {
+		return
+	}
 	if err := h.Store.SetProjectDetectorThreshold(
 		r.Context(), authProjectID, detector, thresholdKey, valueJSON,
 	); err != nil {
@@ -247,9 +251,16 @@ func (h *Handlers) HandleDeleteDetectorThreshold(w http.ResponseWriter, r *http.
 	}
 	detector := r.PathValue("detector")
 	thresholdKey := r.PathValue("threshold_key")
-	if _, ok := LookupDetectorThresholdSpec(detector, thresholdKey); !ok {
+	spec, ok := LookupDetectorThresholdSpec(detector, thresholdKey)
+	if !ok {
 		writeError(w, http.StatusNotFound,
 			"unknown threshold: "+detector+"."+thresholdKey)
+		return
+	}
+	// Removing the override returns the setting to its default, which
+	// is judged as setting the default.
+	if h.thresholdChangeWeakens(r.Context(), authProjectID, spec, spec.Default) &&
+		!h.requireMayWeaken(w, r, "Resetting the detector setting "+detector+"."+thresholdKey) {
 		return
 	}
 	if err := h.Store.DeleteProjectDetectorThreshold(

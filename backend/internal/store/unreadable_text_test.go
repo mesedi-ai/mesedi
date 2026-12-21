@@ -156,7 +156,7 @@ func TestTheWalkDownVisitsEachRunOnce(t *testing.T) {
 				if err := c.st.CreateExecution(ctx, &events.Execution{ExecutionID: id, ProjectID: proj, ParentExecutionID: &root, Status: events.StatusStarted, StartedAt: now}); err != nil {
 					t.Fatal(err)
 				}
-				if err := c.st.SaveEvents(ctx, []events.Event{{EventID: "evt-h-" + id, ExecutionID: id, EventType: events.EventTypeAgentHandoff, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{"from_agent":"x","to_agent":"y"}`)}}); err != nil {
+				if err := c.st.SaveEvents(ctx, proj, []events.Event{{EventID: "evt-h-" + id, ExecutionID: id, EventType: events.EventTypeAgentHandoff, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{"from_agent":"x","to_agent":"y"}`)}}); err != nil {
 					t.Fatal(err)
 				}
 			}

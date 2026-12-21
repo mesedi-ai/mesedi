@@ -86,7 +86,7 @@ func (f *fakeChainStore) ListSealedExecutionIDs(_ context.Context, projectID str
 	return f.perInterval[key(from)][projectID], nil
 }
 
-func (f *fakeChainStore) ListEventsForExecution(_ context.Context, executionID string) ([]*events.Event, error) {
+func (f *fakeChainStore) ListEventsForExecution(_ context.Context, executionID, _ string) ([]*events.Event, error) {
 	// One event is enough for attest.Compute; the digest's contents do
 	// not matter here, only that it is stable per execution id.
 	return []*events.Event{{
@@ -101,12 +101,12 @@ func (f *fakeChainStore) ListEventsForExecution(_ context.Context, executionID s
 
 // These runs carry no chain records, so the v2 digest hashes empty
 // chain fields for each report.
-func (f *fakeChainStore) ListReportChainRows(_ context.Context, _ string) ([]store.ReportChainRow, error) {
+func (f *fakeChainStore) ListReportChainRows(_ context.Context, _, _ string) ([]store.ReportChainRow, error) {
 	return nil, nil
 }
 
-func (f *fakeChainStore) ListDigestEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error) {
-	return f.ListEventsForExecution(ctx, executionID)
+func (f *fakeChainStore) ListDigestEventsForExecution(ctx context.Context, executionID, projectID string) ([]*events.Event, error) {
+	return f.ListEventsForExecution(ctx, executionID, projectID)
 }
 
 // InsertCheckpointWithDigests records the digests the scheduler stored

@@ -13,18 +13,18 @@ import (
 // FindFirstFailedTool uses Postgres jsonb operators. See the SQLite
 // twin's docstring for the granular-sig contract (also returns
 // exception_type).
-func (s *PostgresStore) FindFirstFailedTool(ctx context.Context, executionID string) (toolName, exceptionType string, err error) {
+func (s *PostgresStore) FindFirstFailedTool(ctx context.Context, executionID, projectID string) (toolName, exceptionType string, err error) {
 	var name sql.NullString
 	var exc sql.NullString
 	err = s.db.QueryRowContext(ctx, `
 		SELECT (readable_jsonb(payload)->>'tool_name'),
 		       (readable_jsonb(payload)->>'exception_type')
 		FROM tool_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND (readable_jsonb(payload)->>'status') = 'failed'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&name, &exc)
+	`, executionID, projectID).Scan(&name, &exc)
 	if err == sql.ErrNoRows {
 		return "", "", nil
 	}
@@ -45,7 +45,7 @@ func (s *PostgresStore) FindFirstFailedTool(ctx context.Context, executionID str
 // infrastructure_event row's payload and hands them to
 // ThrottlingSignature for assembly. Returns "" with nil error when no
 // such event exists.
-func (s *PostgresStore) FindFirstThrottlingSignal(ctx context.Context, executionID string) (string, error) {
+func (s *PostgresStore) FindFirstThrottlingSignal(ctx context.Context, executionID, projectID string) (string, error) {
 	var reason, provider, dimension, circuitState sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
@@ -54,11 +54,11 @@ func (s *PostgresStore) FindFirstThrottlingSignal(ctx context.Context, execution
 			(readable_jsonb(payload)->>'quota_dimension'),
 			(readable_jsonb(payload)->>'circuit_state')
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'infrastructure_event'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&reason, &provider, &dimension, &circuitState)
+	`, executionID, projectID).Scan(&reason, &provider, &dimension, &circuitState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -74,8 +74,8 @@ func (s *PostgresStore) FindFirstThrottlingSignal(ctx context.Context, execution
 // FindFirstDLPSignal is the Postgres twin of the SQLite method of
 // the same name. LEGACY, delegates to FindFirstDLPSignalForSeverities
 // with the historical default.
-func (s *PostgresStore) FindFirstDLPSignal(ctx context.Context, executionID string) (string, error) {
-	return s.FindFirstDLPSignalForSeverities(ctx, executionID,
+func (s *PostgresStore) FindFirstDLPSignal(ctx context.Context, executionID, projectID string) (string, error) {
+	return s.FindFirstDLPSignalForSeverities(ctx, executionID, projectID,
 		[]string{"critical", "high"})
 }
 
@@ -86,25 +86,26 @@ func (s *PostgresStore) FindFirstDLPSignal(ctx context.Context, executionID stri
 // CASE ORDER BY is constant so priority remains deterministic.
 func (s *PostgresStore) FindFirstDLPSignalForSeverities(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 	allowed []string,
 ) (string, error) {
 	if len(allowed) == 0 {
 		return "", fmt.Errorf("FindFirstDLPSignalForSeverities: allowed severities slice required")
 	}
-	// Postgres uses numbered placeholders; execution_id is $1, then
-	// each severity is $2, $3, ... Build the IN clause to match.
+	// Postgres uses numbered placeholders; execution_id is $1, the
+	// project $2, then each severity is $3, $4, ... Build the IN clause
+	// to match.
 	placeholders := make([]string, len(allowed))
-	args := make([]any, 0, len(allowed)+1)
-	args = append(args, executionID)
+	args := make([]any, 0, len(allowed)+2) // any: database/sql's argument type
+	args = append(args, executionID, projectID)
 	for i, sev := range allowed {
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
+		placeholders[i] = fmt.Sprintf("$%d", i+3)
 		args = append(args, sev)
 	}
 	query := `
 		SELECT (readable_jsonb(payload) #>> '{hits,0,rule_id}')
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'dlp_scan_result'
 		  AND (readable_jsonb(payload)->>'highest_severity') IN (` +
 		strings.Join(placeholders, ",") + `)
@@ -134,14 +135,14 @@ func (s *PostgresStore) FindFirstDLPSignalForSeverities(
 
 // ListCheckpointPayloads is the Postgres twin of the SQLite method
 // of the same name.
-func (s *PostgresStore) ListCheckpointPayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *PostgresStore) ListCheckpointPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'checkpoint'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoint payloads: %w", err)
 	}
@@ -173,7 +174,7 @@ func (s *PostgresStore) ListSuccessfulToolReturns(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT (readable_jsonb(ev.payload)->>'return_value')
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND (readable_jsonb(ev.payload)->>'tool_name') = $2
 		  AND COALESCE(readable_jsonb(ev.payload)->>'status', 'ok') != 'failed'
@@ -218,7 +219,7 @@ func (s *PostgresStore) ListToolDescriptions(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT (readable_jsonb(ev.payload)->>'tool_description')
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND (readable_jsonb(ev.payload)->>'tool_name') = $2
 		  AND ev.execution_id != $3
@@ -248,13 +249,13 @@ func (s *PostgresStore) ListToolDescriptions(
 
 // ListToolNamesInExecution is the Postgres twin of the SQLite method
 // of the same name.
-func (s *PostgresStore) ListToolNamesInExecution(ctx context.Context, executionID string) ([]string, error) {
+func (s *PostgresStore) ListToolNamesInExecution(ctx context.Context, executionID, projectID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT (readable_jsonb(payload)->>'tool_name')
 		FROM tool_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND COALESCE(readable_jsonb(payload)->>'status', 'ok') != 'failed'
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list tool names: %w", err)
 	}
@@ -275,13 +276,13 @@ func (s *PostgresStore) ListToolNamesInExecution(ctx context.Context, executionI
 
 // ListAllToolCallPayloads is the Postgres twin of the SQLite method
 // of the same name.
-func (s *PostgresStore) ListAllToolCallPayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *PostgresStore) ListAllToolCallPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM tool_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list all tool_call payloads: %w", err)
 	}
@@ -303,7 +304,7 @@ func (s *PostgresStore) ListAllToolCallPayloads(ctx context.Context, executionID
 // Postgres jsonb the text form is 'false'.
 func (s *PostgresStore) FindFirstFailedValidator(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (validatorName, severityHint, category string, err error) {
 	var name sql.NullString
 	var sev sql.NullString
@@ -313,12 +314,12 @@ func (s *PostgresStore) FindFirstFailedValidator(
 		       (readable_jsonb(payload)->>'severity'),
 		       (readable_jsonb(payload)->>'category')
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'validator_result'
 		  AND (readable_jsonb(payload)->>'passed') = 'false'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&name, &sev, &cat)
+	`, executionID, projectID).Scan(&name, &sev, &cat)
 	if err == sql.ErrNoRows {
 		return "", "", "", nil
 	}

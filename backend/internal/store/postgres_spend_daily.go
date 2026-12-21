@@ -17,7 +17,7 @@ func (s *PostgresStore) ListLLMCallCostsInRange(ctx context.Context, projectID s
 		       readable_jsonb(e.payload)->>'output_tokens',
 		       readable_jsonb(e.payload)->>'estimated_cost_usd'
 		FROM readable_events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= $2

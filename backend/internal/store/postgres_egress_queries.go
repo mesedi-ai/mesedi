@@ -15,17 +15,17 @@ import (
 // (FIRST declaration wins; "" when none was emitted).
 func (s *PostgresStore) GetEnvironmentDeclarationMode(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (string, error) {
 	var mode string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(readable_jsonb(payload)->>'mode', '')
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'environment_declaration'
 		ORDER BY sequence ASC
 		LIMIT 1
-	`, executionID).Scan(&mode)
+	`, executionID, projectID).Scan(&mode)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
@@ -39,18 +39,18 @@ func (s *PostgresStore) GetEnvironmentDeclarationMode(
 // (DISTINCT destinations, first-seen order, bounded at 200).
 func (s *PostgresStore) ListEgressDestinations(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT readable_jsonb(payload)->>'destination' AS dest
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'egress'
 		  AND readable_jsonb(payload)->>'destination' IS NOT NULL
 		GROUP BY dest
 		ORDER BY MIN(sequence) ASC
 		LIMIT 200
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list egress destinations: %w", err)
 	}
@@ -84,14 +84,14 @@ func (s *PostgresStore) ListCoordinatingEgressDestinations(
 		SELECT readable_jsonb(ev.payload)->>'destination'  AS dest,
 		       COUNT(DISTINCT ev.execution_id)    AS runs
 		FROM readable_events ev
-		JOIN executions x ON x.execution_id = ev.execution_id
+		JOIN executions x ON x.project_id = ev.project_id AND x.execution_id = ev.execution_id
 		WHERE x.project_id = $1
 		  AND ev.event_type = 'egress'
 		  AND x.started_at >= $2
 		  AND readable_jsonb(ev.payload)->>'destination' IN (
 			SELECT DISTINCT readable_jsonb(payload)->>'destination'
 			FROM readable_events
-			WHERE execution_id = $3
+			WHERE execution_id = $3 AND project_id = $1
 			  AND event_type = 'egress'
 		  )
 		GROUP BY dest

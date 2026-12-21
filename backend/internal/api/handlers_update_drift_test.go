@@ -81,7 +81,7 @@ func TestHandleUpdateExecution_FiresToolSchemaDrift(t *testing.T) {
 	batch = append(batch, toolEvent("exec_drift_current", 1,
 		now.Add(-30*time.Second),
 		`{"temp": "hot", "city": "melbourne"}`))
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 
@@ -171,7 +171,7 @@ func TestHandleUpdateExecution_RanksCompatibleDriftSeparately(t *testing.T) {
 	// Additive: price survives with its type, currency appears.
 	mkEvent("exec_compat_current", 1, now.Add(-30*time.Second),
 		`{"price": 99.0, "currency": "USD"}`)
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 
@@ -255,7 +255,7 @@ func TestHandleUpdateExecution_FiresDefinitionDrift(t *testing.T) {
 	}
 	// Same return shape, same absent description, NEW declared schema.
 	mkEvent("exec_def_cur", 1, now.Add(-30*time.Second), "schema_hash_v2")
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 

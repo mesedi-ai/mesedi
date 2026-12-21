@@ -34,7 +34,7 @@ func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution
 	s.RepairRunText(e)
 	conflict := ""
 	if skipSaved {
-		conflict = "ON CONFLICT (execution_id) DO NOTHING"
+		conflict = "ON CONFLICT (project_id, execution_id) DO NOTHING"
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
@@ -154,12 +154,12 @@ func (s *PostgresStore) UpdateExecution(ctx context.Context, e *events.Execution
 			estimated_cost_usd  = COALESCE($6, estimated_cost_usd),
 			output_summary      = COALESCE(NULLIF($7, ''), output_summary),
 			crash_signature     = COALESCE(NULLIF($8, ''), crash_signature)
-		WHERE execution_id = $9
+		WHERE execution_id = $9 AND project_id = $10
 	`,
 		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
 		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
 		e.OutputSummary, e.CrashSignature,
-		e.ExecutionID,
+		e.ExecutionID, e.ProjectID,
 	)
 	if err != nil {
 		return fmt.Errorf("update execution: %w", err)
@@ -171,7 +171,7 @@ func (s *PostgresStore) UpdateExecution(ctx context.Context, e *events.Execution
 	return nil
 }
 
-func (s *PostgresStore) GetExecution(ctx context.Context, executionID string) (*events.Execution, error) {
+func (s *PostgresStore) GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error) {
 	e := &events.Execution{}
 	var parent, inputSum, outputSum, crashSig, sdkVer, sdkLang, failureGroupID, tenantID, apiKeyID sql.NullString
 	var endedAt, pausedAt sql.NullTime
@@ -186,8 +186,8 @@ func (s *PostgresStore) GetExecution(ctx context.Context, executionID string) (*
 			input_summary, output_summary, crash_signature,
 			sdk_version, sdk_language, failure_group_id, tenant_id,
 			paused_at, total_paused_ms, pause_count, api_key_id
-		FROM executions WHERE execution_id = $1
-	`, executionID).Scan(
+		FROM executions WHERE execution_id = $1 AND project_id = $2
+	`, executionID, projectID).Scan(
 		&e.ExecutionID, &e.ProjectID, &parent, &e.Status,
 		&e.StartedAt, &endedAt, &durationMs,
 		&tokensIn, &tokensOut, &costUSD,
@@ -265,7 +265,7 @@ func (s *PostgresStore) GetExecution(ctx context.Context, executionID string) (*
 // it (SentInfo) and returns the ids it inserted now. An id already saved
 // is skipped when it is the same event and refused with ErrEventChanged
 // when it is not; a finding whose event was not inserted now is skipped.
-func (s *PostgresStore) SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+func (s *PostgresStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info SentInfo) (map[string]bool, error) {
 	for i := range batch {
 		if unstorableEvent(&batch[i]) {
 			return nil, &EventRefusedError{EventID: batch[i].EventID, Kind: RefusedUnstorable}
@@ -278,7 +278,7 @@ func (s *PostgresStore) SaveEventsSent(ctx context.Context, batch []events.Event
 	// reports is saved again (at most three tries in all).
 	batch = lockOrder(batch, info)
 	for try := 1; ; try++ {
-		inserted, err := s.saveEventsSentOnce(ctx, batch, info)
+		inserted, err := s.saveEventsSentOnce(ctx, projectID, batch, info)
 		var pgErr *pgconn.PgError
 		if try < 3 && errors.As(err, &pgErr) && pgErr.Code == "40P01" {
 			continue
@@ -287,7 +287,7 @@ func (s *PostgresStore) SaveEventsSent(ctx context.Context, batch []events.Event
 	}
 }
 
-func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, projectID string, batch []events.Event, info SentInfo) (map[string]bool, error) {
 	inserted := make(map[string]bool, len(batch)) // max: one entry per event in the batch
 	if len(batch) == 0 {
 		return inserted, nil
@@ -305,9 +305,9 @@ func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.E
 	// precision Postgres keeps, so the stored value is the hashed value on
 	// both databases (the outside review of 2026-11-15).
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = $8), $9)
-		ON CONFLICT (event_id) DO NOTHING
+		INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, EXISTS (SELECT 1 FROM execution_digests WHERE project_id = $2 AND execution_id = $3), $9)
+		ON CONFLICT (project_id, event_id) DO NOTHING
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("prepare event insert: %w", err)
@@ -328,9 +328,9 @@ func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.E
 		}
 		ts := evt.Timestamp.UTC().Truncate(time.Microsecond)
 		res, err := stmt.ExecContext(ctx,
-			evt.EventID, evt.ExecutionID, evt.EventType, evt.Sequence,
+			evt.EventID, projectID, evt.ExecutionID, evt.EventType, evt.Sequence,
 			ts, nullInt64(evt.DurationMs), string(payload),
-			evt.ExecutionID, sentFingerprint(info, evt.EventID),
+			sentFingerprint(info, evt.EventID),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
@@ -340,7 +340,7 @@ func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.E
 		if n, err := res.RowsAffected(); err != nil {
 			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
 		} else if n == 0 {
-			if err := checkRepeatedEvent(ctx, tx, true, evt, ts, string(payload), info); err != nil {
+			if err := checkRepeatedEvent(ctx, tx, true, projectID, evt, ts, string(payload), info); err != nil {
 				return nil, err
 			}
 		} else {
@@ -353,15 +353,15 @@ func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, batch []events.E
 	return inserted, nil
 }
 
-func (s *PostgresStore) SetExecutionCost(ctx context.Context, executionID string, cost float64) error {
+func (s *PostgresStore) SetExecutionCost(ctx context.Context, executionID, projectID string, cost float64) error {
 	if cost <= 0 {
 		return nil
 	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`UPDATE executions SET estimated_cost_usd = $1 WHERE execution_id = $2`,
+		`UPDATE executions SET estimated_cost_usd = $1 WHERE execution_id = $2 AND project_id = $3`,
 		finiteNumber(cost),
-		executionID,
+		executionID, projectID,
 	)
 	if err != nil {
 		return fmt.Errorf("set execution cost: %w", err)

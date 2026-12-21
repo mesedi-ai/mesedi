@@ -80,7 +80,7 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	// answered before any check, the billing cap or any count, so a
 	// setting changed since cannot refuse it (run_resends.go).
 	lookupStart := time.Now()
-	if saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID); err != nil {
+	if saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID, exec.ProjectID); err != nil {
 		if h.senderLeftDuringSave(w, r, exec.ProjectID, err, lookupStart) {
 			return
 		}
@@ -158,7 +158,7 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	if !created {
 		// Saved by another request since the check above: answered by
 		// the same rules, and counted and alerted on only once.
-		saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID)
+		saved, err := h.Store.GetRunStart(r.Context(), exec.ExecutionID, exec.ProjectID)
 		if err != nil && h.senderLeftDuringSave(w, r, exec.ProjectID, err, saveStart) {
 			return
 		}
@@ -248,6 +248,17 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// sent (ingest_resends.go).
 	counted := &countingBody{ReadCloser: r.Body}
 	r.Body = counted
+	// Checking the events takes memory beyond the body, held from the
+	// server's upload memory budget as one amount before any is used,
+	// so uploads arriving together cannot each hold part and all fail.
+	checking := uploadCheckCharge(r.ContentLength)
+	if !reserveUploadMemory(checking) {
+		h.Logger.Warn("upload answered busy: checking its events would pass the server's upload memory budget",
+			"project_id", authProjectID, "body_bytes", r.ContentLength)
+		writeUploadMemoryBusy(w)
+		return
+	}
+	defer releaseUploadMemory(checking)
 	batch, fps, err := decodeUpload(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -259,7 +270,7 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	bodyDone := time.Now()
 	if len(idsRefused) > 0 {
-		h.Logger.Warn("events refused: an id could not be kept as sent",
+		h.Logger.Warn("events refused while unpacking: an id could not be kept as sent, or a payload is over the per-event limit",
 			"project_id", authProjectID, "events", len(idsRefused))
 	}
 	if len(batch) == 0 {
@@ -414,11 +425,10 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// copies of one upload arriving at once, or a resent event saved
 	// before fingerprints were kept, never add a second finding.
 	linkFindings(accepted, up.info)
-	inserted, err := h.Store.SaveEventsSent(r.Context(), accepted, up.info)
-	// An event the store refuses alone (an id another project took
-	// after the check above, a run removed since, or an id the database
-	// cannot store) is refused and logged; the rest is saved again
-	// without it and its findings.
+	inserted, err := h.Store.SaveEventsSent(r.Context(), authProjectID, accepted, up.info)
+	// An event the store refuses alone (a run removed since the check
+	// above, or an id the database cannot store) is refused and logged;
+	// the rest is saved again without it and its findings.
 	// Refusals at the save are rare (two uploads racing); each costs one
 	// more save, and a sender who left stops them.
 	for tries := 0; err != nil && tries < len(batch) && r.Context().Err() == nil; tries++ {
@@ -430,7 +440,7 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("event refused as it was saved", "project_id", authProjectID, "reason", reason)
 		refused = append(refused, ingestRefusal{EventID: h.shownID(r.Context(), authProjectID, one.EventID), Reason: reason})
 		accepted = withoutEvent(accepted, one.EventID, up.info.ParentOf)
-		inserted, err = h.Store.SaveEventsSent(r.Context(), accepted, up.info)
+		inserted, err = h.Store.SaveEventsSent(r.Context(), authProjectID, accepted, up.info)
 	}
 	if pending := (*store.EventRefusedError)(nil); errors.As(err, &pending) && r.Context().Err() != nil {
 		err = r.Context().Err() // the sender left while refusals were saved again
@@ -552,7 +562,7 @@ func (h *Handlers) signalEventsAfterDigest(r *http.Request, projectID string, ba
 			ids = append(ids, evt.ExecutionID)
 		}
 	}
-	late, err := h.Store.CountEventsAfterDigest(r.Context(), ids)
+	late, err := h.Store.CountEventsAfterDigest(r.Context(), projectID, ids)
 	if err != nil {
 		h.Logger.Warn("count events after digest failed (continuing)", "error", err.Error())
 		return

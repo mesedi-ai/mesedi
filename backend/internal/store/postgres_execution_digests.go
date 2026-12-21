@@ -10,8 +10,8 @@ import (
 
 func (s *PostgresStore) digests() digestRepo { return digestRepo{db: s.db, pg: true} }
 
-func (s *PostgresStore) ExecutionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
-	return s.digests().executionDigestAlgorithm(ctx, executionID)
+func (s *PostgresStore) ExecutionDigestAlgorithm(ctx context.Context, executionID, projectID string) (string, bool, error) {
+	return s.digests().executionDigestAlgorithm(ctx, executionID, projectID)
 }
 
 func (s *PostgresStore) ListExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {
@@ -34,14 +34,14 @@ func (s *PostgresStore) GetDigestHistoryGap(ctx context.Context, seq uint64, pro
 	return s.digests().getDigestHistoryGap(ctx, seq, projectID)
 }
 
-func (s *PostgresStore) ExistingExecutionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
-	return s.digests().existingExecutionIDs(ctx, ids)
+func (s *PostgresStore) ExistingExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error) {
+	return s.digests().existingExecutionIDs(ctx, projectID, ids)
 }
 
-func (s *PostgresStore) CountEventsAfterDigest(ctx context.Context, executionIDs []string) (map[string]int, error) {
-	return s.digests().countEventsAfterDigest(ctx, executionIDs)
+func (s *PostgresStore) CountEventsAfterDigest(ctx context.Context, projectID string, executionIDs []string) (map[string]int, error) {
+	return s.digests().countEventsAfterDigest(ctx, projectID, executionIDs)
 }
 
-func (s *PostgresStore) ListReportChainStatuses(ctx context.Context, executionIDs []string) (map[string]string, error) {
-	return s.digests().listReportChainStatuses(ctx, executionIDs)
+func (s *PostgresStore) ListReportChainStatuses(ctx context.Context, projectID string, executionIDs []string) (map[string]string, error) {
+	return s.digests().listReportChainStatuses(ctx, projectID, executionIDs)
 }

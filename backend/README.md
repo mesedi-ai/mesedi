@@ -57,6 +57,14 @@ curl -X PATCH http://localhost:8080/executions/exec-001 \
 
 Requests without `Authorization: Bearer` are rejected with 401. Requests with an unrecognized key are rejected with 401. Requests with the wrong project_id in the body (vs the auth-context project_id) are rejected with 403.
 
+### API keys and roles
+
+Each key has a role. **Send only** (`ingest`) can send runs and events (`POST /executions`, `PATCH /executions/{id}`, `POST /events`) and listen for halts (`GET /executions/{id}/halt-stream`), and nothing else: give it to the agent. **Read** can view runs, findings and settings and cannot send or change anything. **Write** can also send and change settings. **Admin** can also manage keys, members and billing. A key made before roles existed, with no role and no member behind it, keeps working as admin; the dev key above is one.
+
+`POST /signup` returns two keys: `api_key`, a send-only key for the agent (with `key_prefix` and `api_key_role: "ingest"`), and `admin_api_key`, an admin key for the person (with `admin_key_prefix`). Before the send-only key, `api_key` was the only key and could do everything.
+
+A change that weakens monitoring needs a person signed in to the dashboard, even with a write or admin key, because an agent may hold the key: changing retention, deleting a webhook, adding or changing an allowlist entry, adding, changing or deleting a custom pattern, changing a detector setting in the looser direction, lowering a failure-class severity, replacing or deleting a tool pin, switching off or raising the upload size limit, lowering the spending cap, loosening the budget ceiling (warning where it halted, a higher ceiling, or its alert sent elsewhere), changing an org-wide default, downgrading the plan and closing the account. A signed-in admin can allow API keys to make these changes for one project (`PUT /me/api-key-policy`, `{"may_weaken_monitoring": true}`), and the operator can make that the default for every project that has not decided with `MESEDI_API_KEYS_MAY_WEAKEN=1`. Locally, set it to let the dev key make them. An admin key revokes any key; a signed-in admin can make revoking a key that can send need a signed-in person for one project (`PUT /me/api-key-policy`, `{"revoking_sending_keys_needs_sign_in": true}`), so an agent holding an admin key cannot revoke its own key.
+
 ### Wire-format version (`X-Mesedi-Schema-Version`)
 
 The Mesedi SDK SHOULD send `X-Mesedi-Schema-Version: 1` on every request to the protected ingest endpoints. The backend's current policy is "enforced if present":
@@ -160,6 +168,7 @@ backend this way on every push.
 | `MESEDI_ANCHOR_SIGNING_KEY` | | _(empty: chain off)_ | ECDSA P-256 private key (PEM) that signs each hourly checkpoint published on Sigstore's public log. A secret; publish only its public key |
 | `MESEDI_REKOR_URL` | | `https://rekor.sigstore.dev` | The Rekor log to anchor on |
 | `MESEDI_OTS_CALENDARS` | | public calendars | OpenTimestamps calendars for the Bitcoin anchor, comma separated; `off` turns it off |
+| `MESEDI_API_KEYS_MAY_WEAKEN` | | _(empty: off)_ | `1` lets API keys make changes that weaken monitoring on every project that has not set its own choice; otherwise they need a signed-in person (see "API keys and roles") |
 
 ## Directory layout
 

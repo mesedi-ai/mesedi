@@ -314,6 +314,9 @@ func (h *Handlers) HandleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "write") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Deleting a webhook") {
+		return
+	}
 	webhookID := r.PathValue("id")
 	if webhookID == "" {
 		writeError(w, http.StatusBadRequest, "webhook_id path parameter required")

@@ -38,7 +38,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 	//     iteration order via ListToolNamesInExecution's distinct
 	//     scan).
 	if isTerminalStatus(patchStatus) {
-		toolNames, err := h.Store.ListToolNamesInExecution(r.Context(), executionID)
+		toolNames, err := h.Store.ListToolNamesInExecution(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list tool names for schema-drift failed",
 				"execution_id", executionID,
@@ -90,7 +90,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// it. A pinned half is skipped inside. See
 				// tool_first_seen.go.
 				if sig, fired := h.detectFirstSeenContractDrift(
-					r.Context(), executionID, toolName, firstSeen[toolName], pins,
+					r.Context(), executionID, authProjectID, toolName, firstSeen[toolName], pins,
 				); fired {
 					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, sig)
 					if gErr != nil {

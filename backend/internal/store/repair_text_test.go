@@ -108,10 +108,10 @@ func TestThePostgresSaveRepairsContentItself(t *testing.T) {
 			continue
 		}
 		ctx := context.Background()
-		_, run, now := refusalFixture(t, c.st)
+		proj, run, now := refusalFixture(t, c.st)
 		batch := []events.Event{{EventID: run + "-nul", ExecutionID: run, EventType: events.EventTypeToolCall, Timestamp: now,
 			Payload: json.RawMessage(`{"a":"x\u0000","b":"\ud800","n":1e999999}`)}}
-		if _, err := c.st.SaveEventsSent(ctx, batch, SentInfo{Sent: map[string]string{}}); err != nil {
+		if _, err := c.st.SaveEventsSent(ctx, proj, batch, SentInfo{Sent: map[string]string{}}); err != nil {
 			t.Fatal(err)
 		}
 		var ok bool
@@ -140,7 +140,7 @@ func TestThePostgresStoreRepairsRunTextItself(t *testing.T) {
 			EndedAt: &end, OutputSummary: "b\x00"}); err != nil {
 			t.Fatalf("end: %v", err)
 		}
-		got, err := c.st.GetExecution(ctx, id)
+		got, err := c.st.GetExecution(ctx, id, proj)
 		if err != nil || got.InputSummary != "a\uFFFD" || got.OutputSummary != "b\uFFFD" {
 			t.Fatalf("%+v %v", got, err)
 		}

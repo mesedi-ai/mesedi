@@ -61,7 +61,10 @@ import (
 // in one pass, deliberate. 312 the same day: RepairEvents and
 // RepairRunText, so content Postgres cannot keep is repaired and checked
 // rather than refused (owner decision, repair and keep), deliberate.
-const StoreMethodCount = 312
+// 311 since 2026-12-20: EventIDsUsedElsewhere removed, because run and
+// event ids are now unique within a project (migration 073) and no id
+// is refused for being used by another project, deliberate.
+const StoreMethodCount = 311
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()

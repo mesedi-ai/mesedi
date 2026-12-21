@@ -52,7 +52,10 @@ func newHandlerCoverageHarness(t *testing.T, projectID string) (*Handlers, *stor
 }
 
 // coverageRequest builds a request already carrying the project auth
-// context, mirroring what the auth middleware attaches in production.
+// context, mirroring what the auth middleware attaches in production
+// for the owner signed in to the dashboard (a session: a user and no
+// API key), so changes that weaken monitoring go through as they do
+// for that person (weakening_changes.go).
 func coverageRequest(method, target, body, projectID string) *http.Request {
 	var r *http.Request
 	if body == "" {
@@ -60,7 +63,8 @@ func coverageRequest(method, target, body, projectID string) *http.Request {
 	} else {
 		r = httptest.NewRequest(method, target, strings.NewReader(body))
 	}
-	return r.WithContext(context.WithValue(r.Context(), ctxKeyProjectID, projectID))
+	ctx := context.WithValue(r.Context(), ctxKeyProjectID, projectID)
+	return r.WithContext(context.WithValue(ctx, ctxKeyUserID, "owner@example.com"))
 }
 
 func decodeCoverageBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {

@@ -73,9 +73,13 @@ func NewTopChain(logger *slog.Logger) Middleware {
 func NewAuthChain(logger *slog.Logger, s store.Store, detector *AbuseDetector) Middleware {
 	return chain(
 		authMiddleware(s, detector),
+		// What each key role may reach (key_roles.go), right after the
+		// key is known and before any body is read.
+		keyRoleGate(s),
 		schemaVersionMiddleware(),
 		oversizedPayloadMiddleware(detector),
 		rateLimitMiddleware(logger, detector),
+		projectUploadQueue(s, logger),
 		projectUploadFloor(s, logger),
 		decompressMiddleware(),
 		projectRequestBodyLimit(s, logger),
@@ -365,17 +369,13 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 // (TestEveryResponseWriterWrapperUnwraps).
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// Flush forwards to the underlying writer's Flush implementation so
-// SSE handlers (which call w.(http.Flusher).Flush() after each frame
-// to push bytes to the client) can punch through this wrapper. Without
-// this, the type assertion in HandleHaltStream fails and the SSE
-// stream falls back to "streaming unsupported". Go's net/http stdlib
-// writers implement Flusher; intermediate wrappers like statusRecorder
-// must explicitly forward.
+// Flush forwards to the writer beneath through http.ResponseController,
+// which follows Unwrap through every further wrapper, so a stream
+// (the halt stream) reaches the client whatever wraps the writer.
+// Forwarding by a type check on the next writer alone broke the halt
+// stream once a wrapper without Flush sat beneath this one.
 func (s *statusRecorder) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	_ = http.NewResponseController(s.ResponseWriter).Flush() // nothing to do when it cannot flush; the stream's own flush reports that
 }
 
 // oversizedPayloadMiddleware peeks at the Content-Length header and

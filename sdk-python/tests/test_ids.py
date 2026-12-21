@@ -1,7 +1,7 @@
 """Event and run ids are 32 random hex characters, made in one place.
 
-Ids must be unique across every project a Mesedi server holds; a
-12-character id clashes at about 16 million events across all customers.
+Ids must be unique within a project; a 12-character id clashes at
+about 16 million events.
 """
 
 from __future__ import annotations

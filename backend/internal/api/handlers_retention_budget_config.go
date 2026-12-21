@@ -123,6 +123,17 @@ func (h *Handlers) HandleUpsertBudgetCeiling(w http.ResponseWriter, r *http.Requ
 		NotifyEmail:       body.NotifyEmail,
 		NotifyWebhookURL:  body.NotifyWebhookURL,
 	}
+	// Halting less, alerting later or sending the alert elsewhere
+	// weakens monitoring (weakening_changes.go).
+	prev, err := h.Store.GetTenantBudgetCeiling(ctx, authProject.OwnerUserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.Logger.Error("read budget ceiling failed", "owner_user_id", authProject.OwnerUserID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read the current ceiling")
+		return
+	}
+	if err == nil && budgetCeilingLooser(prev, c) && !h.requireMayWeaken(w, r, "Loosening the budget ceiling") {
+		return
+	}
 	if err := h.Store.UpsertTenantBudgetCeiling(ctx, c); err != nil {
 		h.Logger.Error("upsert budget ceiling failed",
 			"owner_user_id", authProject.OwnerUserID, "error", err.Error())
@@ -205,6 +216,9 @@ func (h *Handlers) HandleGetRetention(w http.ResponseWriter, r *http.Request) {
 // validation failure.
 func (h *Handlers) HandleSetRetention(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "write") {
+		return
+	}
+	if !h.requireMayWeaken(w, r, "Changing retention") {
 		return
 	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())

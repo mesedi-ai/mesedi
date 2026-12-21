@@ -105,11 +105,11 @@ func TestExecutionDigestAlgorithmReadsTheAnchoredMethod(t *testing.T) {
 			if err := c.st.InsertCheckpointWithDigests(ctx, cp, []attest.TenantLeaf{leaf}, map[string][]ExecutionDigest{leaf.ProjectID: digests}); err != nil {
 				t.Fatal(err)
 			}
-			alg, found, err := c.st.ExecutionDigestAlgorithm(ctx, digests[1].ExecutionID)
+			alg, found, err := c.st.ExecutionDigestAlgorithm(ctx, digests[1].ExecutionID, leaf.ProjectID)
 			if err != nil || !found || alg != attest.AlgorithmV1 {
 				t.Fatalf("anchored run: %q %v %v", alg, found, err)
 			}
-			alg, found, err = c.st.ExecutionDigestAlgorithm(ctx, "exec-never-anchored")
+			alg, found, err = c.st.ExecutionDigestAlgorithm(ctx, "exec-never-anchored", leaf.ProjectID)
 			if err != nil || found || alg != "" {
 				t.Fatalf("unanchored run: %q %v %v", alg, found, err)
 			}
@@ -166,18 +166,18 @@ func TestSaveEventsTruncatesAndFlagsLateEvents(t *testing.T) {
 				t.Fatal(err)
 			}
 			ns := time.Date(2026, 9, 3, 10, 0, 1, 123456789, time.UTC)
-			if err := c.st.SaveEvents(ctx, []events.Event{{EventID: exec + "-a", ExecutionID: exec, EventType: events.EventTypeLLMCall, Sequence: 1, Timestamp: ns, Payload: []byte(`{}`)}}); err != nil {
+			if err := c.st.SaveEvents(ctx, leaf.ProjectID, []events.Event{{EventID: exec + "-a", ExecutionID: exec, EventType: events.EventTypeLLMCall, Sequence: 1, Timestamp: ns, Payload: []byte(`{}`)}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.st.InsertCheckpointWithDigests(ctx, cp, []attest.TenantLeaf{leaf}, map[string][]ExecutionDigest{leaf.ProjectID: digests}); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.st.SaveEvents(ctx, []events.Event{{EventID: exec + "-b", ExecutionID: exec, EventType: events.EventTypeLLMCall, Sequence: 2, Timestamp: ns, Payload: []byte(`{}`)}}); err != nil {
+			if err := c.st.SaveEvents(ctx, leaf.ProjectID, []events.Event{{EventID: exec + "-b", ExecutionID: exec, EventType: events.EventTypeLLMCall, Sequence: 2, Timestamp: ns, Payload: []byte(`{}`)}}); err != nil {
 				t.Fatal(err)
 			}
-			all, _ := c.st.ListEventsForExecution(ctx, exec)
-			anchored, _ := c.st.ListDigestEventsForExecution(ctx, exec)
-			lateBy, _ := c.st.CountEventsAfterDigest(ctx, []string{exec, "exec-never-existed"})
+			all, _ := c.st.ListEventsForExecution(ctx, exec, leaf.ProjectID)
+			anchored, _ := c.st.ListDigestEventsForExecution(ctx, exec, leaf.ProjectID)
+			lateBy, _ := c.st.CountEventsAfterDigest(ctx, leaf.ProjectID, []string{exec, "exec-never-existed"})
 			late := lateBy[exec]
 			if len(all) != 2 || len(anchored) != 1 || late != 1 || len(lateBy) != 1 {
 				t.Fatalf("all %d, anchored %d, late %v; want 2, 1, and only %s: 1", len(all), len(anchored), lateBy, exec)
@@ -185,7 +185,7 @@ func TestSaveEventsTruncatesAndFlagsLateEvents(t *testing.T) {
 			if got := anchored[0].Timestamp.UTC(); !got.Equal(ns.Truncate(time.Microsecond)) {
 				t.Errorf("stored timestamp %s, want %s (truncated to microseconds, E12)", got.Format(time.RFC3339Nano), ns.Truncate(time.Microsecond).Format(time.RFC3339Nano))
 			}
-			exists, _ := c.st.ExistingExecutionIDs(ctx, []string{exec, "exec-never-existed"})
+			exists, _ := c.st.ExistingExecutionIDs(ctx, leaf.ProjectID, []string{exec, "exec-never-existed"})
 			if !exists[exec] || exists["exec-never-existed"] {
 				t.Errorf("ExistingExecutionIDs = %v", exists)
 			}
@@ -198,15 +198,15 @@ func TestSaveEventsTruncatesAndFlagsLateEvents(t *testing.T) {
 				many[i] = fmt.Sprintf("exec-absent-%d", i)
 			}
 			many[39999] = exec
-			exists, err := c.st.ExistingExecutionIDs(ctx, many)
+			exists, err := c.st.ExistingExecutionIDs(ctx, leaf.ProjectID, many)
 			if err != nil || len(exists) != 1 || !exists[exec] {
 				t.Errorf("40,000 ids: %v, err %v", exists, err)
 			}
-			lateMany, err := c.st.CountEventsAfterDigest(ctx, many)
+			lateMany, err := c.st.CountEventsAfterDigest(ctx, leaf.ProjectID, many)
 			if err != nil || lateMany[exec] != 1 || len(lateMany) != 1 {
 				t.Errorf("40,000 ids, late counts: %v, err %v", lateMany, err)
 			}
-			if none, err := c.st.ExistingExecutionIDs(ctx, nil); err != nil || len(none) != 0 {
+			if none, err := c.st.ExistingExecutionIDs(ctx, leaf.ProjectID, nil); err != nil || len(none) != 0 {
 				t.Errorf("no ids: %v, err %v", none, err)
 			}
 		})

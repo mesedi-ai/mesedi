@@ -130,13 +130,13 @@ func (h *Handlers) ensureToolFirstSeen(
 // baseline and already checked it.
 func (h *Handlers) detectFirstSeenContractDrift(
 	ctx context.Context,
-	executionID, toolName string,
+	executionID, projectID, toolName string,
 	firstSeen, pins map[string]string,
 ) (signature string, detected bool) {
 	if len(firstSeen) == 0 {
 		return "", false
 	}
-	current, err := h.Store.LatestToolContractInExecution(ctx, executionID, toolName)
+	current, err := h.Store.LatestToolContractInExecution(ctx, executionID, projectID, toolName)
 	if err != nil {
 		return "", false
 	}

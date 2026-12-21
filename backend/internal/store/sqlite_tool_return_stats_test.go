@@ -38,6 +38,7 @@ func openMinimalToolReturnValueStatsStore(t *testing.T) *SQLiteStore {
 		);
 		CREATE TABLE events (
 			event_id     TEXT PRIMARY KEY,
+			project_id   TEXT,
 			execution_id TEXT NOT NULL,
 			event_type   TEXT NOT NULL,
 			sequence     INTEGER NOT NULL DEFAULT 0,
@@ -45,6 +46,14 @@ func openMinimalToolReturnValueStatsStore(t *testing.T) *SQLiteStore {
 			duration_ms  INTEGER,
 			payload      TEXT
 		);
+		-- Events carry their run's project (migration 073); these
+		-- seeds name only the run, so the project is filled in here.
+		CREATE TRIGGER events_take_their_runs_project AFTER INSERT ON events
+		WHEN NEW.project_id IS NULL
+		BEGIN
+			UPDATE events SET project_id = (SELECT project_id FROM executions WHERE execution_id = NEW.execution_id)
+			 WHERE rowid = NEW.rowid;
+		END;
 	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}

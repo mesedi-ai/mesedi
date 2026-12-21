@@ -53,7 +53,7 @@ func TestAnInjectionBehindTextPostgresCannotKeepIsStillFound(t *testing.T) {
 				if len(a.Refused) != 0 || a.Accepted < 1 {
 					t.Fatalf("postgres=%v: %+v", postgres, a)
 				}
-				saved, err := c.h.Store.ListEventsForExecution(context.Background(), run)
+				saved, err := c.h.Store.ListEventsForExecution(context.Background(), run, project)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -107,7 +107,7 @@ func TestARunWithTextPostgresCannotKeepIsSavedAndEnds(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("postgres=%v end: %d %s", postgres, rec.Code, rec.Body.String())
 		}
-		got, err := c.h.Store.GetExecution(context.Background(), id)
+		got, err := c.h.Store.GetExecution(context.Background(), id, project)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,13 +210,13 @@ type unrepairedSaveStore struct {
 	t *testing.T
 }
 
-func (s *unrepairedSaveStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+func (s *unrepairedSaveStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
 	for _, e := range batch {
 		if store.HoldsNULEscape(e.Payload) {
 			s.t.Errorf("event %s reached the save unrepaired: %s", e.EventID, e.Payload)
 		}
 	}
-	return s.Store.SaveEventsSent(ctx, batch, info)
+	return s.Store.SaveEventsSent(ctx, projectID, batch, info)
 }
 
 // The upload repairs content before any check reads it, not only at

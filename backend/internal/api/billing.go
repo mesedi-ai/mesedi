@@ -786,6 +786,9 @@ func (h *Handlers) HandleCloseAccount(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "admin") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Closing the account") {
+		return
+	}
 	projectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
@@ -926,6 +929,18 @@ func (h *Handlers) HandleUpdateBillingCap(w http.ResponseWriter, r *http.Request
 	if body.CapUSD > maxCap {
 		writeError(w, http.StatusBadRequest,
 			"cap_usd above $10,000 must be configured by support; this is a sanity guard, not a hard limit")
+		return
+	}
+	// A lower cap stops recording runs sooner once reached, so it
+	// weakens monitoring (weakening_changes.go).
+	current, err := h.Store.GetProject(r.Context(), projectID)
+	if err != nil {
+		h.Logger.Error("read project for billing cap failed", "project_id", projectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read the current spending cap")
+		return
+	}
+	if billingCapStopsSooner(current.BillingCapUSD, body.CapUSD) &&
+		!h.requireMayWeaken(w, r, "Lowering the spending cap") {
 		return
 	}
 	if err := h.Store.UpdateProjectBillingCap(r.Context(), projectID, body.CapUSD); err != nil {

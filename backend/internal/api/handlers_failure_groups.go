@@ -185,6 +185,9 @@ func parseResolveBody(r *http.Request) (string, error) {
 // snippet + optional customer-supplied reason (failure-group-
 // resolve-context wave).
 func (h *Handlers) HandleResolveFailureGroup(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "write") {
+		return
+	}
 	groupID := r.PathValue("id")
 	if groupID == "" {
 		writeError(w, http.StatusBadRequest, "group_id path parameter required")
@@ -250,6 +253,9 @@ func (h *Handlers) HandleResolveFailureGroup(w http.ResponseWriter, r *http.Requ
 // Accepts the same optional reason body so customers can explain
 // why they're re-opening a previously-resolved group.
 func (h *Handlers) HandleUnresolveFailureGroup(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "write") {
+		return
+	}
 	groupID := r.PathValue("id")
 	if groupID == "" {
 		writeError(w, http.StatusBadRequest, "group_id path parameter required")

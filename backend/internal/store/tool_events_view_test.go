@@ -37,7 +37,7 @@ func seedMCPExecution(t *testing.T, c cascadeTarget, project, exec string, calls
 		evts = append(evts, events.Event{EventID: fmt.Sprintf("%s-e%d", exec, i), ExecutionID: exec,
 			EventType: kind, Sequence: i + 1, Timestamp: now.Add(time.Duration(i) * time.Second), Payload: raw})
 	}
-	if err := c.st.SaveEvents(ctx, evts); err != nil {
+	if err := c.st.SaveEvents(ctx, project, evts); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -62,15 +62,15 @@ func TestMCPCallsReachEveryToolQuery(t *testing.T) {
 				map[string]any{"server_name": "github", "method": "delete_repo", "error": "forbidden", "error_class": "hard_error"},
 				read)
 
-			name, exc, err := c.st.FindFirstFailedTool(ctx, exec)
+			name, exc, err := c.st.FindFirstFailedTool(ctx, exec, project)
 			if err != nil || name != "github/delete_repo" || exc != "hard_error" {
 				t.Errorf("first failed tool = (%q, %q, %v), want the failed MCP call", name, exc, err)
 			}
-			names, err := c.st.ListToolNamesInExecution(ctx, exec)
+			names, err := c.st.ListToolNamesInExecution(ctx, exec, project)
 			if err != nil || !contains(names, "github/read_file") || !contains(names, "local_tool") || contains(names, "github/delete_repo") {
 				t.Errorf("tool names = %v, %v; want both successful tools and not the failed one", names, err)
 			}
-			payloads, err := c.st.ListAllToolCallPayloads(ctx, exec)
+			payloads, err := c.st.ListAllToolCallPayloads(ctx, exec, project)
 			if err != nil || len(payloads) != 3 {
 				t.Fatalf("all tool payloads = %d, %v; want 3, the MCP calls included", len(payloads), err)
 			}

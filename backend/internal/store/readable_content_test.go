@@ -46,8 +46,8 @@ func TestReportsSkipSavedContentPostgresCannotRead(t *testing.T) {
 	save := func(typ, content string) {
 		t.Helper()
 		seq++
-		if _, err := c.db.Exec(`INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, payload)
-			VALUES ($1, $2, $3, $4, $5, $6)`, fmt.Sprintf("%s-%d", run, seq), run, typ, seq, now, content); err != nil {
+		if _, err := c.db.Exec(`INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, payload)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, fmt.Sprintf("%s-%d", run, seq), proj, run, typ, seq, now, content); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,26 +69,29 @@ func TestReportsSkipSavedContentPostgresCannotRead(t *testing.T) {
 			return err
 		},
 		"CountHITLOutcomesInWindow":          func() error { _, err := pg.CountHITLOutcomesInWindow(ctx, proj, since); return err },
-		"ListModelsForExecution":             func() error { _, err := pg.ListModelsForExecution(ctx, run); return err },
+		"ListModelsForExecution":             func() error { _, err := pg.ListModelsForExecution(ctx, run, proj); return err },
 		"ListModelsForProjectSince":          func() error { _, err := pg.ListModelsForProjectSince(ctx, proj, since, ""); return err },
-		"ListLLMUserMessagesForExecution":    func() error { _, err := pg.ListLLMUserMessagesForExecution(ctx, run); return err },
+		"ListLLMUserMessagesForExecution":    func() error { _, err := pg.ListLLMUserMessagesForExecution(ctx, run, proj); return err },
 		"ListLLMUserMessagesForProjectSince": func() error { _, err := pg.ListLLMUserMessagesForProjectSince(ctx, proj, since, "", 10); return err },
 		"CountLLMCallsByProviderSince":       func() error { _, err := pg.CountLLMCallsByProviderSince(ctx, proj, since); return err },
 		"ListToolCallCountsForProject":       func() error { _, err := pg.ListToolCallCountsForProject(ctx, proj); return err },
-		"FindFirstFailedTool":                func() error { _, _, err := pg.FindFirstFailedTool(ctx, run); return err },
-		"FindFirstThrottlingSignal":          func() error { _, err := pg.FindFirstThrottlingSignal(ctx, run); return err },
-		"FindFirstDLPSignalForSeverities":    func() error { _, err := pg.FindFirstDLPSignalForSeverities(ctx, run, []string{"high"}); return err },
+		"FindFirstFailedTool":                func() error { _, _, err := pg.FindFirstFailedTool(ctx, run, proj); return err },
+		"FindFirstThrottlingSignal":          func() error { _, err := pg.FindFirstThrottlingSignal(ctx, run, proj); return err },
+		"FindFirstDLPSignalForSeverities": func() error {
+			_, err := pg.FindFirstDLPSignalForSeverities(ctx, run, proj, []string{"high"})
+			return err
+		},
 		"ListSuccessfulToolReturns":          func() error { _, err := pg.ListSuccessfulToolReturns(ctx, proj, "good_tool", "", 10); return err },
 		"ListToolDescriptions":               func() error { _, err := pg.ListToolDescriptions(ctx, proj, "good_tool", "", 10); return err },
-		"ListToolNamesInExecution":           func() error { _, err := pg.ListToolNamesInExecution(ctx, run); return err },
-		"FindFirstFailedValidator":           func() error { _, _, _, err := pg.FindFirstFailedValidator(ctx, run); return err },
-		"GetEnvironmentDeclarationMode":      func() error { _, err := pg.GetEnvironmentDeclarationMode(ctx, run); return err },
-		"ListEgressDestinations":             func() error { _, err := pg.ListEgressDestinations(ctx, run); return err },
+		"ListToolNamesInExecution":           func() error { _, err := pg.ListToolNamesInExecution(ctx, run, proj); return err },
+		"FindFirstFailedValidator":           func() error { _, _, _, err := pg.FindFirstFailedValidator(ctx, run, proj); return err },
+		"GetEnvironmentDeclarationMode":      func() error { _, err := pg.GetEnvironmentDeclarationMode(ctx, run, proj); return err },
+		"ListEgressDestinations":             func() error { _, err := pg.ListEgressDestinations(ctx, run, proj); return err },
 		"ListCoordinatingEgressDestinations": func() error { _, err := pg.ListCoordinatingEgressDestinations(ctx, run, proj, since, 1); return err },
 		"ListLLMCallCostsInRange":            func() error { _, err := pg.ListLLMCallCostsInRange(ctx, proj, since, now.Add(time.Hour)); return err },
 		"ListToolInputSchemaHashes":          func() error { _, err := pg.ListToolInputSchemaHashes(ctx, proj, "good_tool", "", 10); return err },
 		"EarliestToolContract":               func() error { _, err := pg.EarliestToolContract(ctx, proj, "good_tool"); return err },
-		"LatestToolContractInExecution":      func() error { _, err := pg.LatestToolContractInExecution(ctx, run, "good_tool"); return err },
+		"LatestToolContractInExecution":      func() error { _, err := pg.LatestToolContractInExecution(ctx, run, proj, "good_tool"); return err },
 		"GetToolReturnValueStats":            func() error { _, err := pg.GetToolReturnValueStats(ctx, proj, 24, 1000); return err },
 	}
 	for name, report := range reports {
@@ -108,10 +111,10 @@ func TestReportsSkipSavedContentPostgresCannotRead(t *testing.T) {
 	}
 	// The unreadable events are skipped, not counted and not shown as a
 	// tool with no name; the readable content of the same run is read.
-	if names, err := pg.ListToolNamesInExecution(ctx, run); err != nil || len(names) != 1 || names[0] != "good_tool" {
+	if names, err := pg.ListToolNamesInExecution(ctx, run, proj); err != nil || len(names) != 1 || names[0] != "good_tool" {
 		t.Errorf("tool names %q %v, want only good_tool", names, err)
 	}
-	if models, err := pg.ListModelsForExecution(ctx, run); err != nil || len(models) != 1 || models[0] != "good-model" {
+	if models, err := pg.ListModelsForExecution(ctx, run, proj); err != nil || len(models) != 1 || models[0] != "good-model" {
 		t.Errorf("models %q %v, want only good-model", models, err)
 	}
 	if counts, err := pg.ListToolCallCountsForProject(ctx, proj); err != nil || len(counts) != 1 || counts[0].ToolName != "good_tool" || counts[0].CallCount != 1 {

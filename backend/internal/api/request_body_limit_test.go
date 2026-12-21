@@ -116,7 +116,18 @@ func openLimitStore(t *testing.T) (*store.SQLiteStore, string) {
 	return st, projectID
 }
 
+// withBodyCeiling sets the operator's size ceiling for one test.
+func withBodyCeiling(t *testing.T, mb int) {
+	t.Helper()
+	prev := serverBodyCeiling.Load()
+	SetBodyCeilingMB(mb)
+	t.Cleanup(func() { serverBodyCeiling.Store(prev) })
+}
+
+// With no ceiling (the operator set 0), a project's setting stands as
+// before the ceiling existed, 0 switching the limit off.
 func TestProjectBodyLimitBytesReadsTheSetting(t *testing.T) {
+	withBodyCeiling(t, 0)
 	st, projectID := openLimitStore(t)
 	ctx := context.Background()
 	if got := projectBodyLimitBytes(ctx, st, quietLogger(), projectID); got != SignedInRequestBodyLimit {
@@ -155,6 +166,7 @@ func TestTheBodyLimitSettingIsRegisteredWithItsRange(t *testing.T) {
 	if spec.Default != 8 {
 		t.Fatalf("default = %v, want 8", spec.Default)
 	}
+	withBodyCeiling(t, 0)
 	for _, good := range []string{"0", "1", "1024"} {
 		if _, err := spec.Parse(good, ""); err != nil {
 			t.Errorf("%s refused: %v", good, err)

@@ -71,9 +71,11 @@ func (s *SQLiteStore) Close() error {
 	if s.db == nil {
 		return nil
 	}
-	err := s.db.Close()
-	s.db = nil
-	return err
+	// The handle is kept, not cleared: a write still running when the
+	// store closes (the background touch of a key's last use, say) then
+	// gets "sql: database is closed" instead of a nil-pointer panic, and
+	// database/sql makes a second Close a no-op.
+	return s.db.Close()
 }
 
 // Ping verifies the database is reachable. Called by the /ready

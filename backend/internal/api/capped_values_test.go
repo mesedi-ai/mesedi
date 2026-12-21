@@ -105,7 +105,7 @@ func TestARunClaimingTheLargestCostLeavesEveryReplyReadable(t *testing.T) {
 			if rec := call(http.MethodPatch, "/executions/"+run, `{"status":"completed"}`, c.h.HandleUpdateExecution); rec.Code != http.StatusOK {
 				t.Fatalf("end: %d %s", rec.Code, rec.Body)
 			}
-			got, err := c.h.Store.GetExecution(context.Background(), run)
+			got, err := c.h.Store.GetExecution(context.Background(), run, project)
 			if err != nil || got.EstimatedCostUSD != math.MaxFloat64 {
 				t.Fatalf("saved cost %v %v, want the largest value", got.EstimatedCostUSD, err)
 			}

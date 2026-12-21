@@ -44,14 +44,14 @@ func TestPostgres_ListToolDescriptions_CastAndExclusion(t *testing.T) {
 		  ('exec-old',     'proj-1', 'completed', NOW() - INTERVAL '2 hour'),
 		  ('exec-current', 'proj-1', 'completed', NOW() - INTERVAL '1 minute'),
 		  ('exec-other',   'proj-2', 'completed', NOW() - INTERVAL '1 hour');
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, payload) VALUES
-		  ('ev-1', 'exec-old', 'tool_call', 1, NOW() - INTERVAL '2 hour',
+		INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, payload) VALUES
+		  ('ev-1', 'proj-1', 'exec-old', 'tool_call', 1, NOW() - INTERVAL '2 hour',
 		   '{"tool_name":"lookup","tool_description":"clean"}'),
-		  ('ev-2', 'exec-current', 'tool_call', 2, NOW() - INTERVAL '1 minute',
+		  ('ev-2', 'proj-1', 'exec-current', 'tool_call', 2, NOW() - INTERVAL '1 minute',
 		   '{"tool_name":"lookup","tool_description":"poisoned"}'),
-		  ('ev-3', 'exec-other', 'tool_call', 3, NOW() - INTERVAL '1 hour',
+		  ('ev-3', 'proj-2', 'exec-other', 'tool_call', 3, NOW() - INTERVAL '1 hour',
 		   '{"tool_name":"lookup","tool_description":"other tenant"}'),
-		  ('ev-4', 'exec-old', 'tool_call', 4, NOW() - INTERVAL '2 hour',
+		  ('ev-4', 'proj-1', 'exec-old', 'tool_call', 4, NOW() - INTERVAL '2 hour',
 		   '{"tool_name":"different_tool","tool_description":"wrong tool"}');
 	`); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -100,14 +100,14 @@ func TestPostgres_ListToolDescriptions_SkipsMissingAndEmpty(t *testing.T) {
 		INSERT INTO projects (project_id, name) VALUES ('proj-mixed', 'mixed');
 		INSERT INTO executions (execution_id, project_id, status, started_at)
 		VALUES ('exec-a', 'proj-mixed', 'completed', NOW() - INTERVAL '1 hour');
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, payload) VALUES
-		  ('ev-a', 'exec-a', 'tool_call', 1, NOW() - INTERVAL '5 minute',
+		INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, payload) VALUES
+		  ('ev-a', 'proj-mixed', 'exec-a', 'tool_call', 1, NOW() - INTERVAL '5 minute',
 		   '{"tool_name":"lookup"}'),
-		  ('ev-b', 'exec-a', 'tool_call', 2, NOW() - INTERVAL '4 minute',
+		  ('ev-b', 'proj-mixed', 'exec-a', 'tool_call', 2, NOW() - INTERVAL '4 minute',
 		   '{"tool_name":"lookup","tool_description":""}'),
-		  ('ev-c', 'exec-a', 'tool_call', 3, NOW() - INTERVAL '3 minute',
+		  ('ev-c', 'proj-mixed', 'exec-a', 'tool_call', 3, NOW() - INTERVAL '3 minute',
 		   '{"tool_name":"lookup","tool_description":null}'),
-		  ('ev-d', 'exec-a', 'tool_call', 4, NOW() - INTERVAL '2 minute',
+		  ('ev-d', 'proj-mixed', 'exec-a', 'tool_call', 4, NOW() - INTERVAL '2 minute',
 		   '{"tool_name":"lookup","tool_description":"real","status":"failed"}');
 	`); err != nil {
 		t.Fatalf("seed: %v", err)

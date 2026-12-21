@@ -1,12 +1,13 @@
 package api
 
-// Wave + .g endpoints. Three new GET/PUT surfaces over the
+// Wave + .g endpoints. Three GET/PUT surfaces over the
 // organization_defaults table + the org-level config-fallback
-// rollup. All three are owner-only, the auth'd user must be the
-// org's created_by_user_id. Mesedi v1's multi-seat support is too
-// thin to justify per-member role checks for what is effectively
-// an admin operation; future revisions can promote to role-based
-// once role wiring stabilizes.
+// rollup. Reading is open to any role but send only. Setting a
+// default changes detector settings for every project in the org, so
+// it needs the admin role and, because that can weaken monitoring, a
+// person signed in to the dashboard unless API keys are allowed to
+// make such changes (weakening_changes.go). Until 20 December 2026 the
+// PUT checked no role at all, so a read key could set it.
 
 import (
 	"encoding/json"
@@ -55,6 +56,12 @@ func (h *Handlers) HandleGetOrgDefaults(w http.ResponseWriter, r *http.Request) 
 // level so an admin can't bypass tier enforcement by setting an
 // over-cap org default.
 func (h *Handlers) HandlePutOrgDefault(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "admin") {
+		return
+	}
+	if !h.requireMayWeaken(w, r, "Changing an org-wide detector default") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")

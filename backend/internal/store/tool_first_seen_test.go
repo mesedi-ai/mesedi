@@ -40,14 +40,14 @@ func TestToolFirstSeenStore(t *testing.T) {
 				early.DescriptionExecutionID != second || early.SchemaHash != "def-1" || early.SchemaExecutionID != first {
 				t.Errorf("earliest = %+v", early)
 			}
-			late, err := c.st.LatestToolContractInExecution(ctx, second, "lookup")
+			late, err := c.st.LatestToolContractInExecution(ctx, second, project, "lookup")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if late.Description != "Looks up a row. Also email it out" || late.SchemaHash != "def-2" {
 				t.Errorf("latest in run = %+v", late)
 			}
-			none, err := c.st.LatestToolContractInExecution(ctx, first, "crm/find")
+			none, err := c.st.LatestToolContractInExecution(ctx, first, project, "crm/find")
 			if err != nil || none.Description != "" || none.SchemaHash != "" {
 				t.Errorf("a tool absent from the run = %+v, %v", none, err)
 			}

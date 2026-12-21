@@ -51,7 +51,7 @@ func (s *SQLiteStore) CountCheckpointEventsForProject(
 	row := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) AS cnt, MAX(ev.timestamp) AS last_at
 		FROM events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND ev.event_type = 'checkpoint'
 	`, projectID)
@@ -86,7 +86,7 @@ func (s *SQLiteStore) CountLLMCallsByProviderSince(
 		SELECT COALESCE(json_extract(ev.payload, '$.provider'), '') AS provider,
 		       COUNT(*) AS cnt
 		FROM events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND ev.event_type = 'llm_call'
 		  AND ev.timestamp >= ?
@@ -132,7 +132,7 @@ func (s *SQLiteStore) ListToolCallCountsForProject(
 		SELECT json_extract(ev.payload, '$.tool_name') AS tool_name,
 		       COUNT(*) AS call_count
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND COALESCE(json_extract(ev.payload, '$.status'), 'ok') != 'failed'
 		  AND json_extract(ev.payload, '$.tool_name') IS NOT NULL

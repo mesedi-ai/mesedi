@@ -257,7 +257,7 @@ func (h *Handlers) alertOnExecutionText(ctx context.Context, exec *events.Execut
 	}
 	// Saved with the written-by-Mesedi mark, as every finding is, so a
 	// client event under its id is refused as changed before any check.
-	if _, err := h.Store.SaveEventsSent(ctx, []events.Event{result}, store.SentInfo{Sent: map[string]string{}}); err != nil {
+	if _, err := h.Store.SaveEventsSent(ctx, exec.ProjectID, []events.Event{result}, store.SentInfo{Sent: map[string]string{}}); err != nil {
 		h.Logger.Warn("dlp: save run-record scan result failed (record cleaned, no alert)",
 			"execution_id", exec.ExecutionID, "error", err.Error())
 	}

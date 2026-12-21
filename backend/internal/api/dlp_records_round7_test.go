@@ -110,7 +110,7 @@ func TestACrashSignatureIsCleanedBeforeItIsGrouped(t *testing.T) {
 		t.Fatalf("PATCH returned %d: %s", rec.Code, rec.Body.String())
 	}
 	h.DrainDispatches()
-	exec, err := st.GetExecution(context.Background(), "exec_crash7")
+	exec, err := st.GetExecution(context.Background(), "exec_crash7", projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestACrashSignatureIsCleanedBeforeItIsGrouped(t *testing.T) {
 			t.Fatalf("problem group %s holds the key in its signature %q", g.FailureClass, g.Signature)
 		}
 	}
-	if alert := runRecordAlert(t, st, "exec_crash7"); alert == nil || !strings.Contains(strings.Join(alert.Fields, ","), "crash_signature") {
+	if alert := runRecordAlert(t, st, projectID, "exec_crash7"); alert == nil || !strings.Contains(strings.Join(alert.Fields, ","), "crash_signature") {
 		t.Errorf("no run-record alert naming crash_signature: %+v", alert)
 	}
 }
@@ -196,7 +196,7 @@ func TestABodySuppliedAPIKeyIDIsNotKept(t *testing.T) {
 	if rec := createRun(t, h, projectID, `{"execution_id":"exec-0123456789ae","status":"started","api_key_id":"key-someone-else"}`); rec.Code != http.StatusOK {
 		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
 	}
-	exec, err := st.GetExecution(context.Background(), "exec-0123456789ae")
+	exec, err := st.GetExecution(context.Background(), "exec-0123456789ae", projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestAHaltReasonIsCleaned(t *testing.T) {
 		t.Fatal(err)
 	}
 	sub := &haltSubscriber{ch: make(chan string, 1)}
-	cleanup := h.HaltSubs.register("exec_halt7", sub)
+	cleanup := h.HaltSubs.register(projectID, "exec_halt7", sub)
 	defer cleanup()
 	r := newJSONRequest(t, http.MethodPost, "/executions/exec_halt7/halt", projectID, "", map[string]any{"reason": "stop, key " + token7()})
 	r.SetPathValue("id", "exec_halt7")

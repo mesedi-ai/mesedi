@@ -86,7 +86,7 @@ func (f *chainFixture) runOne(exec string) {
 	if err := f.st.CreateExecution(f.ctx, &events.Execution{ExecutionID: exec, ProjectID: "proj", Status: "completed", StartedAt: f.t0, EndedAt: &end}); err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.st.SaveEvents(f.ctx, []events.Event{f.ev(exec, exec+"-e1", 1)}); err != nil {
+	if err := f.st.SaveEvents(f.ctx, "proj", []events.Event{f.ev(exec, exec+"-e1", 1)}); err != nil {
 		f.t.Fatal(err)
 	}
 	f.now = f.t0.Add(30 * time.Minute)
@@ -142,7 +142,7 @@ func TestStoredDigestsSurviveALateEvent(t *testing.T) {
 		t.Fatalf("export failed before the late event: %s", failures(v))
 	}
 
-	if err := f.st.SaveEvents(f.ctx, []events.Event{f.ev("exec-1", "late", 2)}); err != nil {
+	if err := f.st.SaveEvents(f.ctx, "proj", []events.Event{f.ev("exec-1", "late", 2)}); err != nil {
 		t.Fatalf("a late event was refused; it must be kept: %v", err)
 	}
 	exp, v := f.export()
@@ -165,11 +165,11 @@ func TestStoredDigestsSurviveALateEvent(t *testing.T) {
 	if marked != 1 {
 		t.Errorf("the export marks exec-1 with %d events after anchoring, want 1", marked)
 	}
-	if late, _ := f.st.CountEventsAfterDigest(f.ctx, []string{"exec-1", "exec-unknown"}); late["exec-1"] != 1 || len(late) != 1 {
+	if late, _ := f.st.CountEventsAfterDigest(f.ctx, "proj", []string{"exec-1", "exec-unknown"}); late["exec-1"] != 1 || len(late) != 1 {
 		t.Errorf("late events counted %v, want exec-1: 1 and nothing else", late)
 	}
-	all, _ := f.st.ListEventsForExecution(f.ctx, "exec-1")
-	anchored, _ := f.st.ListDigestEventsForExecution(f.ctx, "exec-1")
+	all, _ := f.st.ListEventsForExecution(f.ctx, "exec-1", "proj")
+	anchored, _ := f.st.ListDigestEventsForExecution(f.ctx, "exec-1", "proj")
 	if len(all) != 2 || len(anchored) != 1 {
 		t.Errorf("all events %d (want 2, the late one kept), anchored events %d (want 1)", len(all), len(anchored))
 	}
@@ -179,7 +179,7 @@ func TestLateEventRaisesARecordIntegritySignal(t *testing.T) {
 	f := newChainFixture(t, false)
 	f.runOne("exec-1")
 	late := []events.Event{f.ev("exec-1", "late", 2)}
-	if err := f.st.SaveEvents(f.ctx, late); err != nil {
+	if err := f.st.SaveEvents(f.ctx, "proj", late); err != nil {
 		t.Fatal(err)
 	}
 	f.h.signalEventsAfterDigest(httptest.NewRequest("POST", "/events", nil), "proj", late)
@@ -235,7 +235,7 @@ func TestBackfillStoresHistoryThatStillFolds(t *testing.T) {
 		t.Fatalf("backfill left %d stored digests for checkpoint %d, want 1", len(d), seq)
 	}
 	// Now protected: a late event no longer breaks the export.
-	if err := f.st.SaveEvents(f.ctx, []events.Event{f.ev("exec-1", "late", 2)}); err != nil {
+	if err := f.st.SaveEvents(f.ctx, "proj", []events.Event{f.ev("exec-1", "late", 2)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, v := f.export(); !v.OK {

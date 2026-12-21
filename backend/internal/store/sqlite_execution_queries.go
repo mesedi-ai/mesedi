@@ -106,7 +106,7 @@ func (s *SQLiteStore) ListExecutionsByFailureGroup(
 			e.estimated_cost_usd, e.sdk_language, e.sdk_version, e.crash_signature
 		FROM executions e
 		INNER JOIN execution_failure_groups efg
-			ON efg.execution_id = e.execution_id
+			ON efg.project_id = e.project_id AND efg.execution_id = e.execution_id
 		WHERE efg.group_id = ?
 		ORDER BY e.started_at DESC
 		LIMIT ? OFFSET ?
@@ -179,17 +179,17 @@ func scanExecutionRows(rows *sql.Rows) ([]*events.Execution, error) {
 // ListEventsForExecution returns the events recorded against a single
 // execution, sorted by sequence ASC (oldest first, matching the order
 // they were emitted by the agent).
-func (s *SQLiteStore) ListEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error) {
-	return s.listEventsForExecution(ctx, executionID, false)
+func (s *SQLiteStore) ListEventsForExecution(ctx context.Context, executionID, projectID string) ([]*events.Event, error) {
+	return s.listEventsForExecution(ctx, executionID, projectID, false)
 }
 
 // ListDigestEventsForExecution returns the events a digest covers: all
 // but those that arrived after the execution's digest was stored.
-func (s *SQLiteStore) ListDigestEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error) {
-	return s.listEventsForExecution(ctx, executionID, true)
+func (s *SQLiteStore) ListDigestEventsForExecution(ctx context.Context, executionID, projectID string) ([]*events.Event, error) {
+	return s.listEventsForExecution(ctx, executionID, projectID, true)
 }
 
-func (s *SQLiteStore) listEventsForExecution(ctx context.Context, executionID string, digestOnly bool) ([]*events.Event, error) {
+func (s *SQLiteStore) listEventsForExecution(ctx context.Context, executionID, projectID string, digestOnly bool) ([]*events.Event, error) {
 	filter := ""
 	if digestOnly {
 		filter = " AND after_digest = 0"
@@ -199,9 +199,9 @@ func (s *SQLiteStore) listEventsForExecution(ctx context.Context, executionID st
 			event_id, execution_id, event_type, sequence,
 			timestamp, duration_ms, payload
 		FROM events
-		WHERE execution_id = ?`+filter+`
+		WHERE execution_id = ? AND project_id = ?`+filter+`
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}

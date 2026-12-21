@@ -35,7 +35,7 @@ func TestSpendDailyPricesCallsAsRunsArePriced(t *testing.T) {
 	if !pricing.IsKnownModel(model) {
 		t.Skipf("%s is not in the price table", model)
 	}
-	if err := st.SaveEvents(ctx, []events.Event{
+	if err := st.SaveEvents(ctx, "p", []events.Event{
 		call(1, day1, fmt.Sprintf(`{"model":%q,"provider":"anthropic","input_tokens":1000000,"output_tokens":0}`, model)),
 		call(2, day1.Add(time.Hour), `{"model":"gpt-unknown-x","input_tokens":5,"output_tokens":5,"estimated_cost_usd":0.25}`),
 		call(3, day1.AddDate(0, 0, 1), `{"model":"my-model","provider":"ollama","estimated_cost_usd":0.5}`),

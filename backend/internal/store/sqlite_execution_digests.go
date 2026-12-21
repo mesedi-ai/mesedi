@@ -10,8 +10,8 @@ import (
 
 func (s *SQLiteStore) digests() digestRepo { return digestRepo{db: s.db, pg: false} }
 
-func (s *SQLiteStore) ExecutionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
-	return s.digests().executionDigestAlgorithm(ctx, executionID)
+func (s *SQLiteStore) ExecutionDigestAlgorithm(ctx context.Context, executionID, projectID string) (string, bool, error) {
+	return s.digests().executionDigestAlgorithm(ctx, executionID, projectID)
 }
 
 func (s *SQLiteStore) ListExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {
@@ -34,14 +34,14 @@ func (s *SQLiteStore) GetDigestHistoryGap(ctx context.Context, seq uint64, proje
 	return s.digests().getDigestHistoryGap(ctx, seq, projectID)
 }
 
-func (s *SQLiteStore) ExistingExecutionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
-	return s.digests().existingExecutionIDs(ctx, ids)
+func (s *SQLiteStore) ExistingExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error) {
+	return s.digests().existingExecutionIDs(ctx, projectID, ids)
 }
 
-func (s *SQLiteStore) CountEventsAfterDigest(ctx context.Context, executionIDs []string) (map[string]int, error) {
-	return s.digests().countEventsAfterDigest(ctx, executionIDs)
+func (s *SQLiteStore) CountEventsAfterDigest(ctx context.Context, projectID string, executionIDs []string) (map[string]int, error) {
+	return s.digests().countEventsAfterDigest(ctx, projectID, executionIDs)
 }
 
-func (s *SQLiteStore) ListReportChainStatuses(ctx context.Context, executionIDs []string) (map[string]string, error) {
-	return s.digests().listReportChainStatuses(ctx, executionIDs)
+func (s *SQLiteStore) ListReportChainStatuses(ctx context.Context, projectID string, executionIDs []string) (map[string]string, error) {
+	return s.digests().listReportChainStatuses(ctx, projectID, executionIDs)
 }

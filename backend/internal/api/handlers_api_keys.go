@@ -57,11 +57,13 @@ func (h *Handlers) HandleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 // the raw key immediately; a lost raw key requires a new mint.
 //
 // Request body (optional): {"name": "human-readable label",
-// "role": "admin|write|read"}. When role is omitted the minted key
-// inherits the caller's user role (legacy behavior); when present,
+// "role": "admin|write|read|ingest"}. When role is omitted the minted
+// key inherits the caller's user role (legacy behavior); when present,
 // the minted key resolves to that role verbatim regardless of the
 // caller's identity, the mechanism that lets an admin create
 // scoped credentials for CI, monitoring scripts, or partners.
+// "ingest" is the send-only key an agent should hold (key_roles.go);
+// it is a key-only role, never a member's.
 func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "admin") {
 		return
@@ -87,7 +89,7 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sent.Role.notText && !sent.Role.isText {
-		writeError(w, http.StatusBadRequest, "role must be one of: admin, write, read (or omit to inherit caller's role)")
+		writeError(w, http.StatusBadRequest, createKeyRoleMessage)
 		return
 	}
 	body := struct{ Name, Role string }{sent.Name.text, sent.Role.text}
@@ -97,11 +99,10 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	// pasting "ADMIN" from a form doesn't get a confusing 400.
 	role := strings.ToLower(strings.TrimSpace(body.Role))
 	switch role {
-	case "", "admin", "write", "read":
+	case "", apiKeyRoleAdmin, apiKeyRoleWrite, apiKeyRoleRead, apiKeyRoleIngest:
 		// ok
 	default:
-		writeError(w, http.StatusBadRequest,
-			"role must be one of: admin, write, read (or omit to inherit caller's role)")
+		writeError(w, http.StatusBadRequest, createKeyRoleMessage)
 		return
 	}
 
@@ -169,6 +170,10 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// createKeyRoleMessage is the refusal for a role a key cannot have.
+const createKeyRoleMessage = "role must be one of: ingest (send only), read, write, admin " +
+	"(or omit to inherit caller's role)"
+
 // HandleRevokeAPIKey hard-deletes an API key. Project-scoped via the
 // Store method's project_id guard. Admin-only (RBAC): a Read or
 // Write member could otherwise revoke the admin's own key.
@@ -218,12 +223,17 @@ func (h *Handlers) HandleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 	// rule: revoking a member's key MUST also log them out of every
 	// browser they have open. We pluck the UserID from the existing
 	// keys slice rather than make a new Store call.
-	var revokedKeyUserID string
+	var revokedKeyUserID, revokedKeyRole string
 	for _, k := range keys {
 		if k.KeyID == keyID {
-			revokedKeyUserID = k.UserID
+			revokedKeyUserID, revokedKeyRole = k.UserID, k.Role
 			break
 		}
+	}
+	// A project may require a signed-in person to revoke a key that
+	// can send (weakening_changes.go).
+	if !h.requireMayRevoke(w, r, authProjectID, revokedKeyRole) {
+		return
 	}
 	if err := h.Store.DeleteAPIKey(r.Context(), keyID, authProjectID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

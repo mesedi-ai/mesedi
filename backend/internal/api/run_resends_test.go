@@ -83,7 +83,7 @@ func TestAResentRunStartIsAnsweredAsStartedAndCountedOnce(t *testing.T) {
 			t.Fatalf("changed, send %d: got %d %s", i, rec.Code, rec.Body.String())
 		}
 	}
-	saved, err := c.st.GetExecution(context.Background(), run)
+	saved, err := c.st.GetExecution(context.Background(), run, c.project)
 	if err != nil || saved.SDKVersion != "1.0" {
 		t.Fatalf("the saved run changed: %+v %v", saved, err)
 	}
@@ -92,26 +92,41 @@ func TestAResentRunStartIsAnsweredAsStartedAndCountedOnce(t *testing.T) {
 	}
 }
 
-func TestARunIDAnotherProjectUsesIsRefusedWithoutAnAlert(t *testing.T) {
+// Run ids are unique within a project (migration 073): another project
+// starting a run under an id this project uses gets its own run, counted
+// once for it, and neither project's run changes or is seen by the other.
+// Within the second project the usual resend rules still hold.
+func TestARunIDAnotherProjectUsesStartsItsOwnRun(t *testing.T) {
 	c := newChainHarness(t)
-	alerts := watchAlerts(t, 0)
-	if err := c.st.CreateProject(context.Background(), &store.Project{ProjectID: "proj_b", Name: "b", Tier: "hobby", CreatedAt: time.Now().UTC()}); err != nil {
+	alerts := watchAlerts(t, time.Hour)
+	ctx := context.Background()
+	if err := c.st.CreateProject(ctx, &store.Project{ProjectID: "proj_b", Name: "b", Tier: "hobby", CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	before := runCount(t, c, "proj_b")
-	rec := createRun(t, c.h, "proj_b", `{"execution_id":"`+c.exec+`","status":"started"}`)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), runIDUsedElsewhere) || strings.Contains(rec.Body.String(), c.exec) {
-		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	start := `{"execution_id":"` + c.exec + `","status":"started","sdk_version":"9.9","started_at":"2026-12-20T12:00:00Z"}`
+	for i := range 2 {
+		if rec := createRun(t, c.h, "proj_b", start); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "already used") {
+			t.Fatalf("send %d: got %d %s", i, rec.Code, rec.Body.String())
+		}
 	}
-	if got := runCount(t, c, "proj_b") - before; got != 0 {
-		t.Fatalf("a refused start was counted %d times", got)
+	if got := runCount(t, c, "proj_b") - before; got != 1 {
+		t.Fatalf("project B's run counted %d times, want once", got)
 	}
-	saved, err := c.st.GetExecution(context.Background(), c.exec)
-	if err != nil || saved.ProjectID != c.project {
-		t.Fatalf("the run changed hands: %+v %v", saved, err)
+	theirs, err := c.st.GetExecution(ctx, c.exec, "proj_b")
+	if err != nil || theirs.ProjectID != "proj_b" || theirs.SDKVersion != "9.9" {
+		t.Fatalf("project B's run: %+v %v", theirs, err)
 	}
-	if n := countAlerts(alerts); n != 0 {
-		t.Fatalf("%d alerts, want none", n)
+	mine, err := c.st.GetExecution(ctx, c.exec, c.project)
+	if err != nil || mine.ProjectID != c.project || mine.SDKVersion == "9.9" {
+		t.Fatalf("the first project's run changed: %+v %v", mine, err)
+	}
+	changed := strings.Replace(start, `"sdk_version":"9.9"`, `"sdk_version":"1.1"`, 1)
+	if rec := createRun(t, c.h, "proj_b", changed); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), runStartChanged) {
+		t.Fatalf("a changed start in project B: got %d %s", rec.Code, rec.Body.String())
+	}
+	if n := countAlerts(alerts); n != 1 {
+		t.Fatalf("%d alerts, want 1 for project B's changed start", n)
 	}
 }
 

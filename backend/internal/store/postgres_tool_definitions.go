@@ -22,7 +22,7 @@ func (s *PostgresStore) ListToolInputSchemaHashes(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT readable_jsonb(ev.payload)->>'input_schema_hash'
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND readable_jsonb(ev.payload)->>'tool_name' = $2
 		  AND ev.execution_id != $3

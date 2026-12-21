@@ -28,7 +28,7 @@ func (s *SQLiteStore) CreateExecutionSent(ctx context.Context, e *events.Executi
 func (s *SQLiteStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool) (bool, error) {
 	conflict := ""
 	if skipSaved {
-		conflict = "ON CONFLICT (execution_id) DO NOTHING"
+		conflict = "ON CONFLICT (project_id, execution_id) DO NOTHING"
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
@@ -168,12 +168,12 @@ func (s *SQLiteStore) UpdateExecution(ctx context.Context, e *events.Execution) 
 			estimated_cost_usd  = COALESCE(?, estimated_cost_usd),
 			output_summary      = COALESCE(NULLIF(?, ''), output_summary),
 			crash_signature     = COALESCE(NULLIF(?, ''), crash_signature)
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 	`,
 		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
 		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
 		e.OutputSummary, e.CrashSignature,
-		e.ExecutionID,
+		e.ExecutionID, e.ProjectID,
 	)
 	if err != nil {
 		return fmt.Errorf("update execution: %w", err)
@@ -185,7 +185,7 @@ func (s *SQLiteStore) UpdateExecution(ctx context.Context, e *events.Execution) 
 	return nil
 }
 
-func (s *SQLiteStore) GetExecution(ctx context.Context, executionID string) (*events.Execution, error) {
+func (s *SQLiteStore) GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error) {
 	e := &events.Execution{}
 	var parent, inputSum, outputSum, crashSig, sdkVer, sdkLang, failureGroupID, tenantID, apiKeyID sql.NullString
 	var endedAt, pausedAt sql.NullTime
@@ -200,8 +200,8 @@ func (s *SQLiteStore) GetExecution(ctx context.Context, executionID string) (*ev
 			input_summary, output_summary, crash_signature,
 			sdk_version, sdk_language, failure_group_id, tenant_id,
 			paused_at, total_paused_ms, pause_count, api_key_id
-		FROM executions WHERE execution_id = ?
-	`, executionID).Scan(
+		FROM executions WHERE execution_id = ? AND project_id = ?
+	`, executionID, projectID).Scan(
 		&e.ExecutionID, &e.ProjectID, &parent, &e.Status,
 		&e.StartedAt, &endedAt, &durationMs,
 		&tokensIn, &tokensOut, &costUSD,
@@ -279,7 +279,7 @@ func (s *SQLiteStore) GetExecution(ctx context.Context, executionID string) (*ev
 // it (SentInfo) and returns the ids it inserted now. An id already saved
 // is skipped when it is the same event and refused with ErrEventChanged
 // when it is not; a finding whose event was not inserted now is skipped.
-func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error) {
+func (s *SQLiteStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info SentInfo) (map[string]bool, error) {
 	inserted := make(map[string]bool, len(batch)) // max: one entry per event in the batch
 	if len(batch) == 0 {
 		return inserted, nil
@@ -297,9 +297,9 @@ func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, 
 	// precision Postgres keeps, so the stored value is the hashed value on
 	// both databases (the outside review of 2026-11-15).
 	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
-		VALUES (?, ?, ?, ?, ?, ?, ?, EXISTS (SELECT 1 FROM execution_digests WHERE execution_id = ?), ?)
-		ON CONFLICT (event_id) DO NOTHING
+		INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, duration_ms, payload, after_digest, sent_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, EXISTS (SELECT 1 FROM execution_digests WHERE project_id = ? AND execution_id = ?), ?)
+		ON CONFLICT (project_id, event_id) DO NOTHING
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("prepare event insert: %w", err)
@@ -320,9 +320,9 @@ func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, 
 		}
 		ts := evt.Timestamp.UTC().Truncate(time.Microsecond)
 		res, err := stmt.ExecContext(ctx,
-			evt.EventID, evt.ExecutionID, evt.EventType, evt.Sequence,
+			evt.EventID, projectID, evt.ExecutionID, evt.EventType, evt.Sequence,
 			ts, nullInt64(evt.DurationMs), string(payload),
-			evt.ExecutionID, sentFingerprint(info, evt.EventID),
+			projectID, evt.ExecutionID, sentFingerprint(info, evt.EventID),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
@@ -332,7 +332,7 @@ func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, 
 		if n, err := res.RowsAffected(); err != nil {
 			return nil, fmt.Errorf("insert event %s: %w", evt.EventID, err)
 		} else if n == 0 {
-			if err := checkRepeatedEvent(ctx, tx, false, evt, ts, string(payload), info); err != nil {
+			if err := checkRepeatedEvent(ctx, tx, false, projectID, evt, ts, string(payload), info); err != nil {
 				return nil, err
 			}
 		} else {
@@ -352,7 +352,7 @@ func (s *SQLiteStore) SaveEventsSent(ctx context.Context, batch []events.Event, 
 // in HandleUpdateExecution.
 func (s *SQLiteStore) SetExecutionCost(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 	cost float64,
 ) error {
 	if cost <= 0 {
@@ -360,9 +360,9 @@ func (s *SQLiteStore) SetExecutionCost(
 	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`UPDATE executions SET estimated_cost_usd = ? WHERE execution_id = ?`,
+		`UPDATE executions SET estimated_cost_usd = ? WHERE execution_id = ? AND project_id = ?`,
 		finiteNumber(cost),
-		executionID,
+		executionID, projectID,
 	)
 	if err != nil {
 		return fmt.Errorf("set execution cost: %w", err)

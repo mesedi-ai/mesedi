@@ -24,7 +24,7 @@ func (s *PostgresStore) CountCheckpointEventsForProject(
 	row := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) AS cnt, MAX(ev.timestamp) AS last_at
 		FROM events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND ev.event_type = 'checkpoint'
 	`, projectID)
@@ -52,7 +52,7 @@ func (s *PostgresStore) CountLLMCallsByProviderSince(
 		SELECT COALESCE(readable_jsonb(ev.payload)->>'provider', '') AS provider,
 		       COUNT(*) AS cnt
 		FROM readable_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND ev.event_type = 'llm_call'
 		  AND ev.timestamp >= $2
@@ -92,7 +92,7 @@ func (s *PostgresStore) ListToolCallCountsForProject(
 		SELECT (readable_jsonb(ev.payload)->>'tool_name') AS tool_name,
 		       COUNT(*) AS call_count
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = $1
 		  AND COALESCE(readable_jsonb(ev.payload)->>'status', 'ok') != 'failed'
 		  AND (readable_jsonb(ev.payload)->>'tool_name') IS NOT NULL

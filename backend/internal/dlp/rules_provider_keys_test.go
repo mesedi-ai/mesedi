@@ -126,3 +126,36 @@ func Test_AnthropicAPIKey_DoesNotFireOnUnrelatedSkAnt(t *testing.T) {
 		}
 	}
 }
+
+// The docs page says the AWS rules match "20 upper-case letters or digits
+// starting AKIA or ASIA, alone or inside a longer word" (outside review
+// round 8, N42). Pinned both ways: found alone, inside a longer word and
+// with digits; not found when shorter or in lower case.
+func Test_AWSKeyIDs_AloneOrInsideALongerWord(t *testing.T) {
+	s := newTestScanner(t)
+	found := func(in, rule string) bool {
+		for _, h := range s.Scan(in) {
+			if h.RuleID == rule {
+				return true
+			}
+		}
+		return false
+	}
+	for _, tc := range []struct {
+		in, rule string
+		want     bool
+	}{
+		{"AKIAABCDEFGHIJKLMNOP", "aws_access_key", true},
+		{"key=AKIA1234567890ABCDEF;", "aws_access_key", true},
+		{"XYZAKIAABCDEFGHIJKLMNOPQRS", "aws_access_key", true},
+		{"ASIAABCDEFGHIJKLMNOP", "aws_temporary_token", true},
+		{"prefixASIA1234567890ABCDEFsuffix", "aws_temporary_token", true},
+		{"AKIAABCDEFGHIJKLMNO", "aws_access_key", false},
+		{"akiaabcdefghijklmnop", "aws_access_key", false},
+		{"ASIAabcdefghijklmnop", "aws_temporary_token", false},
+	} {
+		if got := found(tc.in, tc.rule); got != tc.want {
+			t.Errorf("%q: %s found = %v, want %v", tc.in, tc.rule, got, tc.want)
+		}
+	}
+}

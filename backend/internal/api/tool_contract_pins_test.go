@@ -68,7 +68,7 @@ func pinTestHarness(
 		mkEvent("exec_pin_hist", i, now.Add(-time.Duration(70-i)*time.Minute), "benign help text")
 	}
 	mkEvent("exec_pin_cur", 1, now.Add(-30*time.Second), currentDescription)
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 	h := &Handlers{Logger: logger, Store: st, HaltSubs: NewHaltSubscribers()}
@@ -220,7 +220,10 @@ func TestToolContractPinEndpoints(t *testing.T) {
 		req := httptest.NewRequest(method, "/me/tool-pins/x/y", strings.NewReader(body))
 		req.SetPathValue("tool_name", tool)
 		req.SetPathValue("kind", kind)
-		req = req.WithContext(context.WithValue(req.Context(), ctxKeyProjectID, projectID))
+		// The owner signed in to the dashboard: deleting a pin weakens
+		// monitoring, which an API key alone may not (weakening_changes.go).
+		ctx := context.WithValue(req.Context(), ctxKeyProjectID, projectID)
+		req = req.WithContext(context.WithValue(ctx, ctxKeyUserID, "owner@example.test"))
 		rec := httptest.NewRecorder()
 		switch method {
 		case "PUT":

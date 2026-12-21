@@ -40,7 +40,7 @@ func (s *SQLiteStore) ListToolInputSchemaHashes(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT json_extract(ev.payload, '$.input_schema_hash')
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND json_extract(ev.payload, '$.tool_name') = ?
 		  AND ev.execution_id != ?

@@ -38,18 +38,18 @@ func TestTimesReadBackInUTCWhateverTheServerZone(t *testing.T) {
 	if err := pg.CreateExecution(ctx, &events.Execution{ExecutionID: id, ProjectID: proj, Status: events.StatusStarted, StartedAt: late}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pg.SaveEventsSent(ctx, []events.Event{{EventID: id + "-e", ExecutionID: id, EventType: events.EventTypeToolCall,
+	if _, err := pg.SaveEventsSent(ctx, proj, []events.Event{{EventID: id + "-e", ExecutionID: id, EventType: events.EventTypeToolCall,
 		Timestamp: late.Add(30 * time.Minute), Payload: json.RawMessage(`{}`)}}, SentInfo{Sent: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := pg.GetExecution(ctx, id)
+	got, err := pg.GetExecution(ctx, id, proj)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.StartedAt.Location() != time.UTC || !got.StartedAt.Equal(late) {
 		t.Fatalf("run time %v", got.StartedAt)
 	}
-	evs, err := pg.ListEventsForExecution(ctx, id)
+	evs, err := pg.ListEventsForExecution(ctx, id, proj)
 	if err != nil || len(evs) != 1 || evs[0].Timestamp.Location() != time.UTC {
 		t.Fatalf("event times %v %v", evs, err)
 	}

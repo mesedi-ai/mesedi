@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
@@ -32,40 +33,72 @@ const reasonRunNotInProject = "its execution_id does not name a run of this proj
 // decodeUpload reads an upload's array of events. Each event is decoded
 // on its own, refusing unknown fields as decodeJSON does, and its
 // fingerprint is taken from its own bytes as sent.
+//
+// The array is read one event at a time, so the upload is never held
+// twice over, and an event whose payload is over the per-event limit
+// keeps no copy of its payload: it is marked for refusal here, while
+// the upload is unpacked, not after every event is decoded (outside
+// review round 8, N34).
 func decodeUpload(body io.Reader) ([]events.Event, []string, error) {
-	var raws []json.RawMessage
-	if err := json.NewDecoder(body).Decode(&raws); err != nil {
+	dec := json.NewDecoder(body)
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, nil, err
 	}
-	batch := make([]events.Event, len(raws))
-	fps := make([]string, len(raws))
-	for i, raw := range raws {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&batch[i]); err != nil {
+	if d, isDelim := tok.(json.Delim); !isDelim || d != '[' {
+		return nil, nil, fmt.Errorf("an upload must be a JSON array of events")
+	}
+	var batch []events.Event
+	var fps []string
+	for i := 0; dec.More(); i++ {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, nil, err
+		}
+		var evt events.Event
+		one := json.NewDecoder(bytes.NewReader(raw))
+		one.DisallowUnknownFields()
+		if err := one.Decode(&evt); err != nil {
 			return nil, nil, fmt.Errorf("event %d: %w", i, err)
 		}
-		if idsRewritten(raw, eventIDFields...) {
-			fps[i] = idRewrittenMark
-			continue
+		fp := ""
+		switch {
+		case idsRewritten(raw, eventIDFields...):
+			fp = idRewrittenMark
+		case payloadOverCap(&evt):
+			fp = payloadTooLargeMark + strconv.Itoa(len(evt.Payload))
+			evt.Payload = nil
+		default:
+			if fp, err = sentFingerprintOf(raw); err != nil {
+				return nil, nil, fmt.Errorf("event %d: %w", i, err)
+			}
 		}
-		fp, err := sentFingerprintOf(raw)
-		if err != nil {
-			return nil, nil, fmt.Errorf("event %d: %w", i, err)
-		}
-		fps[i] = fp
+		batch, fps = append(batch, evt), append(fps, fp)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, nil, err
 	}
 	return batch, fps, nil
 }
 
+// payloadTooLargeMark stands in for the fingerprint of an event whose
+// payload is over the per-event limit, followed by the payload's size.
+const payloadTooLargeMark = "payload over the limit: "
+
 // withoutRewrittenIDs takes out of an upload each event decodeUpload
-// marked, whose id or type decoding changed, and refuses it.
+// marked, whose id or type decoding changed or whose payload is over the
+// per-event limit, and refuses it.
 func withoutRewrittenIDs(batch []events.Event, fps []string) ([]events.Event, []string, []ingestRefusal) {
 	var refused []ingestRefusal
 	keepB, keepF := batch[:0:0], fps[:0:0]
 	for i := range batch {
 		if fps[i] == idRewrittenMark {
 			refused = append(refused, ingestRefusal{EventID: batch[i].EventID, Reason: reasonIDRewritten})
+			continue
+		}
+		if size, over := strings.CutPrefix(fps[i], payloadTooLargeMark); over {
+			refused = append(refused, ingestRefusal{EventID: batch[i].EventID, Reason: fmt.Sprintf(
+				"payload of %s bytes exceeds the %d byte limit", size, MaxEventPayloadBytes)})
 			continue
 		}
 		keepB, keepF = append(keepB, batch[i]), append(keepF, fps[i])
@@ -117,10 +150,6 @@ func fingerprintUpload(batch []events.Event, fps []string) sentEvents {
 	return out
 }
 
-// reasonIDUsedElsewhere refuses an event whose id is already used by an
-// event of another project; ids are unique across the whole server.
-const reasonIDUsedElsewhere = "its event_id is already used; send this event with a new id"
-
 // resendSort is what skipResends leaves to check and save.
 type resendSort struct {
 	keep         []events.Event
@@ -163,8 +192,9 @@ func (h *Handlers) skipResends(ctx context.Context, projectID string, batch []ev
 
 // refuseForeignEvents runs after validation. It refuses each event whose
 // run is not one of projectID's runs (one reason whether the run is
-// another project's or does not exist), and each event whose id another
-// project's event already uses; the rest are kept.
+// another project's or does not exist); the rest are kept. Event ids are
+// unique within a project, so an id another project uses is no reason
+// to refuse an event, and the answer never tells whether it does.
 func (h *Handlers) refuseForeignEvents(ctx context.Context, projectID string, batch []events.Event) ([]events.Event, []ingestRefusal, error) {
 	// Events this database cannot keep are refused first, all at once,
 	// before any lookup or check spends time on them.
@@ -173,19 +203,13 @@ func (h *Handlers) refuseForeignEvents(ctx context.Context, projectID string, ba
 		return nil, nil, err
 	}
 	runs := make([]string, 0, len(batch))
-	ids := make([]string, 0, len(batch))
 	for _, e := range batch {
 		if unstorable[e.EventID] {
 			continue
 		}
 		runs = append(runs, e.ExecutionID)
-		ids = append(ids, e.EventID)
 	}
 	owned, err := h.Store.OwnedExecutionIDs(ctx, projectID, uniqueStrings(runs))
-	if err != nil {
-		return nil, nil, err
-	}
-	taken, err := h.Store.EventIDsUsedElsewhere(ctx, projectID, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,16 +223,13 @@ func (h *Handlers) refuseForeignEvents(ctx context.Context, projectID string, ba
 		case !owned[e.ExecutionID]:
 			refused = append(refused, ingestRefusal{EventID: e.EventID, Reason: reasonRunNotInProject})
 			foreignRuns++
-		case taken[e.EventID]:
-			refused = append(refused, ingestRefusal{EventID: e.EventID, Reason: reasonIDUsedElsewhere})
 		default:
 			keep = append(keep, e)
 		}
 	}
 	if len(refused) > 0 {
-		h.Logger.Warn("events refused: cannot be stored, run not in the uploading project, or id used elsewhere",
-			"project_id", projectID, "run_not_in_project", foreignRuns, "cannot_store", len(unstorable),
-			"id_used_elsewhere", len(refused)-foreignRuns-len(unstorable))
+		h.Logger.Warn("events refused: cannot be stored, or run not in the uploading project",
+			"project_id", projectID, "run_not_in_project", foreignRuns, "cannot_store", len(unstorable))
 	}
 	return keep, refused, nil
 }
@@ -252,8 +273,6 @@ const reasonIDUnstorable = "its event_id, execution_id or event_type holds a NUL
 // refused alone.
 func storeRefusalReason(kind store.RefusedKind) string {
 	switch kind {
-	case store.RefusedIDTaken:
-		return reasonIDUsedElsewhere
 	case store.RefusedRunGone:
 		return reasonRunNotInProject
 	default:

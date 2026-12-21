@@ -412,6 +412,13 @@ func (h *Handlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api-keys", h.HandleListAPIKeys)
 	mux.HandleFunc("POST /api-keys", h.HandleCreateAPIKey)
 	mux.HandleFunc("DELETE /api-keys/{id}", h.HandleRevokeAPIKey)
+	// Whether API keys may make changes that weaken monitoring. Reading
+	// is for any role but send only; turning it on only for an admin
+	// signed in to the dashboard (weakening_changes.go). Both are behind
+	// the private chain's rateLimitMiddleware, and the handler checks
+	// requireRole.
+	mux.HandleFunc("GET /me/api-key-policy", h.HandleGetAPIKeyPolicy)
+	mux.HandleFunc("PUT /me/api-key-policy", h.HandleSetAPIKeyPolicy)
 	// Audit logs v1 (admin role required; enforced inside handler).
 	// Backs the Team-tier "Audit logs (who did what, when)" promise.
 	mux.HandleFunc("GET /audit-log", h.HandleListAuditEvents)

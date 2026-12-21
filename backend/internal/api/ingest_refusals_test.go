@@ -143,7 +143,7 @@ func TestAClientCannotSendAnEventUnderAFindingsID(t *testing.T) {
 	c := newChainHarness(t)
 	logs := captureLogs(c)
 	readAnswer(t, postAs(t, c, c.project, encodeUpload(t, toolEvent(c.exec+"_s", c.exec, 1, `{"tool_name":"a","return_value":"CHAINSECRET_ABCDEFGH"}`))))
-	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,25 +165,31 @@ func TestAClientCannotSendAnEventUnderAFindingsID(t *testing.T) {
 	}
 }
 
-// An event the store refuses as it saves (here an id another project
-// took after the check) is logged like every other refusal.
+// An event the store refuses as it saves (here its run left the project
+// between the check and the save) is logged like every other refusal.
 func TestARefusalAtTheSaveIsLogged(t *testing.T) {
 	c := newChainHarness(t)
 	logs := captureLogs(c)
-	ctx := context.Background()
-	if err := c.st.CreateProject(ctx, &store.Project{ProjectID: "proj_b", Name: "b", Tier: "hobby", CreatedAt: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
-	}
-	runB := "exec_b_" + c.exec
-	if err := c.st.CreateExecution(ctx, &events.Execution{ExecutionID: runB, ProjectID: "proj_b",
-		Status: events.StatusStarted, StartedAt: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
-	}
-	readAnswer(t, postAs(t, c, c.project, encodeUpload(t, toolEvent(c.exec+"_shared", c.exec, 1, `{}`))))
-	c.h.Store = &blindStore{Store: c.st}
-	a := readAnswer(t, postAs(t, c, "proj_b", encodeUpload(t, toolEvent(c.exec+"_shared", runB, 1, `{}`))))
-	if a.Rejected != 1 || !strings.Contains(logs.String(), "event refused as it was saved") ||
-		!strings.Contains(logs.String(), reasonIDUsedElsewhere) {
+	c.h.Store = &runGoneAtSaveStore{Store: c.st}
+	a := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, toolEvent(c.exec+"_gone", c.exec, 1, `{}`))))
+	if a.Rejected != 1 || len(a.Refused) != 1 || a.Refused[0].Reason != reasonRunNotInProject ||
+		!strings.Contains(logs.String(), "event refused as it was saved") || !strings.Contains(logs.String(), reasonRunNotInProject) {
 		t.Fatalf("answer %+v, log:\n%s", a, logs.String())
 	}
+}
+
+// runGoneAtSaveStore refuses the first save's first event as a run that
+// is no longer the project's, as when the run goes between the owner
+// check and the save, and saves normally afterwards.
+type runGoneAtSaveStore struct {
+	store.Store
+	refused bool
+}
+
+func (s *runGoneAtSaveStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+	if !s.refused {
+		s.refused = true
+		return nil, &store.EventRefusedError{EventID: batch[0].EventID, Kind: store.RefusedRunGone}
+	}
+	return s.Store.SaveEventsSent(ctx, projectID, batch, info)
 }

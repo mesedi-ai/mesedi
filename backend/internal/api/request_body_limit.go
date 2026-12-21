@@ -14,9 +14,12 @@ import (
 // Every request body is limited, measured after decompression so a
 // small compressed upload cannot unpack into an unbounded one.
 //
-//   - Signed-in requests: 8 MB by default. A project can raise it, lower
-//     it, or switch it off (0) with the requests.body_limit_mb setting;
-//     switched off is the behaviour before the limit existed.
+//   - Signed-in requests: 8 MB by default. A project can lower or raise
+//     it with the requests.body_limit_mb setting, up to the operator's
+//     ceiling (MESEDI_MAX_BODY_MB, 8 MB unless the operator changes it);
+//     0 there means as large as the ceiling allows. With no ceiling (the
+//     operator set 0), a project's 0 switches its limit off, as before
+//     the ceiling existed (upload_memory_limits.go).
 //   - Sign-up, sign-in and the other requests made before there is a
 //     key: 1 MB, fixed.
 //   - The founder admin routes: 8 MB, fixed.
@@ -45,8 +48,10 @@ func init() {
 			"send, in megabytes, measured after decompression. A larger " +
 			"request is refused with 413 and a message naming the limit; " +
 			"both SDKs split their uploads to stay under the default. " +
-			"Default 8. 0 switches the limit off, which is how the " +
-			"service behaved before the limit existed. Range 0 to 1024.",
+			"Default 8. At most the server's ceiling (MESEDI_MAX_BODY_MB, " +
+			"8 unless the operator changed it); 0 means as large as the " +
+			"ceiling allows, and switches the limit off only on a server " +
+			"with no ceiling. Range 0 to 1024.",
 		Default: 8,
 		Parse: func(valueJSON, _ string) (any, error) { // any: the registry's Parse signature, shared by every spec
 			v, err := parseIntJSON(valueJSON)
@@ -55,6 +60,11 @@ func init() {
 			}
 			if err := boundInt(v, 0, requestBodyLimitMaxMB, requestBodyLimitKey); err != nil {
 				return nil, err
+			}
+			if c := bodyCeilingBytes(); c > 0 && int64(v)*1024*1024 > c {
+				return nil, fmt.Errorf("%s: %d MB is above this server's ceiling of %s (%s); "+
+					"use a value up to it, or 0 for as large as it allows",
+					requestBodyLimitKey, v, formatBodyLimit(c), bodyCeilingEnv)
 			}
 			return v, nil
 		},
@@ -77,7 +87,7 @@ func RequestBodyLimit(limit int64, logger *slog.Logger) Middleware {
 func projectRequestBodyLimit(st store.Store, logger *slog.Logger) Middleware {
 	return bodyLimitMiddleware(func(r *http.Request) int64 {
 		projectID, _ := ProjectIDFromContext(r.Context())
-		return projectBodyLimitBytes(r.Context(), st, logger, projectID)
+		return underCeiling(projectBodyLimitBytes(r.Context(), st, logger, projectID))
 	}, logger)
 }
 
@@ -103,6 +113,12 @@ func projectBodyLimitBytes(ctx context.Context, st store.Store, logger *slog.Log
 	for _, row := range rows {
 		if row.ThresholdKey != requestBodyLimitKey {
 			continue
+		}
+		// A value above a ceiling lowered since it was saved is read as
+		// the ceiling (underCeiling), not refused.
+		if mb, ierr := parseIntJSON(row.ValueJSON); ierr == nil && mb > 0 && mb <= requestBodyLimitMaxMB &&
+			bodyCeilingBytes() > 0 && int64(mb)*1024*1024 > bodyCeilingBytes() {
+			return bodyCeilingBytes()
 		}
 		v, perr := spec.Parse(row.ValueJSON, "")
 		if perr != nil {
@@ -141,7 +157,7 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 				return
 			}
 			slow := floorReaderFrom(r.Context())
-			if limit <= 0 && slow == nil {
+			if limit <= 0 && slow == nil && !budgetOn() {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -149,7 +165,23 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 			if limit > 0 {
 				src = io.LimitReader(src, limit+1)
 			}
+			// Every byte held is counted against the server-wide budget
+			// until the request is answered (upload_memory_limits.go).
+			var budget *budgetReader
+			if budgetOn() {
+				budget = &budgetReader{r: src}
+				src = budget
+				defer budget.release()
+			}
 			buf, readErr := io.ReadAll(src)
+			if budget != nil && budget.over {
+				if logger != nil {
+					logger.Warn("request answered busy: the server's upload memory budget is in use",
+						"path", r.URL.Path, "bytes_read", budget.held)
+				}
+				writeUploadMemoryBusy(w)
+				return
+			}
 			if slow != nil {
 				slow.done()
 				if slow.tooSlow {
@@ -185,8 +217,8 @@ func writeBodyTooLarge(w http.ResponseWriter, limit int64) {
 	writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf(
 		"request body is larger than the %s limit, measured after "+
 			"decompression; send it in smaller pieces (both SDKs do this "+
-			"for event uploads), or a project can raise or switch off its "+
-			"limit with the %s.%s setting",
+			"for event uploads), or a project can raise its limit, up to "+
+			"the server's ceiling, with the %s.%s setting",
 		formatBodyLimit(limit), requestBodyLimitGroup, requestBodyLimitKey))
 }
 

@@ -76,7 +76,7 @@ func postWaiting(t *testing.T, c *chainHarness, id, wait string, life time.Durat
 
 func savedCount(t *testing.T, c *chainHarness) int {
 	t.Helper()
-	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}

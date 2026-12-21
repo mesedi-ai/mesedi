@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-func (s *PostgresStore) CountEventsForExecution(ctx context.Context, executionID string) (int, error) {
+func (s *PostgresStore) CountEventsForExecution(ctx context.Context, executionID, projectID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM events WHERE execution_id = $1`,
-		executionID,
+		`SELECT COUNT(*) FROM events WHERE execution_id = $1 AND project_id = $2`,
+		executionID, projectID,
 	).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count events: %w", err)
@@ -24,14 +24,14 @@ func (s *PostgresStore) CountEventsForExecution(ctx context.Context, executionID
 
 // ListLLMCallPayloads is the Postgres twin of the SQLite method of
 // the same name.
-func (s *PostgresStore) ListLLMCallPayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *PostgresStore) ListLLMCallPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'llm_call'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list llm_call payloads: %w", err)
 	}
@@ -49,14 +49,14 @@ func (s *PostgresStore) ListLLMCallPayloads(ctx context.Context, executionID str
 
 // ListEvalScorePayloads is the Postgres twin of the SQLite method
 // of the same name.
-func (s *PostgresStore) ListEvalScorePayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *PostgresStore) ListEvalScorePayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'eval_score'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list eval_score payloads: %w", err)
 	}
@@ -97,7 +97,7 @@ func (s *PostgresStore) ListHandoffsWithChildStatus(
 		LEFT JOIN executions c
 		  ON c.execution_id = (readable_jsonb(e.payload)->>'child_execution_id')
 		 AND c.project_id   = $1
-		WHERE e.execution_id = $2
+		WHERE e.execution_id = $2 AND e.project_id = $1
 		  AND e.event_type   = 'agent_handoff'
 		ORDER BY e.sequence ASC
 	`, projectID, parentExecutionID)
@@ -172,7 +172,7 @@ func (s *PostgresStore) ListHandoffEdgesInTopology(
 			e.timestamp                       AS emitted_at
 		FROM readable_events e
 		JOIN subtree s ON s.execution_id = e.execution_id
-		WHERE e.event_type = 'agent_handoff'
+		WHERE e.event_type = 'agent_handoff' AND e.project_id = $2
 		ORDER BY e.timestamp ASC
 	`, rootExecutionID, projectID, projectID, maxDepth)
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *PostgresStore) CountDistinctTenantsWithProviderError(
 		FROM (
 			SELECT DISTINCT x.execution_id, x.tenant_id
 			FROM executions x
-			JOIN readable_events ev ON ev.execution_id = x.execution_id
+			JOIN readable_events ev ON ev.project_id = x.project_id AND ev.execution_id = x.execution_id
 			WHERE x.project_id = $1
 			  AND ev.event_type = 'llm_call'
 			  AND (readable_jsonb(ev.payload)->>'provider')    = $2
@@ -228,14 +228,14 @@ func (s *PostgresStore) CountDistinctTenantsWithProviderError(
 
 // ListHumanInterventionPayloads is the Postgres twin of the
 // SQLite method of the same name.
-func (s *PostgresStore) ListHumanInterventionPayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *PostgresStore) ListHumanInterventionPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type   = 'human_intervention'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list human_intervention payloads: %w", err)
 	}
@@ -271,7 +271,7 @@ func (s *PostgresStore) CountHITLOutcomesInWindow(
 				THEN x.execution_id
 			END)
 		FROM executions x
-		JOIN readable_events ev ON ev.execution_id = x.execution_id
+		JOIN readable_events ev ON ev.project_id = x.project_id AND ev.execution_id = x.execution_id
 		WHERE x.project_id   = $1
 		  AND ev.event_type  = 'human_intervention'
 		  AND x.started_at  >= $2
@@ -367,16 +367,16 @@ func (s *PostgresStore) executionTopologyRows(
 	return out, nil
 }
 
-func (s *PostgresStore) ListModelsForExecution(ctx context.Context, executionID string) ([]string, error) {
+func (s *PostgresStore) ListModelsForExecution(ctx context.Context, executionID, projectID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT (readable_jsonb(payload)->>'model') AS model
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'llm_call'
 		  AND (readable_jsonb(payload)->>'model') IS NOT NULL
 		  AND (readable_jsonb(payload)->>'model') != ''
 		ORDER BY model ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list models for execution: %w", err)
 	}
@@ -399,7 +399,7 @@ func (s *PostgresStore) ListModelsForProjectSince(ctx context.Context, projectID
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT (readable_jsonb(e.payload)->>'model') AS model
 		FROM readable_events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= $2
@@ -426,16 +426,16 @@ func (s *PostgresStore) ListModelsForProjectSince(ctx context.Context, projectID
 	return models, rows.Err()
 }
 
-func (s *PostgresStore) ListLLMUserMessagesForExecution(ctx context.Context, executionID string) ([]string, error) {
+func (s *PostgresStore) ListLLMUserMessagesForExecution(ctx context.Context, executionID, projectID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT (readable_jsonb(payload)->>'user_message') AS user_message
 		FROM readable_events
-		WHERE execution_id = $1
+		WHERE execution_id = $1 AND project_id = $2
 		  AND event_type = 'llm_call'
 		  AND (readable_jsonb(payload)->>'user_message') IS NOT NULL
 		  AND (readable_jsonb(payload)->>'user_message') != ''
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list user messages for execution: %w", err)
 	}
@@ -458,7 +458,7 @@ func (s *PostgresStore) ListLLMUserMessagesForProjectSince(ctx context.Context, 
 	query := `
 		SELECT (readable_jsonb(e.payload)->>'user_message') AS user_message
 		FROM readable_events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = $1
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= $2

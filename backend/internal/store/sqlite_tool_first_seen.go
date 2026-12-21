@@ -72,7 +72,7 @@ func (s *SQLiteStore) EarliestToolContract(
 		err := s.db.QueryRowContext(ctx, `
 			SELECT ev.execution_id, `+col+`
 			FROM tool_events ev
-			JOIN executions ex ON ex.execution_id = ev.execution_id
+			JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 			WHERE ex.project_id = ?
 			  AND json_extract(ev.payload, '$.tool_name') = ?`+where+`
 			ORDER BY ev.timestamp ASC, ev.sequence ASC
@@ -98,18 +98,18 @@ func (s *SQLiteStore) EarliestToolContract(
 // LatestToolContractInExecution: see the interface doc.
 func (s *SQLiteStore) LatestToolContractInExecution(
 	ctx context.Context,
-	executionID, toolName string,
+	executionID, projectID, toolName string,
 ) (ToolContract, error) {
 	out := ToolContract{DescriptionExecutionID: executionID, SchemaExecutionID: executionID}
 	last := func(field string, value *string) error {
 		err := s.db.QueryRowContext(ctx, `
 			SELECT json_extract(payload, '$.`+field+`')
 			FROM tool_events
-			WHERE execution_id = ?
+			WHERE execution_id = ? AND project_id = ?
 			  AND json_extract(payload, '$.tool_name') = ?
 			  AND COALESCE(json_extract(payload, '$.`+field+`'), '') <> ''
 			ORDER BY sequence DESC
-			LIMIT 1`, executionID, toolName).Scan(value)
+			LIMIT 1`, executionID, projectID, toolName).Scan(value)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

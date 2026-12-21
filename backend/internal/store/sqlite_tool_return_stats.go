@@ -64,7 +64,7 @@ func (s *SQLiteStore) GetToolReturnValueStats(
 				THEN 1 ELSE 0
 			END), 0) AS oversized
 		FROM tool_events ev
-		JOIN executions ex ON ex.execution_id = ev.execution_id
+		JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 		WHERE ex.project_id = ?
 		  AND COALESCE(json_extract(ev.payload, '$.status'), 'ok') != 'failed'
 		  AND ev.timestamp >= datetime('now', ?)

@@ -11,7 +11,8 @@ provider's admin key, which can manage the whole AI account; there is
 no read-only kind. Mesedi never holds it. This check reads the key from
 an environment variable on your computer and sends it only to the
 provider. It sends your Mesedi API key only to Mesedi, to read
-``GET /me/spend/daily``.
+``GET /me/spend/daily``; that needs a read, write or admin key, not the
+agent's send-only key.
 
 What the numbers mean. Mesedi's figure is estimated from token counts
 at list prices, so it will not match the bill to the cent: cached

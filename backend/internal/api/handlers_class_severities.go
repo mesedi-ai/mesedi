@@ -3,6 +3,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"mesedi/backend/internal/severity"
@@ -175,6 +176,11 @@ func (h *Handlers) HandleUpsertClassSeverity(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if h.severityChangeWeakens(r, authProjectID, class, body.Severity) &&
+		!h.requireMayWeaken(w, r, "Lowering the severity of "+class) {
+		return
+	}
+
 	o := &store.ProjectClassSeverity{
 		ProjectID:    authProjectID,
 		FailureClass: class,
@@ -211,6 +217,12 @@ func (h *Handlers) HandleDeleteClassSeverity(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "class path parameter required")
 		return
 	}
+	// Removing the override returns the class to its default severity,
+	// which is judged as setting the default.
+	if h.severityChangeWeakens(r, authProjectID, class, string(severity.Default(class))) &&
+		!h.requireMayWeaken(w, r, "Resetting the severity of "+class) {
+		return
+	}
 	if err := h.Store.DeleteProjectClassSeverity(r.Context(), authProjectID, class); err != nil {
 		h.Logger.Error("delete class severity failed",
 			"project_id", authProjectID, "class", class, "error", err.Error())
@@ -224,4 +236,26 @@ func (h *Handlers) HandleDeleteClassSeverity(w http.ResponseWriter, r *http.Requ
 		"severity":      string(severity.Default(class)),
 		"is_override":   false,
 	})
+}
+
+// severityRank orders severities from quietest to loudest.
+var severityRank = map[string]int{
+	string(severity.Info):     0,
+	string(severity.Warning):  1,
+	string(severity.Critical): 2,
+}
+
+// severityChangeWeakens reports whether giving class the severity next
+// makes it quieter than it is now (weakening_changes.go). A store error
+// counts as weakening, so the check fails closed.
+func (h *Handlers) severityChangeWeakens(r *http.Request, projectID, class, next string) bool {
+	current := string(severity.Default(class))
+	o, err := h.Store.GetProjectClassSeverity(r.Context(), projectID, class)
+	switch {
+	case err == nil && o != nil:
+		current = o.Severity
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return true
+	}
+	return severityRank[next] < severityRank[current]
 }

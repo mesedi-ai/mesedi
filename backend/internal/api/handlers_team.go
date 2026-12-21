@@ -54,7 +54,10 @@ const inviteTokenBytes = 24
 // 7 days matches the most common SaaS norm.
 const inviteTTL = 7 * 24 * time.Hour
 
-// validRoles enumerates what UpdateMemberRole + CreateInvite accept.
+// validRoles enumerates what UpdateMemberRole + CreateInvite accept:
+// the roles a member may hold. The send-only role
+// ("ingest", key_roles.go) is for API keys only: a person who can sign
+// in to the dashboard is never limited to sending.
 var validRoles = map[string]bool{"admin": true, "write": true, "read": true}
 
 // resolveAdminContext is the gatekeeper for every admin-only Team
@@ -142,6 +145,13 @@ func (h *Handlers) resolveAdminContext(w http.ResponseWriter, r *http.Request) (
 		return "", "", false
 	}
 	if member.Role != "admin" {
+		writeError(w, http.StatusForbidden, "admin role required")
+		return "", "", false
+	}
+	// A key with a role of its own is capped at that role, as in
+	// resolveCallerRole: an admin's read or send-only key cannot manage
+	// the team just because the person who made it can.
+	if keyRole, _ := APIKeyRoleFromContext(r.Context()); keyRole != "" && keyRole != apiKeyRoleAdmin {
 		writeError(w, http.StatusForbidden, "admin role required")
 		return "", "", false
 	}

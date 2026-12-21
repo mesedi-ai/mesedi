@@ -100,7 +100,7 @@ let backend: TestBackend;
 beforeAll(async () => {
   if (!INTEGRATION_ENABLED) return;
   backend = await signupTestProject(MESEDI_BASE_URL);
-  configure({ apiKey: backend.apiKey, baseUrl: backend.baseUrl });
+  configure({ apiKey: backend.sendKey, baseUrl: backend.baseUrl });
 }, 15000);
 
 afterAll(async () => {
@@ -679,7 +679,7 @@ describe("LangChain × 20 detectors: end-to-end", () => {
     }
     // Fresh project to isolate the 60-minute lookback window.
     const isolated = await signupTestProject(MESEDI_BASE_URL);
-    configure({ apiKey: isolated.apiKey, baseUrl: isolated.baseUrl });
+    configure({ apiKey: isolated.sendKey, baseUrl: isolated.baseUrl });
     try {
       const kinds: Array<"rejected" | "approved"> = [
         "rejected",
@@ -708,7 +708,7 @@ describe("LangChain × 20 detectors: end-to-end", () => {
       });
     } finally {
       // Restore the suite-level project so any tests after this see it.
-      configure({ apiKey: backend.apiKey, baseUrl: backend.baseUrl });
+      configure({ apiKey: backend.sendKey, baseUrl: backend.baseUrl });
     }
   }, 120000);
 });

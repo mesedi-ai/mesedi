@@ -24,11 +24,11 @@ import (
 
 type DetectionStore interface {
 	// Events (batch ingest path is the hot one; single-event ingest is for tests).
-	SaveEvents(ctx context.Context, batch []events.Event) error
+	SaveEvents(ctx context.Context, projectID string, batch []events.Event) error
 	// SaveEventsSent is SaveEvents with what the upload handler knows
 	// about the batch (SentInfo); it returns the ids inserted now. See
 	// event_repeats.go.
-	SaveEventsSent(ctx context.Context, batch []events.Event, info SentInfo) (map[string]bool, error)
+	SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info SentInfo) (map[string]bool, error)
 	// SentFingerprints returns, for each of ids already saved in one of
 	// projectID's runs, its fingerprint as sent ("" when saved before
 	// migration 068).
@@ -36,9 +36,6 @@ type DetectionStore interface {
 	// OwnedExecutionIDs returns which of ids name runs of projectID; an
 	// upload may write only into its own project's runs.
 	OwnedExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error)
-	// EventIDsUsedElsewhere returns which of ids are saved in runs of
-	// other projects; event ids are unique across the whole server.
-	EventIDsUsedElsewhere(ctx context.Context, projectID string, ids []string) (map[string]bool, error)
 	// UnstorableEvents returns which events of batch this database
 	// cannot keep: on Postgres, ids or a type holding a NUL character or
 	// too long to index. SQLite keeps every event.
@@ -75,11 +72,11 @@ type DetectionStore interface {
 	// recorded against a single execution. Used by the step-count
 	// detector and the Phase-9 replay UI's "this run produced N
 	// events" header.
-	CountEventsForExecution(ctx context.Context, executionID string) (int, error)
+	CountEventsForExecution(ctx context.Context, executionID, projectID string) (int, error)
 	// SetExecutionCost writes a computed estimated_cost_usd onto an
 	// execution. Called after the cost-aggregator sums LLM tokens from
 	// events. No-op if the value is non-positive.
-	SetExecutionCost(ctx context.Context, executionID string, cost float64) error
+	SetExecutionCost(ctx context.Context, executionID, projectID string, cost float64) error
 	// FindFirstFailedTool returns the tool_name AND exception_type
 	// of the first tool_call event with payload.status="failed" in
 	// this execution, or empty strings if no failed tool calls
@@ -98,7 +95,7 @@ type DetectionStore interface {
 	// pre-date the SDK's exception_type capture. In that case the
 	// handler falls back to the bare "<tool>" signature shape for
 	// backward compat.
-	FindFirstFailedTool(ctx context.Context, executionID string) (toolName, exceptionType string, err error)
+	FindFirstFailedTool(ctx context.Context, executionID, projectID string) (toolName, exceptionType string, err error)
 	// GroupToolFailure upserts a failure_group with
 	// failure_class=tool_failures and signature=signature. Returns
 	// isNew=true on first occurrence.
@@ -109,7 +106,7 @@ type DetectionStore interface {
 	// produced by ThrottlingSignature from the payload's reason +
 	// provider + dimension + circuit_state fields. Used by the
 	// infrastructure_throttled detector.
-	FindFirstThrottlingSignal(ctx context.Context, executionID string) (string, error)
+	FindFirstThrottlingSignal(ctx context.Context, executionID, projectID string) (string, error)
 	// GroupInfrastructureThrottled upserts a failure_group with
 	// failure_class=infrastructure_throttled and the caller-supplied
 	// signature. Returns isNew=true on first occurrence.
@@ -124,7 +121,7 @@ type DetectionStore interface {
 	// This method is now a thin wrapper that calls
 	// FindFirstDLPSignalForSeverities with the historical default
 	// ["critical", "high"].
-	FindFirstDLPSignal(ctx context.Context, executionID string) (string, error)
+	FindFirstDLPSignal(ctx context.Context, executionID, projectID string) (string, error)
 	// FindFirstDLPSignalForSeverities returns the rule_id of the
 	// highest-priority dlp_scan_result on this execution whose
 	// `highest_severity` is in the customer-supplied allowed slice.
@@ -135,7 +132,7 @@ type DetectionStore interface {
 	// regulated-industry projects include "medium" to fire on PII
 	// patterns the default skips. Same priority ordering as the
 	// legacy method (critical wins over high, etc.).
-	FindFirstDLPSignalForSeverities(ctx context.Context, executionID string, allowed []string) (string, error)
+	FindFirstDLPSignalForSeverities(ctx context.Context, executionID, projectID string, allowed []string) (string, error)
 	// GroupDataLeakage upserts a failure_group with
 	// failure_class=data_leakage and signature=ruleID. One group per
 	// rule per project so SecOps sees per-secret-type aggregation.
@@ -144,7 +141,7 @@ type DetectionStore interface {
 	// events on the given execution in sequence order. Used by the
 	// semantic_loop detector to feed its canonical-state hash chain.
 	// The returned slice's index order matches the events' sequence.
-	ListCheckpointPayloads(ctx context.Context, executionID string) ([][]byte, error)
+	ListCheckpointPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error)
 	// CountCheckpointEventsForProject returns the total count of
 	// checkpoint events across all executions for the project, plus
 	// the most-recent timestamp. Used by the detector-status surface
@@ -216,7 +213,7 @@ type DetectionStore interface {
 	// ListToolNamesInExecution returns the distinct tool_names
 	// invoked successfully in the execution. The schema-drift
 	// detector walks this list and queries history per tool.
-	ListToolNamesInExecution(ctx context.Context, executionID string) ([]string, error)
+	ListToolNamesInExecution(ctx context.Context, executionID, projectID string) ([]string, error)
 	// GroupToolSchemaDrift upserts a failure_group with
 	// failure_class=tool_schema_drift and the detector-supplied
 	// signature.
@@ -224,7 +221,7 @@ type DetectionStore interface {
 	// ListLLMCallPayloads returns the payloads of all llm_call events
 	// on the given execution in sequence order. Shared by the
 	// context_overflow and token_waste detectors.
-	ListLLMCallPayloads(ctx context.Context, executionID string) ([][]byte, error)
+	ListLLMCallPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error)
 	// GroupContextOverflow upserts a failure_group with
 	// failure_class=context_overflow and the detector-supplied
 	// signature.
@@ -236,7 +233,7 @@ type DetectionStore interface {
 	// the execution in sequence order, including failed ones. Used
 	// by the sandbox_escape detector which scans args + returns for
 	// escape patterns regardless of success/failure status.
-	ListAllToolCallPayloads(ctx context.Context, executionID string) ([][]byte, error)
+	ListAllToolCallPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error)
 	// GroupSandboxEscape upserts a failure_group with
 	// failure_class=sandbox_escape and the detector-supplied
 	// signature.
@@ -244,11 +241,11 @@ type DetectionStore interface {
 	// GetEnvironmentDeclarationMode returns the mode of the FIRST
 	// environment_declaration event on the execution, "" when none.
 	// Used by the environment_misapprehension detector.
-	GetEnvironmentDeclarationMode(ctx context.Context, executionID string) (string, error)
+	GetEnvironmentDeclarationMode(ctx context.Context, executionID, projectID string) (string, error)
 	// ListEgressDestinations returns the execution's DISTINCT egress
 	// destinations in first-seen order, bounded. Used by the
 	// environment_misapprehension detector.
-	ListEgressDestinations(ctx context.Context, executionID string) ([]string, error)
+	ListEgressDestinations(ctx context.Context, executionID, projectID string) ([]string, error)
 	// ListCoordinatingEgressDestinations returns, among this
 	// execution's egress destinations, those contacted by at least
 	// `threshold` distinct project executions since `since`, with
@@ -275,7 +272,7 @@ type DetectionStore interface {
 	// ListEvalScorePayloads returns every eval_score event payload
 	// on the execution in sequence order. Used by the
 	// grounding_failure detector.
-	ListEvalScorePayloads(ctx context.Context, executionID string) ([][]byte, error)
+	ListEvalScorePayloads(ctx context.Context, executionID, projectID string) ([][]byte, error)
 	// GroupGroundingFailure upserts a failure_group with
 	// failure_class=grounding_failure and the detector-supplied
 	// signature.
@@ -331,7 +328,7 @@ type DetectionStore interface {
 	// human_intervention event payload on the execution in
 	// sequence order (/). Used by the hitl_timeout
 	// detector and the hitl_rejection_spike detector.
-	ListHumanInterventionPayloads(ctx context.Context, executionID string) ([][]byte, error)
+	ListHumanInterventionPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error)
 	// GroupHITLTimeout upserts a failure_group with
 	// failure_class=hitl_timeout and the detector-supplied
 	// signature.
@@ -425,7 +422,7 @@ type DetectionStore interface {
 	// as "<validatorName>:<category>" when present (forward-only;
 	// callers not supplying category continue to land under the
 	// bare "<validatorName>" signature shape for backward compat).
-	FindFirstFailedValidator(ctx context.Context, executionID string) (validatorName, severityHint, category string, err error)
+	FindFirstFailedValidator(ctx context.Context, executionID, projectID string) (validatorName, severityHint, category string, err error)
 	// GroupValidatorFailure upserts a failure_group with
 	// failure_class=validator_failures and signature=validatorName.
 	GroupValidatorFailure(ctx context.Context, executionID, projectID, validatorName string) (bool, error)
@@ -456,7 +453,7 @@ type DetectionStore interface {
 	// extracted from this execution's llm_call events' payload.model
 	// field, sorted alphabetically. Empty slice if no llm_call events
 	// recorded a model.
-	ListModelsForExecution(ctx context.Context, executionID string) ([]string, error)
+	ListModelsForExecution(ctx context.Context, executionID, projectID string) ([]string, error)
 	// ListModelsForProjectSince returns the distinct set of model names
 	// seen across this project's llm_call events since cutoff,
 	// EXCLUDING events linked to excludeExecutionID. Used by the drift
@@ -473,7 +470,7 @@ type DetectionStore interface {
 	// order. Used by the lexical drift detector to build the
 	// per-execution prompt corpus. Returns empty slice if no llm_call
 	// events have a non-empty user_message.
-	ListLLMUserMessagesForExecution(ctx context.Context, executionID string) ([]string, error)
+	ListLLMUserMessagesForExecution(ctx context.Context, executionID, projectID string) ([]string, error)
 	// ListLLMUserMessagesForProjectSince returns user_messages from
 	// every llm_call event in this project since cutoff, EXCLUDING
 	// events linked to excludeExecutionID. Used to build the historical

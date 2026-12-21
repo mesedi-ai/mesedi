@@ -20,14 +20,17 @@
 //
 // Cross-tenant isolation:
 //
-//	Both endpoints look up the execution via Store.GetExecution and
-//	verify execution.ProjectID == authProjectID before doing anything
-//	else. Cross-tenant attempts get a 404 (not 403), which prevents
-//	leaking which execution_ids exist on other projects.
+//	Run ids are unique within a project, not across projects, so a
+//	subscription is keyed by (project_id, execution_id): a halt one
+//	project sends reaches only that project's subscribers, even when
+//	another project uses the same run id. A stream on another
+//	project's run is answered exactly as a stream on a run that does
+//	not exist yet, and a halt for either gets the same 404, so neither
+//	endpoint tells whether an id exists in another project.
 //
 // Subscriber registry:
 //
-//	In-memory map[execution_id]list-of-channels, guarded by an
+//	In-memory map[(project_id, execution_id)]list-of-channels, guarded by an
 //	RWMutex. Each subscriber is a buffered Go channel that the SSE
 //	handler reads from in a loop. When a halt is pushed via POST, we
 //	send to every subscriber's channel (non-blocking; if any
@@ -68,26 +71,34 @@ type haltSubscriber struct {
 // Handlers struct (constructed in api.New(...)).
 type HaltSubscribers struct {
 	mu   sync.RWMutex
-	subs map[string][]*haltSubscriber
+	subs map[haltKey][]*haltSubscriber
+}
+
+// haltKey names one run: run ids are unique within a project only.
+type haltKey struct {
+	projectID   string
+	executionID string
 }
 
 // NewHaltSubscribers returns an initialized registry.
 func NewHaltSubscribers() *HaltSubscribers {
 	return &HaltSubscribers{
-		subs: make(map[string][]*haltSubscriber),
+		subs: make(map[haltKey][]*haltSubscriber), // max: one entry per open halt stream, each closed within its one-hour lifetime
 	}
 }
 
-// register adds a subscriber for executionID and returns a cleanup
-// function that must be deferred to remove the subscriber on exit.
-func (h *HaltSubscribers) register(executionID string, sub *haltSubscriber) (cleanup func()) {
+// register adds a subscriber for projectID's run executionID and
+// returns a cleanup function that must be deferred to remove the
+// subscriber on exit.
+func (h *HaltSubscribers) register(projectID, executionID string, sub *haltSubscriber) (cleanup func()) {
+	key := haltKey{projectID: projectID, executionID: executionID}
 	h.mu.Lock()
-	h.subs[executionID] = append(h.subs[executionID], sub)
+	h.subs[key] = append(h.subs[key], sub)
 	h.mu.Unlock()
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		list := h.subs[executionID]
+		list := h.subs[key]
 		out := list[:0]
 		for _, s := range list {
 			if s != sub {
@@ -95,9 +106,9 @@ func (h *HaltSubscribers) register(executionID string, sub *haltSubscriber) (cle
 			}
 		}
 		if len(out) == 0 {
-			delete(h.subs, executionID)
+			delete(h.subs, key)
 		} else {
-			h.subs[executionID] = out
+			h.subs[key] = out
 		}
 	}
 }
@@ -106,18 +117,19 @@ func (h *HaltSubscribers) register(executionID string, sub *haltSubscriber) (cle
 // by the budget-ceiling scheduler when a tenant breach fires
 // halt-fan-out across many executions. Returns the number of
 // subscribers notified (same as publish).
-func (h *HaltSubscribers) TriggerHalt(executionID, reason string) int {
-	return h.publish(executionID, reason)
+func (h *HaltSubscribers) TriggerHalt(projectID, executionID, reason string) int {
+	return h.publish(projectID, executionID, reason)
 }
 
-// publish pushes a halt reason to every subscriber for executionID.
+// publish pushes a halt reason to every subscriber for projectID's run
+// executionID, never to another project's run with the same id.
 // Returns the number of subscribers notified. Non-blocking, if a
 // subscriber's channel is full (shouldn't happen with buffered
 // size-1 + the handler reading immediately, but defensive), we drop
 // rather than block the publisher.
-func (h *HaltSubscribers) publish(executionID, reason string) int {
+func (h *HaltSubscribers) publish(projectID, executionID, reason string) int {
 	h.mu.RLock()
-	subs := h.subs[executionID]
+	subs := h.subs[haltKey{projectID: projectID, executionID: executionID}]
 	defer h.mu.RUnlock()
 
 	count := 0
@@ -154,31 +166,16 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cross-tenant guard, lenient on missing-execution to handle the
-	// SDK's async-shipper ordering: wrap() submits create-execution
-	// to the shipper queue (fire-and-forget) and then starts the
-	// halt-stream reader immediately. The reader can race ahead of
-	// the shipper, hitting this endpoint before the execution row
-	// exists. Subscribe has no side effects beyond registry insert,
-	// so accepting "execution doesn't exist yet" subscriptions is
-	// safe, they just sit in the registry until something
-	// (eventually) publishes against the same id, which can only
-	// come from a caller in the SAME project (publish-side enforces
-	// the strict project-id match). If the execution NEVER appears,
-	// the subscription burns its keepalive timer and exits cleanly.
-	//
-	// If the execution DOES exist, we still verify project ownership
-	// strictly. 404 (not 403) on mismatch so we don't leak which
-	// execution_ids exist on other projects.
-	exec, err := h.Store.GetExecution(r.Context(), executionID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if exec != nil && exec.ProjectID != authProjectID {
-		writeError(w, http.StatusNotFound, "execution not found")
-		return
-	}
+	// No lookup of the run: the SDK's async shipper may start this
+	// stream before the run's start is saved (wrap() queues the start
+	// and opens the stream at once), so a stream on a run that does not
+	// exist yet is accepted. The subscription is keyed by the caller's
+	// project and the run id, so it waits for a halt from the caller's
+	// own project only; a run of another project with the same id is
+	// a different run, and a stream on it is answered exactly as a
+	// stream on a run that does not exist, revealing nothing. If the
+	// run NEVER appears, the subscription burns its keepalive timer
+	// and exits cleanly.
 
 	// SSE headers. Content-Type is required; Cache-Control and
 	// Connection are belt-and-suspenders against intermediaries that
@@ -189,18 +186,19 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no") // nginx + cloudflare hint
 	w.WriteHeader(http.StatusOK)
 
-	flusher, canFlush := w.(http.Flusher)
-	if !canFlush {
-		// Should never happen with Go's net/http stdlib, but if a
-		// future middleware wraps the writer in something that
-		// doesn't implement Flusher, fall back to a clean error
-		// instead of silently buffering forever.
+	// The flush goes through http.ResponseController, which follows
+	// Unwrap through every middleware wrapper to the connection; a type
+	// check on w alone failed once a wrapper without Flush was added,
+	// and every halt stream answered "streaming unsupported".
+	flusher := http.NewResponseController(w)
+	if err := flusher.Flush(); err != nil {
+		h.Logger.Warn("halt stream cannot flush through the response writer", "project_id", authProjectID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 
 	sub := &haltSubscriber{ch: make(chan string, 1)}
-	cleanup := h.HaltSubs.register(executionID, sub)
+	cleanup := h.HaltSubs.register(authProjectID, executionID, sub)
 	defer cleanup()
 
 	// Send an initial comment so the client knows the connection is
@@ -209,7 +207,9 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 	if _, err := fmt.Fprintf(w, ": subscribed execution=%s\n\n", executionID); err != nil {
 		return
 	}
-	flusher.Flush()
+	if flusher.Flush() != nil {
+		return
+	}
 
 	const keepaliveInterval = 15 * time.Second
 	// Hard cap on connection lifetime, SDK should re-subscribe past
@@ -236,14 +236,18 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 			if _, err := fmt.Fprintf(w, "event: halt\ndata: %s\n\n", payload); err != nil {
 				return
 			}
-			flusher.Flush()
+			if flusher.Flush() != nil {
+				return
+			}
 			return
 		case <-ticker.C:
 			// Keepalive, comment frame, ignored by client.
 			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return
 			}
-			flusher.Flush()
+			if flusher.Flush() != nil {
+				return
+			}
 		}
 	}
 }
@@ -260,6 +264,9 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 //	                                         (execution probably done,
 //	                                         or SDK never subscribed)
 func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "write") {
+		return
+	}
 	executionID := r.PathValue("id")
 	if executionID == "" {
 		writeError(w, http.StatusBadRequest, "execution_id path parameter required")
@@ -271,18 +278,15 @@ func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Same cross-tenant guard as the stream endpoint.
-	exec, err := h.Store.GetExecution(r.Context(), executionID)
-	if err != nil {
+	// The run is looked up in the caller's project only: another
+	// project's run with this id and a run that does not exist get the
+	// same 404.
+	if _, err := h.Store.GetExecution(r.Context(), executionID, authProjectID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "execution not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if exec.ProjectID != authProjectID {
-		writeError(w, http.StatusNotFound, "execution not found")
 		return
 	}
 
@@ -302,10 +306,9 @@ func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 	}
 	// The reason is text a person typed; it reaches the agent and a log
 	// line, so it is cleaned of secrets first.
-	haltProject, _ := ProjectIDFromContext(r.Context())
-	body.Reason, _ = h.cleanRecordText(r.Context(), haltProject, body.Reason)
+	body.Reason, _ = h.cleanRecordText(r.Context(), authProjectID, body.Reason)
 
-	notified := h.HaltSubs.publish(executionID, body.Reason)
+	notified := h.HaltSubs.publish(authProjectID, executionID, body.Reason)
 	if notified == 0 {
 		writeError(w, http.StatusNotFound, "no active halt-stream subscribers for this execution")
 		return

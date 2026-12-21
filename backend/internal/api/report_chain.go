@@ -70,7 +70,7 @@ func (h *Handlers) prepareReportChain(
 	isSigned := func(execID string) bool {
 		if !signedChecked[execID] {
 			signedChecked[execID] = true
-			if ok, err := h.Store.ExecutionHasSignedReports(ctx, execID); err == nil && ok {
+			if ok, err := h.Store.ExecutionHasSignedReports(ctx, execID, projectID); err == nil && ok {
 				signedRun[execID] = true
 			}
 		}
@@ -194,7 +194,7 @@ func (h *Handlers) runReportChainCheck(
 	evts []*events.Event,
 	end *events.ReportChainEnd,
 ) {
-	rows, err := h.Store.ListReportChainRows(r.Context(), executionID)
+	rows, err := h.Store.ListReportChainRows(r.Context(), executionID, projectID)
 	if err != nil {
 		h.Logger.Warn("list report chain failed", "execution_id", executionID, "error", err.Error())
 		return

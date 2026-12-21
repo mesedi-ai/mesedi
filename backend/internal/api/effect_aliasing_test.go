@@ -16,7 +16,7 @@ func effectRun(f *firstSeenHarness, decl map[string]any, calls ...map[string]any
 		ev := payloadEvent(f.t, execID+"_decl", events.EventTypeEffectDeclaration, 0, decl)
 		ev.ExecutionID = execID
 		ev.Timestamp = f.clock
-		if err := f.st.SaveEvents(t0(), []events.Event{ev}); err != nil {
+		if err := f.st.SaveEvents(t0(), f.project, []events.Event{ev}); err != nil {
 			f.t.Fatal(err)
 		}
 	}

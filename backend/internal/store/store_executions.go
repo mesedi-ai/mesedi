@@ -29,11 +29,14 @@ type ExecutionStore interface {
 	// sent and reports whether it was saved now; an id already saved is
 	// left as it is (migration 069).
 	CreateExecutionSent(ctx context.Context, exec *events.Execution, sent string) (bool, error)
-	// GetRunStart returns who owns a run id and its start's fingerprint,
-	// or nil when no run has that id.
-	GetRunStart(ctx context.Context, executionID string) (*RunStart, error)
+	// GetRunStart returns the start's fingerprint of projectID's run
+	// with that id, or nil when the project has no run with that id. Run
+	// ids are unique within a project, never across projects.
+	GetRunStart(ctx context.Context, executionID, projectID string) (*RunStart, error)
+	// UpdateExecution updates the run exec.ExecutionID of the project
+	// exec.ProjectID; a run of another project is never touched.
 	UpdateExecution(ctx context.Context, exec *events.Execution) error
-	GetExecution(ctx context.Context, executionID string) (*events.Execution, error)
+	GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error)
 	// PauseExecution transitions a started execution into the
 	// awaiting_human state. Atomically sets paused_at
 	// to the supplied timestamp, increments pause_count, and sets
@@ -66,7 +69,7 @@ type ExecutionStore interface {
 	// ListEventsForExecution returns the events recorded against a
 	// single execution, sorted by sequence ASC. Used by the dashboard's
 	// execution-detail view (Phase 3b polish + replay UI in Phase 9+).
-	ListEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error)
+	ListEventsForExecution(ctx context.Context, executionID, projectID string) ([]*events.Event, error)
 	// CountExecutionsByStatusSince returns a count of executions with
 	// the given status that started_at >= cutoff. Used by dashboard
 	// stat cards (e.g. "crashed in last 24h"). cutoff = zero-time means
@@ -308,7 +311,7 @@ type ExecutionStore interface {
 	// carried each, empty where none did.
 	LatestToolContractInExecution(
 		ctx context.Context,
-		executionID, toolName string,
+		executionID, projectID, toolName string,
 	) (ToolContract, error)
 
 	// ListLLMCallCostsInRange returns the pricing inputs of every
@@ -321,11 +324,11 @@ type ExecutionStore interface {
 	// event_id, so a retried batch stores nothing twice.
 	SaveReportChainRows(ctx context.Context, rows []ReportChainRow) error
 	// ListReportChainRows returns every chained report of one run.
-	ListReportChainRows(ctx context.Context, executionID string) ([]ReportChainRow, error)
+	ListReportChainRows(ctx context.Context, executionID, projectID string) ([]ReportChainRow, error)
 	// ExecutionHasSignedReports reports whether any stored report of
 	// the run was signed, which makes the run signed: later unsigned
 	// reports for it are refused.
-	ExecutionHasSignedReports(ctx context.Context, executionID string) (bool, error)
+	ExecutionHasSignedReports(ctx context.Context, executionID, projectID string) (bool, error)
 	// GetReportSigningKey returns one registered key, revoked or not;
 	// ErrNotFound when the project never registered it.
 	GetReportSigningKey(ctx context.Context, projectID, keyID string) (*ReportSigningKey, error)
@@ -343,7 +346,7 @@ type ExecutionStore interface {
 	SetReportChainStatus(ctx context.Context, row ReportChainStatusRow) error
 	// GetReportChainStatus returns the recorded verdict and end;
 	// ErrNotFound before the run has completed.
-	GetReportChainStatus(ctx context.Context, executionID string) (ReportChainStatusRow, error)
+	GetReportChainStatus(ctx context.Context, executionID, projectID string) (ReportChainStatusRow, error)
 
 	// GetToolContractPins returns the approval-time pins for the
 	// (projectID, toolName) pair as a kind -> pinned_hash map,

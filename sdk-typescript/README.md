@@ -53,6 +53,13 @@ await runAgent("pickleball");
 await flush();
 ```
 
+Give the agent a **send-only key**: it can send runs and events and
+listen for halts, and nothing else, so an agent that is tricked or
+taken over cannot read your record or change your settings with it.
+Signup returns one as `api_key` (and an admin key, `admin_api_key`,
+for you); you can create more on the dashboard's API keys page. The
+SDK needs no other access.
+
 ## What lands at the backend
 
 For each `wrap()`-decorated call:

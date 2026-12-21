@@ -77,8 +77,8 @@ func (s *SQLiteStore) groupExecution(
 	var primaryExisting sql.NullString
 	err = s.db.QueryRowContext(
 		ctx,
-		`SELECT failure_group_id FROM executions WHERE execution_id = ?`,
-		executionID,
+		`SELECT failure_group_id FROM executions WHERE execution_id = ? AND project_id = ?`,
+		executionID, projectID,
 	).Scan(&primaryExisting)
 	if err == sql.ErrNoRows {
 		return false, ErrNotFound
@@ -147,7 +147,7 @@ func (s *SQLiteStore) groupExecution(
 		return false, fmt.Errorf("upsert failure_group: %w", err)
 	}
 
-	// Now insert the link. PK (execution_id, group_id) +
+	// Now insert the link. PK (project_id, execution_id, group_id) +
 	// ON CONFLICT DO NOTHING gives true idempotency.
 	isPrimaryInt := 0
 	if isPrimary {
@@ -155,11 +155,11 @@ func (s *SQLiteStore) groupExecution(
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO execution_failure_groups (
-			execution_id, group_id, is_primary, classified_at
+			project_id, execution_id, group_id, is_primary, classified_at
 		)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT(execution_id, group_id) DO NOTHING
-	`, executionID, groupID, isPrimaryInt, now)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, execution_id, group_id) DO NOTHING
+	`, projectID, executionID, groupID, isPrimaryInt, now)
 	if err != nil {
 		return false, fmt.Errorf("link execution to failure_group: %w", err)
 	}
@@ -195,9 +195,9 @@ func (s *SQLiteStore) groupExecution(
 	if isPrimary {
 		_, err = s.db.ExecContext(
 			ctx,
-			`UPDATE executions SET failure_group_id = ? WHERE execution_id = ?`,
+			`UPDATE executions SET failure_group_id = ? WHERE execution_id = ? AND project_id = ?`,
 			groupID,
-			executionID,
+			executionID, projectID,
 		)
 		if err != nil {
 			return false, fmt.Errorf("set primary failure_group on execution: %w", err)

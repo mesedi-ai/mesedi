@@ -209,7 +209,7 @@ func (h *Handlers) exportedExecutions(
 		for i, d := range stored {
 			ids[i] = d.ExecutionID
 		}
-		exists, err := h.Store.ExistingExecutionIDs(ctx, ids)
+		exists, err := h.Store.ExistingExecutionIDs(ctx, projectID, ids)
 		if err != nil {
 			return nil, "", fmt.Errorf("check retained executions: %w", err)
 		}
@@ -217,13 +217,13 @@ func (h *Handlers) exportedExecutions(
 		// covered by its digest. The export says so per run, because the
 		// export, not the dashboard, is what an auditor holds (the outside
 		// review's round 2, 17 November 2026).
-		late, err := h.Store.CountEventsAfterDigest(ctx, ids)
+		late, err := h.Store.CountEventsAfterDigest(ctx, projectID, ids)
 		if err != nil {
 			return nil, "", fmt.Errorf("count events after anchoring: %w", err)
 		}
 		// Each run's report-chain verdict, so the auditor sees which runs
 		// are signed and can ask for their single-run files.
-		chain, err := h.Store.ListReportChainStatuses(ctx, ids)
+		chain, err := h.Store.ListReportChainStatuses(ctx, projectID, ids)
 		if err != nil {
 			return nil, "", fmt.Errorf("report chain statuses: %w", err)
 		}
@@ -253,7 +253,7 @@ func (h *Handlers) exportedExecutions(
 	}
 	out := make([]attest.ExportedExecution, 0, len(ids))
 	for _, execID := range ids {
-		evts, err := h.Store.ListDigestEventsForExecution(ctx, execID)
+		evts, err := h.Store.ListDigestEventsForExecution(ctx, execID, projectID)
 		if err != nil {
 			return nil, "", fmt.Errorf("events for %s: %w", execID, err)
 		}

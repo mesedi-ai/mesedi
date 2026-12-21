@@ -245,12 +245,16 @@ func TestProjectCascadeStatementsMatchAcrossDatabases(t *testing.T) {
 // TestDeleteProjectCascadeRemovesProjectData closes one project that has a
 // row in every table the 2026-11-16 fix covers, next to a second project
 // with the same rows, and checks that only the first project's data goes.
+// Run and event ids are unique within a project (migration 073), so both
+// projects use the same run id and the same event id: closing one must
+// not take the other's run or event with it.
 func TestDeleteProjectCascadeRemovesProjectData(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range cascadeTargets(t) {
 		t.Run(c.name, func(t *testing.T) {
 			suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 			closing, keeping := "proj-close-"+suffix, "proj-keep-"+suffix
+			sharedRun, sharedEvent := "exec-shared-"+suffix, "evt-shared-"+suffix
 			now := time.Now().UTC()
 			for _, p := range []string{closing, keeping} {
 				if err := c.st.CreateProject(ctx, &Project{ProjectID: p, Name: p}); err != nil {
@@ -260,8 +264,8 @@ func TestDeleteProjectCascadeRemovesProjectData(t *testing.T) {
 					sql  string
 					args []any
 				}{
-					{`INSERT INTO executions (execution_id, project_id, status, started_at) VALUES (?, ?, 'completed', ?)`, []any{"exec-" + p, p, now}},
-					{`INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp) VALUES (?, ?, 'llm_call', 1, ?)`, []any{"evt-" + p, "exec-" + p, now}},
+					{`INSERT INTO executions (execution_id, project_id, status, started_at) VALUES (?, ?, 'completed', ?)`, []any{sharedRun, p, now}},
+					{`INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp) VALUES (?, ?, ?, 'llm_call', 1, ?)`, []any{sharedEvent, p, sharedRun, now}},
 					{`INSERT INTO project_patterns (pattern_id, project_id, detector, pattern, created_at) VALUES (?, ?, 'prompt_injection', 'x', ?)`, []any{"pat-" + p, p, now}},
 					{`INSERT INTO project_detector_allowlist (allowlist_id, project_id, detector, allowlist_key, created_at) VALUES (?, ?, 'crashes', 'ValueError', ?)`, []any{"allow-" + p, p, now}},
 					{`INSERT INTO detector_thresholds (project_id, detector, threshold_key, value_json, created_at, updated_at) VALUES (?, 'cost_velocity', 'k', '1', ?, ?)`, []any{p, now, now}},
@@ -282,7 +286,7 @@ func TestDeleteProjectCascadeRemovesProjectData(t *testing.T) {
 
 			counts := map[string]string{
 				"executions":                 `SELECT count(*) FROM executions WHERE project_id = ?`,
-				"events":                     `SELECT count(*) FROM events WHERE execution_id = 'exec-' || ?`,
+				"events":                     `SELECT count(*) FROM events WHERE project_id = ?`,
 				"project_patterns":           `SELECT count(*) FROM project_patterns WHERE project_id = ?`,
 				"project_detector_allowlist": `SELECT count(*) FROM project_detector_allowlist WHERE project_id = ?`,
 				"detector_thresholds":        `SELECT count(*) FROM detector_thresholds WHERE project_id = ?`,

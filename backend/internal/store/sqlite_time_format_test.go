@@ -117,7 +117,7 @@ func TestDeleteExecutionsOlderThan_DeletesOnlyOldRows(t *testing.T) {
 			"ten-days-older). 3 means the same-day-after row was deleted, "+
 			"the over-deletion direction.", n)
 	}
-	if _, err := st.GetExecution(ctx, "exec_same_day_after_cutoff"); err != nil {
+	if _, err := st.GetExecution(ctx, "exec_same_day_after_cutoff", projectID); err != nil {
 		t.Errorf("same-day-after-cutoff execution gone after retention delete: %v", err)
 	}
 }
@@ -212,7 +212,7 @@ func TestListModelsAndUserMessages_SeeDriverWrittenEventTimestamps(t *testing.T)
 			Sequence: 2, Timestamp: now.Add(-72 * time.Hour),
 			Payload: payload(map[string]any{"model": "gpt-ancient", "user_message": "old question"})},
 	}
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 

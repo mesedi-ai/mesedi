@@ -46,12 +46,21 @@ func openToolDescriptionStore(t *testing.T) *SQLiteStore {
 		);
 		CREATE TABLE events (
 			event_id     TEXT PRIMARY KEY,
+			project_id   TEXT,
 			execution_id TEXT NOT NULL,
 			event_type   TEXT NOT NULL,
 			sequence     INTEGER NOT NULL DEFAULT 0,
 			timestamp    TIMESTAMP NOT NULL,
 			payload      TEXT
 		);
+		-- Events carry their run's project (migration 073); these
+		-- seeds name only the run, so the project is filled in here.
+		CREATE TRIGGER events_take_their_runs_project AFTER INSERT ON events
+		WHEN NEW.project_id IS NULL
+		BEGIN
+			UPDATE events SET project_id = (SELECT project_id FROM executions WHERE execution_id = NEW.execution_id)
+			 WHERE rowid = NEW.rowid;
+		END;
 	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
@@ -61,19 +70,22 @@ func openToolDescriptionStore(t *testing.T) *SQLiteStore {
 
 // createToolEventsView adds the tool_events view the tool queries read,
 // from the real migration rather than a copy, so a hand-built test
-// schema cannot drift from production. The migration's last statement
-// records its version in schema_migrations, which these minimal
-// schemas do not have, so only the view statement is run.
+// schema cannot drift from production. The view was last defined by
+// migration 073, which rebuilds whole tables around it, so only the
+// view statement is run.
 func createToolEventsView(t *testing.T, db *sql.DB) {
 	t.Helper()
-	body, err := fs.ReadFile(migrationsFS, "migrations/065_tool_events_view.sql")
+	body, err := fs.ReadFile(migrationsFS, "migrations/073_ids_unique_per_project.sql")
 	if err != nil {
 		t.Fatalf("read tool_events migration: %v", err)
 	}
 	stmt := string(body)
-	if i := strings.Index(stmt, "INSERT OR IGNORE INTO schema_migrations"); i >= 0 {
-		stmt = stmt[:i]
+	start := strings.Index(stmt, "CREATE VIEW tool_events AS")
+	end := strings.Index(stmt, "COMMIT;")
+	if start < 0 || end < start {
+		t.Fatal("migration 073 no longer defines the tool_events view")
 	}
+	stmt = stmt[start:end]
 	if _, err := db.Exec(stmt); err != nil {
 		t.Fatalf("create tool_events view: %v", err)
 	}
@@ -320,7 +332,7 @@ func TestListToolInputSchemaHashes_RealWritePath(t *testing.T) {
 		// deliberate; this fixture now tests the intended case.
 		mk("exec_sh_cur", 9, map[string]any{"tool_name": "crm_lookup", "input_schema_hash": "hash_b"}),
 	}
-	if err := st.SaveEvents(ctx, batch); err != nil {
+	if err := st.SaveEvents(ctx, projectID, batch); err != nil {
 		t.Fatalf("save events: %v", err)
 	}
 

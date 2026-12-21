@@ -50,6 +50,13 @@ For a self-hosted or local backend, pass `base_url=` (for example
 `base_url="http://localhost:8080"`). Without it, the SDK posts to
 `https://api.mesedi.ai`, the hosted service (see the note at the top).
 
+Give the agent a **send-only key**: it can send runs and events and
+listen for halts, and nothing else, so an agent that is tricked or
+taken over cannot read your record or change your settings with it.
+Signup returns one as `api_key` (and an admin key, `admin_api_key`,
+for you); you can create more on the dashboard's API keys page. The
+SDK needs no other access.
+
 ## What lands in the backend
 
 For each `@wrap`-decorated call:
@@ -153,7 +160,8 @@ never carry passwords, pass `addresses_never_contain_passwords=True` to
 Mesedi. `mesedi-spend-check --provider anthropic --days 30` compares
 your provider's bill with what Mesedi saw, on your computer; the
 provider admin key is read from the environment and sent only to the
-provider.
+provider. It reads Mesedi's figure with a read, write or admin Mesedi
+key, not the agent's send-only key.
 
 **Backend version.** Python 0.10.0 sends new fields that a Mesedi
 backend older than 17 November 2026 refuses (it rejects unknown fields),

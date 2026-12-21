@@ -55,7 +55,7 @@ func TestTopologyReadsFinishedRunTimes(t *testing.T) {
 		t.Fatalf("create child: %v", err)
 	}
 	for _, id := range []string{parentID, child.ExecutionID} {
-		e, err := st.GetExecution(ctx, id)
+		e, err := st.GetExecution(ctx, id, projectID)
 		if err != nil {
 			t.Fatalf("get %s: %v", id, err)
 		}

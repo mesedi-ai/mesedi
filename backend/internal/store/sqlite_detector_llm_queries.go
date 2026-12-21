@@ -14,13 +14,13 @@ import (
 // (eventually) the replay UI's header.
 func (s *SQLiteStore) CountEventsForExecution(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM events WHERE execution_id = ?`,
-		executionID,
+		`SELECT COUNT(*) FROM events WHERE execution_id = ? AND project_id = ?`,
+		executionID, projectID,
 	).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count events: %w", err)
@@ -34,15 +34,15 @@ func (s *SQLiteStore) CountEventsForExecution(
 // DB once per execution-terminal update for both detectors.
 func (s *SQLiteStore) ListLLMCallPayloads(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'llm_call'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list llm_call payloads: %w", err)
 	}
@@ -61,14 +61,14 @@ func (s *SQLiteStore) ListLLMCallPayloads(
 // ListEvalScorePayloads returns every eval_score event payload on
 // the execution in sequence order. Used by the grounding_failure
 // detector.
-func (s *SQLiteStore) ListEvalScorePayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *SQLiteStore) ListEvalScorePayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'eval_score'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list eval_score payloads: %w", err)
 	}
@@ -119,10 +119,10 @@ func (s *SQLiteStore) ListHandoffsWithChildStatus(
 		LEFT JOIN executions c
 		  ON c.execution_id = json_extract(e.payload, '$.child_execution_id')
 		 AND c.project_id   = ?
-		WHERE e.execution_id = ?
+		WHERE e.execution_id = ? AND e.project_id = ?
 		  AND e.event_type   = 'agent_handoff'
 		ORDER BY e.sequence ASC
-	`, projectID, parentExecutionID)
+	`, projectID, parentExecutionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list handoffs with child status: %w", err)
 	}
@@ -196,9 +196,9 @@ func (s *SQLiteStore) ListHandoffEdgesInTopology(
 			e.timestamp                             AS emitted_at
 		FROM events e
 		JOIN subtree s ON s.execution_id = e.execution_id
-		WHERE e.event_type = 'agent_handoff'
+		WHERE e.event_type = 'agent_handoff' AND e.project_id = ?
 		ORDER BY e.timestamp ASC
-	`, rootExecutionID, projectID, projectID, maxDepth, rootExecutionID)
+	`, rootExecutionID, projectID, projectID, maxDepth, rootExecutionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list handoff edges in topology: %w", err)
 	}
@@ -249,7 +249,7 @@ func (s *SQLiteStore) CountDistinctTenantsWithProviderError(
 		FROM (
 			SELECT DISTINCT x.execution_id, x.tenant_id
 			FROM executions x
-			JOIN events ev ON ev.execution_id = x.execution_id
+			JOIN events ev ON ev.project_id = x.project_id AND ev.execution_id = x.execution_id
 			WHERE x.project_id = ?
 			  AND ev.event_type = 'llm_call'
 			  AND json_extract(ev.payload, '$.provider')    = ?
@@ -267,14 +267,14 @@ func (s *SQLiteStore) CountDistinctTenantsWithProviderError(
 // event payload on the execution in sequence order. Used by the
 // hitl_timeout detector and the hitl_rejection_spike
 // detector.
-func (s *SQLiteStore) ListHumanInterventionPayloads(ctx context.Context, executionID string) ([][]byte, error) {
+func (s *SQLiteStore) ListHumanInterventionPayloads(ctx context.Context, executionID, projectID string) ([][]byte, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT payload
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type   = 'human_intervention'
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list human_intervention payloads: %w", err)
 	}
@@ -313,7 +313,7 @@ func (s *SQLiteStore) CountHITLOutcomesInWindow(
 				THEN x.execution_id
 			END)
 		FROM executions x
-		JOIN events ev ON ev.execution_id = x.execution_id
+		JOIN events ev ON ev.project_id = x.project_id AND ev.execution_id = x.execution_id
 		WHERE x.project_id   = ?
 		  AND ev.event_type  = 'human_intervention'
 		  AND x.started_at  >= ?
@@ -452,17 +452,17 @@ func (s *SQLiteStore) executionTopologyRows(
 // nil) if no llm_call events have a model field.
 func (s *SQLiteStore) ListModelsForExecution(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT json_extract(payload, '$.model') AS model
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'llm_call'
 		  AND json_extract(payload, '$.model') IS NOT NULL
 		  AND json_extract(payload, '$.model') != ''
 		ORDER BY model ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list models for execution: %w", err)
 	}
@@ -496,7 +496,7 @@ func (s *SQLiteStore) ListModelsForProjectSince(
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT json_extract(e.payload, '$.model') AS model
 		FROM events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = ?
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= ?
@@ -529,17 +529,17 @@ func (s *SQLiteStore) ListModelsForProjectSince(
 // signal.
 func (s *SQLiteStore) ListLLMUserMessagesForExecution(
 	ctx context.Context,
-	executionID string,
+	executionID, projectID string,
 ) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT json_extract(payload, '$.user_message') AS user_message
 		FROM events
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND project_id = ?
 		  AND event_type = 'llm_call'
 		  AND json_extract(payload, '$.user_message') IS NOT NULL
 		  AND json_extract(payload, '$.user_message') != ''
 		ORDER BY sequence ASC
-	`, executionID)
+	`, executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list user messages for execution: %w", err)
 	}
@@ -576,7 +576,7 @@ func (s *SQLiteStore) ListLLMUserMessagesForProjectSince(
 	query := `
 		SELECT json_extract(e.payload, '$.user_message') AS user_message
 		FROM events e
-		JOIN executions x ON x.execution_id = e.execution_id
+		JOIN executions x ON x.project_id = e.project_id AND x.execution_id = e.execution_id
 		WHERE x.project_id = ?
 		  AND e.event_type = 'llm_call'
 		  AND e.timestamp >= ?

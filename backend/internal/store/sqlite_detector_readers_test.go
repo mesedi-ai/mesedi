@@ -73,7 +73,7 @@ func seedRichExecution(t *testing.T) (*SQLiteStore, string, string) {
 		mk(9, "agent_handoff", map[string]any{"from_agent": "planner", "to_agent": "worker",
 			"handoff_kind": "delegate"}),
 	}
-	if err := st.SaveEvents(context.Background(), evts); err != nil {
+	if err := st.SaveEvents(context.Background(), projectID, evts); err != nil {
 		t.Fatalf("seed events: %v", err)
 	}
 	return st, projectID, execID
@@ -84,25 +84,25 @@ func TestDetectorReadersOverASeededExecution(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("FindFirstFailedTool", func(t *testing.T) {
-		name, exc, err := st.FindFirstFailedTool(ctx, execID)
+		name, exc, err := st.FindFirstFailedTool(ctx, execID, projectID)
 		if err != nil || name != "shell_exec" || exc != "PermissionError" {
 			t.Fatalf("= (%q, %q, %v), want the seeded failure", name, exc, err)
 		}
 	})
 	t.Run("FindFirstFailedValidator", func(t *testing.T) {
-		name, severity, category, err := st.FindFirstFailedValidator(ctx, execID)
+		name, severity, category, err := st.FindFirstFailedValidator(ctx, execID, projectID)
 		if err != nil || name != "schema_check" || severity != "high" || category != "output" {
 			t.Fatalf("= (%q, %q, %q, %v), want the seeded validator", name, severity, category, err)
 		}
 	})
 	t.Run("FindFirstThrottlingSignal", func(t *testing.T) {
-		sig, err := st.FindFirstThrottlingSignal(ctx, execID)
+		sig, err := st.FindFirstThrottlingSignal(ctx, execID, projectID)
 		if err != nil || sig != "rate_limit:anthropic" {
 			t.Fatalf("= (%q, %v), want the provider-scoped rate_limit signature", sig, err)
 		}
 	})
 	t.Run("ListAllToolCallPayloads", func(t *testing.T) {
-		payloads, err := st.ListAllToolCallPayloads(ctx, execID)
+		payloads, err := st.ListAllToolCallPayloads(ctx, execID, projectID)
 		if err != nil || len(payloads) != 2 {
 			t.Fatalf("= %d payloads (%v), want both tool calls including the failed one", len(payloads), err)
 		}
@@ -112,43 +112,43 @@ func TestDetectorReadersOverASeededExecution(t *testing.T) {
 		// detector enumerates tools that returned, so the failed
 		// shell_exec must NOT appear here even though it does in
 		// ListAllToolCallPayloads above.
-		names, err := st.ListToolNamesInExecution(ctx, execID)
+		names, err := st.ListToolNamesInExecution(ctx, execID, projectID)
 		if err != nil || len(names) != 1 || names[0] != "db_lookup" {
 			t.Fatalf("= %v (%v), want only the successful tool", names, err)
 		}
 	})
 	t.Run("ListCheckpointPayloads", func(t *testing.T) {
-		payloads, err := st.ListCheckpointPayloads(ctx, execID)
+		payloads, err := st.ListCheckpointPayloads(ctx, execID, projectID)
 		if err != nil || len(payloads) != 1 {
 			t.Fatalf("= %d (%v), want the seeded checkpoint", len(payloads), err)
 		}
 	})
 	t.Run("ListLLMCallPayloads", func(t *testing.T) {
-		payloads, err := st.ListLLMCallPayloads(ctx, execID)
+		payloads, err := st.ListLLMCallPayloads(ctx, execID, projectID)
 		if err != nil || len(payloads) != 1 {
 			t.Fatalf("= %d (%v), want the seeded llm_call", len(payloads), err)
 		}
 	})
 	t.Run("ListEvalScorePayloads", func(t *testing.T) {
-		payloads, err := st.ListEvalScorePayloads(ctx, execID)
+		payloads, err := st.ListEvalScorePayloads(ctx, execID, projectID)
 		if err != nil || len(payloads) != 1 {
 			t.Fatalf("= %d (%v), want the seeded eval_score", len(payloads), err)
 		}
 	})
 	t.Run("ListHumanInterventionPayloads", func(t *testing.T) {
-		payloads, err := st.ListHumanInterventionPayloads(ctx, execID)
+		payloads, err := st.ListHumanInterventionPayloads(ctx, execID, projectID)
 		if err != nil || len(payloads) != 1 {
 			t.Fatalf("= %d (%v), want the seeded intervention", len(payloads), err)
 		}
 	})
 	t.Run("ListModelsForExecution", func(t *testing.T) {
-		models, err := st.ListModelsForExecution(ctx, execID)
+		models, err := st.ListModelsForExecution(ctx, execID, projectID)
 		if err != nil || len(models) != 1 || models[0] != "claude-opus-4-6" {
 			t.Fatalf("= %v (%v), want the seeded model", models, err)
 		}
 	})
 	t.Run("ListLLMUserMessagesForExecution", func(t *testing.T) {
-		msgs, err := st.ListLLMUserMessagesForExecution(ctx, execID)
+		msgs, err := st.ListLLMUserMessagesForExecution(ctx, execID, projectID)
 		if err != nil || len(msgs) != 1 || msgs[0] != "find the invoice" {
 			t.Fatalf("= %v (%v), want the seeded user_message", msgs, err)
 		}

@@ -108,7 +108,7 @@ func TestRealLogRun(t *testing.T) {
 			Status: "completed", StartedAt: hourStart.Add(time.Minute), EndedAt: &end}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.SaveEvents(ctx, []events.Event{{EventID: exec + "-e1", ExecutionID: exec,
+		if err := st.SaveEvents(ctx, "proj-real-log", []events.Event{{EventID: exec + "-e1", ExecutionID: exec,
 			EventType: events.EventTypeLLMCall, Sequence: 1, Timestamp: hourStart.Add(2 * time.Minute),
 			Payload: []byte(`{"note":"mesedi real-log test run"}`)}}); err != nil {
 			t.Fatal(err)

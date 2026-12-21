@@ -87,7 +87,7 @@ func (s *exportStubStore) ListSealedExecutionIDs(
 }
 
 func (s *exportStubStore) ListEventsForExecution(
-	_ context.Context, executionID string,
+	_ context.Context, executionID, _ string,
 ) ([]*events.Event, error) {
 	return s.eventsFor[executionID], nil
 }
@@ -97,9 +97,9 @@ func (s *exportStubStore) ListEventsForExecution(
 // written against. Stored-digest exports are tested in
 // chain_export_stored_digests_test.go against a real store.
 func (s *exportStubStore) ListDigestEventsForExecution(
-	ctx context.Context, executionID string,
+	ctx context.Context, executionID, projectID string,
 ) ([]*events.Event, error) {
-	return s.ListEventsForExecution(ctx, executionID)
+	return s.ListEventsForExecution(ctx, executionID, projectID)
 }
 
 func (s *exportStubStore) ListExecutionDigests(

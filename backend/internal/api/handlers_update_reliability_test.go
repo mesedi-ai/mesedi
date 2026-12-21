@@ -53,7 +53,7 @@ func TestHandleUpdateExecution_FiresHITLTimeout(t *testing.T) {
 		"response_kind": "timeout",
 		"decided_at":    now.Add(-1 * time.Minute).Format(time.RFC3339),
 	})
-	if err := st.SaveEvents(ctx, []events.Event{{
+	if err := st.SaveEvents(ctx, projectID, []events.Event{{
 		EventID: "evt_hitl_1", ExecutionID: executionID,
 		EventType: "human_intervention", Sequence: 1,
 		Timestamp: now.Add(-1 * time.Minute), Payload: payload,

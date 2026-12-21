@@ -145,7 +145,7 @@ func (c *chainHarness) complete() (status, detail string, sigs []string) {
 	if rec.Code != 200 {
 		c.t.Fatalf("PATCH returned %d: %s", rec.Code, rec.Body.String())
 	}
-	if row, err := c.st.GetReportChainStatus(context.Background(), c.exec); err == nil {
+	if row, err := c.st.GetReportChainStatus(context.Background(), c.exec, c.project); err == nil {
 		status, detail = row.Status, row.Detail
 	}
 	groups, _ := c.st.ListFailureGroups(context.Background(), c.project, store.ListFailureGroupsOpts{Limit: 50})
@@ -353,13 +353,13 @@ func TestRunExportOfASignedRunVerifies(t *testing.T) {
 	if status, detail, _ := c.complete(); status != store.ReportChainSigned {
 		t.Fatalf("status %q (%s)", status, detail)
 	}
-	covered, err := c.st.ListDigestEventsForExecution(context.Background(), c.exec)
+	covered, err := c.st.ListDigestEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Anchored the way the hourly build anchors a new hour: with each
 	// report's chain record and signature.
-	d, err := anchoredMethodDigest(context.Background(), c.st, c.exec, covered)
+	d, err := anchoredMethodDigest(context.Background(), c.st, c.exec, c.project, covered)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +581,7 @@ func TestAMalformedOrKeyShapedEndSignatureIsNotKept(t *testing.T) {
 		if rec.Code != 200 {
 			t.Fatalf("%s: PATCH returned %d: %s", name, rec.Code, rec.Body.String())
 		}
-		row, err := c.st.GetReportChainStatus(context.Background(), c.exec)
+		row, err := c.st.GetReportChainStatus(context.Background(), c.exec, c.project)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

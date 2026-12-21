@@ -28,7 +28,7 @@ func TestListLLMCallCostsInRange(t *testing.T) {
 				return events.Event{EventID: fmt.Sprintf("%s-%d", exec, i), ExecutionID: exec, EventType: typ, Sequence: i,
 					Timestamp: ts, Payload: json.RawMessage(p)}
 			}
-			if err := c.st.SaveEvents(ctx, []events.Event{
+			if err := c.st.SaveEvents(ctx, project, []events.Event{
 				mk(1, at, events.EventTypeLLMCall, `{"model":"m1","provider":"openai","input_tokens":10,"output_tokens":20,"estimated_cost_usd":0.5}`),
 				mk(2, at.Add(time.Hour), events.EventTypeLLMCall, `{"model":"m2"}`),
 				mk(3, at, events.EventTypeToolCall, `{"tool_name":"t"}`),

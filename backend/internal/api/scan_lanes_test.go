@@ -278,7 +278,7 @@ func TestAnUploadWhoseSenderLeftSavesNothing(t *testing.T) {
 			t.Fatalf("attempt %d: got %d %s, want 499", i, rec.Code, rec.Body.String())
 		}
 	}
-	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestAnUploadWaitsForTheProjectsLane(t *testing.T) {
 	if rec := post(ctx); rec.Code != 499 || !strings.Contains(rec.Body.String(), "earlier uploads to be checked") {
 		t.Fatalf("with the lane held: got %d %s, want 499", rec.Code, rec.Body.String())
 	}
-	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestAnUploadWaitsForTheProjectsLane(t *testing.T) {
 	if rec := post(context.Background()); rec.Code != http.StatusOK && rec.Code != http.StatusAccepted {
 		t.Fatalf("with the lane free: got %d %s", rec.Code, rec.Body.String())
 	}
-	if saved, _ = c.st.ListEventsForExecution(context.Background(), c.exec); len(saved) != 1 {
+	if saved, _ = c.st.ListEventsForExecution(context.Background(), c.exec, c.project); len(saved) != 1 {
 		t.Fatalf("%d events saved once the lane was free, want 1", len(saved))
 	}
 	if c.h.scanLanes.active() != 0 {

@@ -26,12 +26,12 @@ type hangUpStore struct {
 	at     string
 }
 
-func (s *hangUpStore) GetRunStart(ctx context.Context, id string) (*store.RunStart, error) {
+func (s *hangUpStore) GetRunStart(ctx context.Context, id, projectID string) (*store.RunStart, error) {
 	if s.at == "lookup" {
 		s.cancel()
 		return nil, ctx.Err()
 	}
-	return s.Store.GetRunStart(ctx, id)
+	return s.Store.GetRunStart(ctx, id, projectID)
 }
 
 func (s *hangUpStore) CreateExecutionSent(ctx context.Context, e *events.Execution, sent string) (bool, error) {
@@ -92,7 +92,7 @@ func TestARunSavedAsTheSenderLeftIsCountedAndAlertedOnce(t *testing.T) {
 	if got := runCount(t, c, c.project) - before; got != 1 {
 		t.Fatalf("run counted %d times, want once", got)
 	}
-	if n := savedByType(t, c, run)[string(events.EventTypeDLPScanResult)]; n != 1 {
+	if n := savedByType(t, c, c.project, run)[string(events.EventTypeDLPScanResult)]; n != 1 {
 		t.Fatalf("%d secret findings for the run's record, want 1", n)
 	}
 }
@@ -100,8 +100,8 @@ func TestARunSavedAsTheSenderLeftIsCountedAndAlertedOnce(t *testing.T) {
 // legacyRunStore reports every run as started before migration 069.
 type legacyRunStore struct{ store.Store }
 
-func (s *legacyRunStore) GetRunStart(ctx context.Context, id string) (*store.RunStart, error) {
-	rs, err := s.Store.GetRunStart(ctx, id)
+func (s *legacyRunStore) GetRunStart(ctx context.Context, id, projectID string) (*store.RunStart, error) {
+	rs, err := s.Store.GetRunStart(ctx, id, projectID)
 	if rs != nil {
 		cp := *rs
 		cp.Sent = ""
@@ -157,7 +157,7 @@ func TestARunRecordFindingIsWrittenByMesedi(t *testing.T) {
 	if rec := createRun(t, c.h, c.project, `{"execution_id":"`+run+`","status":"started","input_summary":"CHAINSECRET_ABCDEFGH"}`); rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
-	saved, err := c.st.ListEventsForExecution(context.Background(), run)
+	saved, err := c.st.ListEventsForExecution(context.Background(), run, c.project)
 	if err != nil || len(saved) != 1 {
 		t.Fatalf("events %v %v", saved, err)
 	}
@@ -243,7 +243,7 @@ func TestPostgresKeepsLongIDsThatFitItsIndexes(t *testing.T) {
 		if a.Accepted != 2 || len(a.Refused) != 0 {
 			t.Fatalf("%s: events %+v", name, a)
 		}
-		if exists, err := c.h.Store.ExistingExecutionIDs(ctx, []string{id}); err != nil || !exists[id] {
+		if exists, err := c.h.Store.ExistingExecutionIDs(ctx, project, []string{id}); err != nil || !exists[id] {
 			t.Fatalf("%s: run not found: %v %v", name, exists, err)
 		}
 		req := httptest.NewRequest(http.MethodPatch, "/executions/x", strings.NewReader(`{"status":"completed"}`))
@@ -265,8 +265,8 @@ type leaveAfterSaveStore struct {
 	counted int
 }
 
-func (s *leaveAfterSaveStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
-	got, err := s.Store.SaveEventsSent(context.WithoutCancel(ctx), batch, info)
+func (s *leaveAfterSaveStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+	got, err := s.Store.SaveEventsSent(context.WithoutCancel(ctx), projectID, batch, info)
 	s.cancel()
 	return got, err
 }

@@ -9,7 +9,7 @@ package api
 // layer so:
 //
 //   1. GET /api-keys can return the effective role per key for the
-//      dashboard to render as an ADMIN / WRITE / READ badge.
+//      dashboard to render as an ADMIN / WRITE / READ / SEND ONLY badge.
 //   2. DELETE /api-keys/{id} can refuse revoking the last key whose
 //      owner has admin role, preventing a project from losing all
 //      admin authentication (the customer would still have dashboard
@@ -28,7 +28,8 @@ import (
 )
 
 // apiKeyRole is the role a specific key carries at request-time,
-// resolved via that key's owner's org membership.
+// resolved via that key's owner's org membership, or its own role.
+// The send-only role, apiKeyRoleIngest, is declared in key_roles.go.
 const (
 	apiKeyRoleAdmin   = "admin"
 	apiKeyRoleWrite   = "write"

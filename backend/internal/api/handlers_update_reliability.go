@@ -34,7 +34,7 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 	// other groupings on the same execution; the dashboard
 	// surfaces all of them.
 	if isTerminalStatus(patchStatus) {
-		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID)
+		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list llm_call payloads for provider-incident detection failed",
 				"execution_id", executionID,
@@ -140,7 +140,7 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 	// THIS run; provider_incident is the cross-tenant signal
 	// that subsumes per-run causes when present.
 	if isTerminalStatus(patchStatus) {
-		hiPayloads, err := h.Store.ListHumanInterventionPayloads(r.Context(), executionID)
+		hiPayloads, err := h.Store.ListHumanInterventionPayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list human_intervention payloads for hitl_timeout detection failed",
 				"execution_id", executionID,

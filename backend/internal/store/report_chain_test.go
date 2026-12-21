@@ -30,11 +30,11 @@ func TestReportChainStore(t *testing.T) {
 			if err := c.st.SaveReportChainRows(ctx, []ReportChainRow{again}); err != nil {
 				t.Fatal(err)
 			}
-			got, err := c.st.ListReportChainRows(ctx, exec)
+			got, err := c.st.ListReportChainRows(ctx, exec, project)
 			if err != nil || len(got) != 2 || got[0].Hash != "a" || got[1].PrevHash != "a" {
 				t.Fatalf("rows = %+v, %v", got, err)
 			}
-			if signed, err := c.st.ExecutionHasSignedReports(ctx, exec); err != nil || signed {
+			if signed, err := c.st.ExecutionHasSignedReports(ctx, exec, project); err != nil || signed {
 				t.Fatalf("unsigned run reported signed: %v %v", signed, err)
 			}
 			signedRow := ReportChainRow{EventID: exec + "-3", ExecutionID: exec, ProjectID: project,
@@ -42,7 +42,7 @@ func TestReportChainStore(t *testing.T) {
 			if err := c.st.SaveReportChainRows(ctx, []ReportChainRow{signedRow}); err != nil {
 				t.Fatal(err)
 			}
-			if signed, err := c.st.ExecutionHasSignedReports(ctx, exec); err != nil || !signed {
+			if signed, err := c.st.ExecutionHasSignedReports(ctx, exec, project); err != nil || !signed {
 				t.Fatalf("signed run not reported signed: %v %v", signed, err)
 			}
 
@@ -72,7 +72,7 @@ func TestReportChainStore(t *testing.T) {
 				t.Fatalf("a revoked key_id was reused: %v", err)
 			}
 
-			if _, err := c.st.GetReportChainStatus(ctx, exec); !errors.Is(err, ErrNotFound) {
+			if _, err := c.st.GetReportChainStatus(ctx, exec, project); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("status before completion: %v", err)
 			}
 			if err := c.st.SetReportChainStatus(ctx, ReportChainStatusRow{ExecutionID: exec, ProjectID: project,
@@ -83,7 +83,7 @@ func TestReportChainStore(t *testing.T) {
 				Status: ReportChainSigned, EndHash: "c", EndKeyID: "k1", EndSignature: "sig"}); err != nil {
 				t.Fatal(err)
 			}
-			got2, err := c.st.GetReportChainStatus(ctx, exec)
+			got2, err := c.st.GetReportChainStatus(ctx, exec, project)
 			if err != nil || got2.Status != ReportChainSigned || got2.Detail != "" || got2.EndHash != "c" ||
 				got2.EndKeyID != "k1" || got2.EndSignature != "sig" || got2.ProjectID != project {
 				t.Fatalf("status = %+v %v", got2, err)

@@ -119,6 +119,9 @@ func (h *Handlers) HandleCreateAllowlist(w http.ResponseWriter, r *http.Request)
 	if !h.requireRole(w, r, "write") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Adding an allowlist entry") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
@@ -201,6 +204,9 @@ func (h *Handlers) HandleCreateAllowlist(w http.ResponseWriter, r *http.Request)
 //	→ 404 entry not found OR detector mismatch
 func (h *Handlers) HandleUpdateAllowlist(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "write") {
+		return
+	}
+	if !h.requireMayWeaken(w, r, "Changing an allowlist entry") {
 		return
 	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())

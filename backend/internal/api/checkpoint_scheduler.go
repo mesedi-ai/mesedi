@@ -482,13 +482,13 @@ func (s *CheckpointScheduler) digestFold(
 	out := make([]store.ExecutionDigest, 0, len(ids))
 	roots := make([]string, 0, len(ids))
 	for i, execID := range ids {
-		evts, err := s.Store.ListDigestEventsForExecution(ctx, execID)
+		evts, err := s.Store.ListDigestEventsForExecution(ctx, execID, projectID)
 		if err != nil {
 			return "", nil, fmt.Errorf("events for %s: %w", execID, err)
 		}
 		var d attest.Digest
 		if coverSignatures {
-			chain, cerr := chainRecordsForDigest(ctx, s.Store, execID)
+			chain, cerr := chainRecordsForDigest(ctx, s.Store, execID, projectID)
 			if cerr != nil {
 				return "", nil, fmt.Errorf("chain records for %s: %w", execID, cerr)
 			}

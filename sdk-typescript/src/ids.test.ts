@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ID_RANDOM_BYTES, newEventId, newExecutionId } from "./context.js";
 
-// Ids are unique across every project a server holds, so they carry 16
-// random bytes; a 12-character id clashes at about 16 million events.
+// Ids are unique within a project, so they carry 16 random bytes; a
+// 12-character id clashes at about 16 million events.
 describe("event and run ids", () => {
   it("are 32 random hex characters after their prefix", () => {
     expect(ID_RANDOM_BYTES).toBe(16);

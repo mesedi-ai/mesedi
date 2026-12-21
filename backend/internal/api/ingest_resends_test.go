@@ -56,10 +56,10 @@ func readAnswer(t *testing.T, rec *httptest.ResponseRecorder) ingestAnswer {
 	return a
 }
 
-// savedByType counts a run's saved events by type.
-func savedByType(t *testing.T, c *chainHarness, exec string) map[string]int {
+// savedByType counts a project's run's saved events by type.
+func savedByType(t *testing.T, c *chainHarness, project, exec string) map[string]int {
 	t.Helper()
-	saved, err := c.st.ListEventsForExecution(context.Background(), exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), exec, project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestAnUploadCannotWriteIntoAnotherProjectsRun(t *testing.T) {
 	if a.Accepted != 0 || a.Rejected != 1 || len(a.Refused) != 1 || a.Refused[0].Reason != reasonRunNotInProject {
 		t.Fatalf("another project's upload into this run: %+v", a)
 	}
-	if n := savedByType(t, c, c.exec); len(n) != 0 {
+	if n := savedByType(t, c, c.project, c.exec); len(n) != 0 {
 		t.Fatalf("another project wrote into this run: %v", n)
 	}
 
@@ -111,10 +111,10 @@ func TestAnUploadCannotWriteIntoAnotherProjectsRun(t *testing.T) {
 			t.Fatalf("refusal %+v does not give the one reason", r)
 		}
 	}
-	if n := savedByType(t, c, c.exec)["tool_call"]; n != 1 {
+	if n := savedByType(t, c, c.project, c.exec)["tool_call"]; n != 1 {
 		t.Fatalf("own run holds %d tool calls, want 1", n)
 	}
-	if n := savedByType(t, c, other); len(n) != 0 {
+	if n := savedByType(t, c, "proj_other", other); len(n) != 0 {
 		t.Fatalf("the upload wrote into another project's run: %v", n)
 	}
 }
@@ -138,7 +138,7 @@ func TestAResentUploadRepeatsNoFindingOrCount(t *testing.T) {
 	if a := readAnswer(t, postAs(t, c, c.project, body)); a.Accepted != 1 {
 		t.Fatalf("first send: %+v, want accepted 1 (the finding Mesedi wrote is not counted)", a)
 	}
-	first := savedByType(t, c, c.exec)
+	first := savedByType(t, c, c.project, c.exec)
 	if first["dlp_scan_result"] != 1 || first["tool_call"] != 1 {
 		t.Fatalf("first send saved %v, want one event and one finding", first)
 	}
@@ -162,7 +162,7 @@ func TestAResentUploadRepeatsNoFindingOrCount(t *testing.T) {
 	if a := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, e, e))); a.Accepted != 1 {
 		t.Fatalf("resend holding the event twice: %+v", a)
 	}
-	if again := savedByType(t, c, c.exec); fmt.Sprint(again) != fmt.Sprint(first) {
+	if again := savedByType(t, c, c.project, c.exec); fmt.Sprint(again) != fmt.Sprint(first) {
 		t.Fatalf("resends changed what is saved: %v, was %v", again, first)
 	}
 	if n := ts.increments.Load(); n != 1 {
@@ -182,7 +182,7 @@ func TestAResendOfAnEventWithoutATimeIsAnsweredAsSaved(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if n := savedByType(t, c, c.exec)["tool_call"]; n != 1 {
+	if n := savedByType(t, c, c.project, c.exec)["tool_call"]; n != 1 {
 		t.Fatalf("saved %d, want 1", n)
 	}
 }
@@ -199,13 +199,13 @@ func TestAnEventSentTwiceInOneUpload(t *testing.T) {
 	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "sent twice in this upload") {
 		t.Fatalf("got %d %s, want 409", rec.Code, rec.Body.String())
 	}
-	if n := savedByType(t, c, c.exec); len(n) != 0 {
+	if n := savedByType(t, c, c.project, c.exec); len(n) != 0 {
 		t.Fatalf("a refused upload saved %v", n)
 	}
 	if a := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, x, x, fresh))); a.Accepted != 2 {
 		t.Fatalf("identical copies: %+v, want 2", a)
 	}
-	if n := savedByType(t, c, c.exec)["tool_call"]; n != 2 {
+	if n := savedByType(t, c, c.project, c.exec)["tool_call"]; n != 2 {
 		t.Fatalf("saved %d, want 2", n)
 	}
 }
@@ -253,7 +253,7 @@ func TestTwoCopiesArrivingAtOnceAreSavedAndCountedOnce(t *testing.T) {
 			}
 		}
 	}
-	if got := savedByType(t, c, c.exec); got["tool_call"] != 20 || got["dlp_scan_result"] != 20 {
+	if got := savedByType(t, c, c.project, c.exec); got["tool_call"] != 20 || got["dlp_scan_result"] != 20 {
 		t.Fatalf("saved %v, want 20 events and 20 findings", got)
 	}
 	if n := ts.increments.Load(); n != 20 {
@@ -282,7 +282,7 @@ func TestAResendOfAnEventSavedBeforeFingerprintsRepeatsNoFinding(t *testing.T) {
 	if a := readAnswer(t, postAs(t, c, c.project, body)); a.Accepted != 1 {
 		t.Fatalf("resend: %+v", a)
 	}
-	if got := savedByType(t, c, c.exec); got["tool_call"] != 1 || got["dlp_scan_result"] != 1 {
+	if got := savedByType(t, c, c.project, c.exec); got["tool_call"] != 1 || got["dlp_scan_result"] != 1 {
 		t.Fatalf("saved %v, want one event and one finding", got)
 	}
 	if n := ts.increments.Load(); n != 0 {
@@ -294,9 +294,9 @@ func TestAResendOfAnEventSavedBeforeFingerprintsRepeatsNoFinding(t *testing.T) {
 // fingerprints as sent.
 type legacyStore struct{ store.Store }
 
-func (s *legacyStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+func (s *legacyStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
 	info.Sent = nil
-	return s.Store.SaveEventsSent(ctx, batch, info)
+	return s.Store.SaveEventsSent(ctx, projectID, batch, info)
 }
 
 // Findings get ids no client can guess, and a client cannot send an
@@ -313,7 +313,7 @@ func TestFindingsCannotBeGuessedOrImitated(t *testing.T) {
 	if a := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, imitation, real))); a.Accepted != 1 || a.Rejected != 1 {
 		t.Fatalf("upload: %+v, want the imitation refused and the real event saved", a)
 	}
-	if got := savedByType(t, c, c.exec); got["tool_call"] != 1 || got["dlp_scan_result"] != 1 {
+	if got := savedByType(t, c, c.project, c.exec); got["tool_call"] != 1 || got["dlp_scan_result"] != 1 {
 		t.Fatalf("saved %v, want the event and its own finding only", got)
 	}
 	// A client's own event whose payload names a parent event is still
@@ -322,7 +322,7 @@ func TestFindingsCannotBeGuessedOrImitated(t *testing.T) {
 	if a := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, own))); a.Accepted != 1 {
 		t.Fatalf("own event naming a parent: %+v", a)
 	}
-	if got := savedByType(t, c, c.exec); got["tool_call"] != 2 {
+	if got := savedByType(t, c, c.project, c.exec); got["tool_call"] != 2 {
 		t.Fatalf("saved %v, want the client's event naming a parent saved", got)
 	}
 }
@@ -359,7 +359,7 @@ type sealedRunStore struct {
 	raised atomic.Int64
 }
 
-func (s *sealedRunStore) CountEventsAfterDigest(_ context.Context, ids []string) (map[string]int, error) {
+func (s *sealedRunStore) CountEventsAfterDigest(_ context.Context, _ string, ids []string) (map[string]int, error) {
 	out := make(map[string]int, len(ids))
 	for _, id := range ids {
 		out[id] = 1
@@ -419,10 +419,13 @@ func TestEventsWithoutAnIDAreRefusedOneByOne(t *testing.T) {
 	}
 }
 
-// An id another project already uses refuses that event alone, with no
-// page; the rest of the upload is saved. The same holds when the other
-// project takes the id between the check and the save.
-func TestAnIDUsedByAnotherProjectRefusesOnlyThatEvent(t *testing.T) {
+// Event ids are unique within a project (migration 073): an id another
+// project already uses is a new event of this project, saved with the
+// rest of its upload, with no refusal and no page, and neither project's
+// event changes or is seen by the other. Within the second project the
+// usual resend rules still hold: the same event again is answered as
+// saved, and different content under the id is refused.
+func TestTheSameEventIDInTwoProjectsIsSavedInEach(t *testing.T) {
 	c := newChainHarness(t)
 	ctx := context.Background()
 	if err := c.st.CreateProject(ctx, &store.Project{ProjectID: "proj_b", Name: "b", Tier: "hobby", CreatedAt: time.Now().UTC()}); err != nil {
@@ -440,40 +443,51 @@ func TestAnIDUsedByAnotherProjectRefusesOnlyThatEvent(t *testing.T) {
 	}))
 	t.Cleanup(hook.Close)
 	SetAlertWebhookURL(hook.URL)
-	SetChangedEventPageInterval(0)
+	SetChangedEventPageInterval(time.Hour)
 	t.Cleanup(func() { SetAlertWebhookURL(""); SetChangedEventPageInterval(changedEventPageDefault) })
 
 	a := toolEvent(c.exec+"_shared", c.exec, 1, `{"tool_name":"a"}`)
-	readAnswer(t, postAs(t, c, c.project, encodeUpload(t, a)))
-	for _, blind := range []bool{false, true} {
-		if blind {
-			// The other project's check misses the id, as when it is
-			// taken between the check and the save.
-			c.h.Store = &blindStore{Store: c.st}
-		}
-		clash := toolEvent(c.exec+"_shared", runB, 1, `{"tool_name":"b"}`)
-		own := toolEvent(fmt.Sprintf("%s_b_own_%v", c.exec, blind), runB, 2, `{"tool_name":"b"}`)
-		got := readAnswer(t, postAs(t, c, "proj_b", encodeUpload(t, own, clash)))
-		if got.Accepted != 1 || len(got.Refused) != 1 || got.Refused[0].Reason != reasonIDUsedElsewhere {
-			t.Fatalf("blind %v: %+v, want the clash refused alone", blind, got)
+	if got := readAnswer(t, postAs(t, c, c.project, encodeUpload(t, a))); got.Accepted != 1 {
+		t.Fatalf("project A: %+v", got)
+	}
+	same := toolEvent(c.exec+"_shared", runB, 1, `{"tool_name":"b"}`)
+	own := toolEvent(c.exec+"_b_own", runB, 2, `{"tool_name":"b"}`)
+	if got := readAnswer(t, postAs(t, c, "proj_b", encodeUpload(t, own, same))); got.Accepted != 2 || got.Rejected != 0 || len(got.Refused) != 0 {
+		t.Fatalf("project B under A's event id: %+v, want both saved", got)
+	}
+	if n := savedByType(t, c, "proj_b", runB)["tool_call"]; n != 2 {
+		t.Fatalf("project B saved %d events, want 2", n)
+	}
+	mine, err := c.st.ListEventsForExecution(ctx, c.exec, c.project)
+	if err != nil || len(mine) != 1 || string(mine[0].Payload) != `{"tool_name":"a"}` {
+		t.Fatalf("project A's events after B's upload: %v %v", mine, err)
+	}
+	theirs, err := c.st.ListEventsForExecution(ctx, runB, "proj_b")
+	if err != nil || len(theirs) != 2 {
+		t.Fatalf("project B's events: %v %v", theirs, err)
+	}
+	for _, e := range theirs {
+		if string(e.Payload) == `{"tool_name":"a"}` {
+			t.Fatalf("project B sees project A's event: %+v", e)
 		}
 	}
-	if n := savedByType(t, c, runB)["tool_call"]; n != 2 {
-		t.Fatalf("project B saved %d events, want its 2 own", n)
+	// The same event again in project B is answered as saved.
+	if got := readAnswer(t, postAs(t, c, "proj_b", encodeUpload(t, same))); got.Accepted != 1 || got.Rejected != 0 {
+		t.Fatalf("project B's identical resend: %+v", got)
 	}
 	select {
 	case alert := <-alerts:
-		t.Fatalf("a clash with another project paged: %s", alert)
+		t.Fatalf("an id another project uses paged: %s", alert)
 	case <-time.After(300 * time.Millisecond):
 	}
-}
-
-// blindStore misses every id used elsewhere, so the store's own check is
-// the one that finds the clash.
-type blindStore struct{ store.Store }
-
-func (s *blindStore) EventIDsUsedElsewhere(context.Context, string, []string) (map[string]bool, error) {
-	return map[string]bool{}, nil
+	// Different content under the id in project B is refused.
+	changed := toolEvent(c.exec+"_shared", runB, 1, `{"tool_name":"z"}`)
+	if rec := postAs(t, c, "proj_b", encodeUpload(t, changed)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already saved with different content") {
+		t.Fatalf("project B's changed resend: got %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if mine, err := c.st.ListEventsForExecution(ctx, c.exec, c.project); err != nil || len(mine) != 1 || string(mine[0].Payload) != `{"tool_name":"a"}` {
+		t.Fatalf("project A's event after B's changed resend: %v %v", mine, err)
+	}
 }
 
 // A resend is answered as saved before validation too: an event saved

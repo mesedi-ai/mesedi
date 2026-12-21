@@ -69,7 +69,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// code path (Store.PauseExecution / Store.ResumeExecution),
 	// distinct from the normal terminal write through
 	// UpdateExecution. We need the prior status to decide which.
-	currentExec, err := h.Store.GetExecution(r.Context(), executionID)
+	currentExec, err := h.Store.GetExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "execution not found: "+executionID)
@@ -270,7 +270,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 
 		// ── Drift v1, model-mix signal ─────────────────────────────
 		// Catches: this execution used a model the project hasn't seen.
-		currentModels, mErr := h.Store.ListModelsForExecution(r.Context(), executionID)
+		currentModels, mErr := h.Store.ListModelsForExecution(r.Context(), executionID, authProjectID)
 		if mErr != nil {
 			h.Logger.Warn("drift: list models for execution failed (skipping model-drift)",
 				"execution_id", executionID,
@@ -354,7 +354,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// the per-project detector_thresholds primitive (loops-thresholds
 	// wave, closes loops.G2).
 	if isTerminalStatus(patch.Status) {
-		count, err := h.Store.CountEventsForExecution(r.Context(), executionID)
+		count, err := h.Store.CountEventsForExecution(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("count events for step-count check failed",
 				"execution_id", executionID,
@@ -382,7 +382,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// input_tokens vs configured model window; token_waste fires on
 	// repeating user_prompt prefixes.
 	if isTerminalStatus(patch.Status) {
-		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID)
+		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list llm_call payloads for detection failed",
 				"execution_id", executionID,
@@ -429,7 +429,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// so simpler patterns (exact-call repeat, time-budget breach)
 	// claim first; this detector picks up only the residue.
 	if isTerminalStatus(patch.Status) {
-		checkpoints, err := h.Store.ListCheckpointPayloads(r.Context(), executionID)
+		checkpoints, err := h.Store.ListCheckpointPayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list checkpoint payloads for detection failed",
 				"execution_id", executionID,
@@ -468,7 +468,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// that BOTH had a failed tool AND was a runaway loop classifies
 	// as the loop (loops are higher-priority, they waste more).
 	if isTerminalStatus(patch.Status) {
-		toolName, exceptionType, err := h.Store.FindFirstFailedTool(r.Context(), executionID)
+		toolName, exceptionType, err := h.Store.FindFirstFailedTool(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("find failed tool for detection failed",
 				"execution_id", executionID,
@@ -516,7 +516,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// the throttling group (which actionably points at the underlying
 	// cause; the tool failure was just the symptom).
 	if isTerminalStatus(patch.Status) {
-		throttleSig, err := h.Store.FindFirstThrottlingSignal(r.Context(), executionID)
+		throttleSig, err := h.Store.FindFirstThrottlingSignal(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("find throttling signal for detection failed",
 				"execution_id", executionID,
@@ -542,7 +542,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// data_leakage; both fire same-priority and the dashboard
 	// renders both red.
 	if isTerminalStatus(patch.Status) {
-		toolPayloads, err := h.Store.ListAllToolCallPayloads(r.Context(), executionID)
+		toolPayloads, err := h.Store.ListAllToolCallPayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list tool_call payloads for sandbox-escape failed",
 				"execution_id", executionID,
@@ -596,14 +596,14 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// in the project; the counting happens server-side in one query
 	// so no store call sits inside a loop over destinations.
 	if isTerminalStatus(patch.Status) {
-		egressDests, err := h.Store.ListEgressDestinations(r.Context(), executionID)
+		egressDests, err := h.Store.ListEgressDestinations(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list egress destinations for detection failed",
 				"execution_id", executionID,
 				"error", err.Error(),
 			)
 		} else if len(egressDests) > 0 {
-			declaredMode, mErr := h.Store.GetEnvironmentDeclarationMode(r.Context(), executionID)
+			declaredMode, mErr := h.Store.GetEnvironmentDeclarationMode(r.Context(), executionID, authProjectID)
 			if mErr != nil {
 				h.Logger.Warn("get environment declaration for detection failed",
 					"execution_id", executionID,
@@ -668,7 +668,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		// EffectiveAllowedSeverities() handles defensive fallback to
 		// the historical default ["critical", "high"] on bad config.
 		allowedSeverities := detectorThresholds.DataLeakage.EffectiveAllowedSeverities()
-		dlpSig, err := h.Store.FindFirstDLPSignalForSeverities(r.Context(), executionID, allowedSeverities)
+		dlpSig, err := h.Store.FindFirstDLPSignalForSeverities(r.Context(), executionID, authProjectID, allowedSeverities)
 		if err != nil {
 			h.Logger.Warn("find dlp signal for detection failed",
 				"execution_id", executionID,
@@ -694,7 +694,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// tool-failures, the agent ran to completion but produced output
 	// that a downstream quality check failed.
 	if isTerminalStatus(patch.Status) {
-		validatorName, severityHint, category, err := h.Store.FindFirstFailedValidator(r.Context(), executionID)
+		validatorName, severityHint, category, err := h.Store.FindFirstFailedValidator(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("find failed validator for detection failed",
 				"execution_id", executionID,
@@ -759,7 +759,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	//     eval_score represents an EXTERNAL evaluator's verdict.
 	//     Both fire on quality issues but at different rigor levels.
 	if isTerminalStatus(patch.Status) {
-		evalPayloads, err := h.Store.ListEvalScorePayloads(r.Context(), executionID)
+		evalPayloads, err := h.Store.ListEvalScorePayloads(r.Context(), executionID, authProjectID)
 		if err != nil {
 			h.Logger.Warn("list eval_score payloads for grounding detection failed",
 				"execution_id", executionID,
@@ -881,7 +881,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			finalExec, gErr := h.Store.GetExecution(ctx, executionID)
+			finalExec, gErr := h.Store.GetExecution(ctx, executionID, authProjectID)
 			if gErr != nil {
 				h.Logger.Warn("otel: load execution for emission failed",
 					"execution_id", executionID,
@@ -889,7 +889,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 				)
 				return
 			}
-			evts, eErr := h.Store.ListEventsForExecution(ctx, executionID)
+			evts, eErr := h.Store.ListEventsForExecution(ctx, executionID, authProjectID)
 			if eErr != nil {
 				h.Logger.Warn("otel: load events for emission failed",
 					"execution_id", executionID,

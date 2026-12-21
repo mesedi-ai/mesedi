@@ -318,6 +318,11 @@ func main() {
 			logger.Info("upload speed floor set", "kb_per_sec", kb)
 		}
 	}
+	// Limits that keep one project's uploads from taking the server's
+	// memory (upload_limits_settings.go).
+	applyUploadMemoryLimits(logger)
+	// Whether API keys may weaken monitoring by default (api_key_policy.go).
+	applyAPIKeysMayWeakenDefault(logger)
 	// How often an upload holding a changed event may page, per project
 	// (changed_event_pages.go). Unset: once an hour; 0: every time.
 	if raw := strings.TrimSpace(os.Getenv(api.ChangedEventPageEnv())); raw != "" {
@@ -591,6 +596,8 @@ func main() {
 	mux.Handle("GET /api-keys", privateHandler)
 	mux.Handle("POST /api-keys", privateHandler)
 	mux.Handle("DELETE /api-keys/{id}", privateHandler)
+	mux.Handle("GET /me/api-key-policy", privateHandler)
+	mux.Handle("PUT /me/api-key-policy", privateHandler)
 	// Audit logs v1 (auth-required; admin-role guard inside handler).
 	mux.Handle("GET /audit-log", privateHandler)
 	// Sub-slice 21b, SSE remote-halt channel (auth-required).

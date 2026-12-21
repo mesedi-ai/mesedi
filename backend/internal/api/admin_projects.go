@@ -178,7 +178,7 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 	}
 	exportedExecutions := make([]*ExportedExecution, 0, len(executions))
 	for _, e := range executions {
-		evts, err := h.Store.ListEventsForExecution(ctx, e.ExecutionID)
+		evts, err := h.Store.ListEventsForExecution(ctx, e.ExecutionID, projectID)
 		if err != nil {
 			// Log but keep going, a missing events list shouldn't
 			// fail the whole export.

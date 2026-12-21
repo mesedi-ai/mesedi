@@ -166,6 +166,9 @@ func (h *Handlers) HandleListToolContractPins(w http.ResponseWriter, r *http.Req
 // HandleSetToolContractPin upserts the approved contract hash for
 // (tool, kind).
 func (h *Handlers) HandleSetToolContractPin(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "write") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
@@ -202,6 +205,14 @@ func (h *Handlers) HandleSetToolContractPin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	pinnedHash := strings.ToLower(body.PinnedHash)
+	// A new pin only adds a check. Replacing a pin with a different hash
+	// approves a changed tool, so it weakens monitoring; a store error
+	// counts as replacing, so the check fails closed.
+	existing, perr := h.Store.GetToolContractPins(r.Context(), authProjectID, toolName)
+	if old, pinned := existing[kind]; (perr != nil || (pinned && old != pinnedHash)) &&
+		!h.requireMayWeaken(w, r, "Replacing a tool contract pin") {
+		return
+	}
 	if err := h.Store.UpsertToolContractPin(
 		r.Context(), authProjectID, toolName, kind, pinnedHash,
 	); err != nil {
@@ -223,6 +234,12 @@ func (h *Handlers) HandleSetToolContractPin(w http.ResponseWriter, r *http.Reque
 // HandleDeleteToolContractPin removes a pin, reverting that (tool,
 // kind) to history-based drift detection.
 func (h *Handlers) HandleDeleteToolContractPin(w http.ResponseWriter, r *http.Request) {
+	if !h.requireRole(w, r, "write") {
+		return
+	}
+	if !h.requireMayWeaken(w, r, "Deleting a tool contract pin") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")

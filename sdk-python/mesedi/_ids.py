@@ -1,11 +1,11 @@
 """Event and run ids.
 
-Ids must be unique across every project a Mesedi server holds, so they
-are 32 random hex characters (16 bytes from the operating system's
-secure source): a chance clash, or a guessed id, is practically
-impossible at any scale. Until 0.14.2 they were 12 characters (48 bits),
-where a clash becomes likely at about 16 million events across all
-customers (owner decision, 18 December 2026).
+Ids must be unique within a project (a Mesedi server keeps each
+project's ids apart since 20 December 2026), so they are 32 random hex
+characters (16 bytes from the operating system's secure source): a
+chance clash, or a guessed id, is practically impossible at any scale.
+Until 0.14.2 they were 12 characters (48 bits), where a clash becomes
+likely at about 16 million events (owner decision, 18 December 2026).
 """
 
 from __future__ import annotations

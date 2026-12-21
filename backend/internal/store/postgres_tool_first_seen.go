@@ -72,7 +72,7 @@ func (s *PostgresStore) EarliestToolContract(
 		err := s.db.QueryRowContext(ctx, `
 			SELECT ev.execution_id, `+col+`
 			FROM tool_events ev
-			JOIN executions ex ON ex.execution_id = ev.execution_id
+			JOIN executions ex ON ex.project_id = ev.project_id AND ex.execution_id = ev.execution_id
 			WHERE ex.project_id = $1
 			  AND (readable_jsonb(ev.payload)->>'tool_name') = $2`+where+`
 			ORDER BY ev.timestamp ASC, ev.sequence ASC
@@ -98,18 +98,18 @@ func (s *PostgresStore) EarliestToolContract(
 // LatestToolContractInExecution: see the interface doc.
 func (s *PostgresStore) LatestToolContractInExecution(
 	ctx context.Context,
-	executionID, toolName string,
+	executionID, projectID, toolName string,
 ) (ToolContract, error) {
 	out := ToolContract{DescriptionExecutionID: executionID, SchemaExecutionID: executionID}
 	last := func(field string, value *string) error {
 		err := s.db.QueryRowContext(ctx, `
 			SELECT (readable_jsonb(payload)->>'`+field+`')
 			FROM tool_events
-			WHERE execution_id = $1
+			WHERE execution_id = $1 AND project_id = $3
 			  AND (readable_jsonb(payload)->>'tool_name') = $2
 			  AND COALESCE(readable_jsonb(payload)->>'`+field+`', '') <> ''
 			ORDER BY sequence DESC
-			LIMIT 1`, executionID, toolName).Scan(value)
+			LIMIT 1`, executionID, toolName, projectID).Scan(value)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

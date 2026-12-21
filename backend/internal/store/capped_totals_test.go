@@ -63,11 +63,7 @@ func TestSpendReadsAnyNumberInEventContent(t *testing.T) {
 	for _, c := range cascadeTargets(t) {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
-			_, run, now := refusalFixture(t, c.st)
-			proj := ""
-			if e, err := c.st.GetExecution(ctx, run); err == nil {
-				proj = e.ProjectID
-			}
+			proj, run, now := refusalFixture(t, c.st)
 			var batch []events.Event
 			for i, p := range []string{
 				`{"model":"m","input_tokens":1e400,"output_tokens":"lots","estimated_cost_usd":1.7976931348623157e308}`,
@@ -78,7 +74,7 @@ func TestSpendReadsAnyNumberInEventContent(t *testing.T) {
 				batch = append(batch, events.Event{EventID: run + "-llm" + string(rune('a'+i)), ExecutionID: run, EventType: events.EventTypeLLMCall,
 					Sequence: i, Timestamp: now, Payload: json.RawMessage(p)})
 			}
-			if _, err := c.st.SaveEventsSent(ctx, batch, SentInfo{Sent: map[string]string{}}); err != nil {
+			if _, err := c.st.SaveEventsSent(ctx, proj, batch, SentInfo{Sent: map[string]string{}}); err != nil {
 				t.Fatal(err)
 			}
 			calls, err := c.st.ListLLMCallCostsInRange(ctx, proj, now.Add(-time.Hour), now.Add(time.Hour))
@@ -121,7 +117,7 @@ func TestACostSavedAsInfinityIsReadAsTheLargestValue(t *testing.T) {
 		}
 		check := func(step string) {
 			t.Helper()
-			got, err := c.st.GetExecution(ctx, run)
+			got, err := c.st.GetExecution(ctx, run, proj)
 			if err != nil || got.EstimatedCostUSD != math.MaxFloat64 {
 				t.Fatalf("%s %s: one run reads %v %v", c.name, step, got.EstimatedCostUSD, err)
 			}
@@ -144,7 +140,7 @@ func TestACostSavedAsInfinityIsReadAsTheLargestValue(t *testing.T) {
 		if _, err := c.db.Exec(c.q(`UPDATE executions SET estimated_cost_usd = 1 WHERE execution_id = ?`), run); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.st.SetExecutionCost(ctx, run, math.Inf(1)); err != nil {
+		if err := c.st.SetExecutionCost(ctx, run, proj, math.Inf(1)); err != nil {
 			t.Fatal(err)
 		}
 		var raw float64
@@ -171,7 +167,7 @@ func TestACostThatIsNotANumberAddsNothingToATotal(t *testing.T) {
 	if total, _, err := pg.SumExecutionCostByProjectSince(ctx, proj, now.Add(-time.Hour)); err != nil || total != 2 {
 		t.Fatalf("total %v %v, want 2", total, err)
 	}
-	if got, err := pg.GetExecution(ctx, run); err != nil || got.EstimatedCostUSD != 0 {
+	if got, err := pg.GetExecution(ctx, run, proj); err != nil || got.EstimatedCostUSD != 0 {
 		t.Fatalf("the run alone reads %v %v, want 0", got.EstimatedCostUSD, err)
 	}
 }

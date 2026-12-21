@@ -108,13 +108,17 @@ BACKEND_READY_TIMEOUT_SECS = 10.0
 
 @dataclass
 class Backend:
-    """Live backend handle the tests use. base_url + api_key are
-    everything an SDK or HTTP client needs; project_id is exposed so
-    tests can scope direct DB inspections if they need to."""
+    """Live backend handle the tests use. api_key is the project's
+    admin key from signup, for the tests' own reads and settings
+    changes; send_key is the send-only key signup returns for the
+    agent, which the SDK is configured with, as a customer's agent
+    would be. project_id is exposed so tests can scope direct DB
+    inspections if they need to."""
 
     base_url: str
     api_key: str
     project_id: str
+    send_key: str = ""
 
 
 def _build_binary() -> Path:
@@ -159,12 +163,14 @@ def _wait_for_health(base_url: str, deadline: float) -> None:
     )
 
 
-def _signup_test_project(base_url: str) -> tuple[str, str]:
-    """Create a project + mint an API key via /signup.
+def _signup_test_project(base_url: str) -> tuple[str, str, str]:
+    """Create a project + mint its two keys via /signup.
 
-    Returns (project_id, api_key). The key is the raw mesedi_sk_...
-    bearer the SDK will use; the backend hashes + stores it during
-    signup and we never see the hash here.
+    Returns (project_id, admin_key, send_key). api_key in the signup
+    response is the send-only key for the agent, which the SDK uses;
+    admin_api_key is the admin key the tests read and change settings
+    with. The backend hashes + stores both during signup and we never
+    see the hashes here.
     """
     email = f"inttest+{int(time.time())}@example.com"
     resp = requests.post(
@@ -179,9 +185,9 @@ def _signup_test_project(base_url: str) -> tuple[str, str]:
             f"signup failed: status={resp.status_code} body={resp.text}"
         )
     body = resp.json()
-    if not body.get("ok") or not body.get("api_key"):
-        raise RuntimeError(f"signup returned no api_key: {body}")
-    return body["project_id"], body["api_key"]
+    if not body.get("ok") or not body.get("api_key") or not body.get("admin_api_key"):
+        raise RuntimeError(f"signup returned no api_key or admin_api_key: {body}")
+    return body["project_id"], body["admin_api_key"], body["api_key"]
 
 
 @pytest.fixture(scope="session")
@@ -225,6 +231,12 @@ def backend() -> Iterator[Backend]:
             # The switch exists for this suite (signup.go); never set in
             # production.
             "MESEDI_DISABLE_SIGNUP_RATE_LIMIT": "1",
+            # The tests change settings with the admin key, some of
+            # them in the direction that weakens monitoring (resetting
+            # a detector setting, deleting a tool pin, switching the
+            # size limit off), which an API key may only do when the
+            # server or project allows it (weakening_changes.go).
+            "MESEDI_API_KEYS_MAY_WEAKEN": "1",
             # Signup is open by default; no MESEDI_SIGNIN_SECRET set
             # means /signin server-to-server endpoints are disabled
             # (we don't need them).
@@ -248,8 +260,10 @@ def backend() -> Iterator[Backend]:
     try:
         deadline = time.monotonic() + BACKEND_READY_TIMEOUT_SECS
         _wait_for_health(base_url, deadline)
-        project_id, api_key = _signup_test_project(base_url)
-        yield Backend(base_url=base_url, api_key=api_key, project_id=project_id)
+        project_id, api_key, send_key = _signup_test_project(base_url)
+        yield Backend(
+            base_url=base_url, api_key=api_key, project_id=project_id, send_key=send_key
+        )
     finally:
         proc.terminate()
         try:
@@ -280,7 +294,7 @@ def configured_sdk(backend: Backend):
     """
     import mesedi
 
-    mesedi.configure(api_key=backend.api_key, base_url=backend.base_url)
+    mesedi.configure(api_key=backend.send_key, base_url=backend.base_url)
     mesedi.instrument_anthropic()
     return mesedi
 
@@ -306,20 +320,21 @@ def fresh_project(backend: Backend, configured_sdk):
     """
     import mesedi
 
-    saved_api_key = backend.api_key
-    new_project_id, new_api_key = _signup_test_project(backend.base_url)
+    saved_send_key = backend.send_key
+    new_project_id, new_api_key, new_send_key = _signup_test_project(backend.base_url)
     fresh = Backend(
         base_url=backend.base_url,
         api_key=new_api_key,
         project_id=new_project_id,
+        send_key=new_send_key,
     )
-    mesedi.configure(api_key=new_api_key, base_url=backend.base_url)
+    mesedi.configure(api_key=new_send_key, base_url=backend.base_url)
     try:
         yield fresh, configured_sdk
     finally:
         # Restore the session project so subsequent tests using the
         # session-scoped fixtures see the original key.
-        mesedi.configure(api_key=saved_api_key, base_url=backend.base_url)
+        mesedi.configure(api_key=saved_send_key, base_url=backend.base_url)
 
 
 def await_failure_group(

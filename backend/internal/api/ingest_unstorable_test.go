@@ -27,9 +27,9 @@ type countingSaveStore struct {
 	saves atomic.Int64
 }
 
-func (s *countingSaveStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+func (s *countingSaveStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
 	s.saves.Add(1)
-	return s.Store.SaveEventsSent(ctx, batch, info)
+	return s.Store.SaveEventsSent(ctx, projectID, batch, info)
 }
 
 // Many events whose content Postgres cannot keep are repaired and saved,
@@ -66,7 +66,7 @@ type refusingStore struct {
 	saves  int
 }
 
-func (s *refusingStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+func (s *refusingStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
 	s.saves++
 	s.cancel()
 	return nil, &store.EventRefusedError{EventID: batch[0].EventID, Kind: store.RefusedRunGone}
@@ -228,9 +228,9 @@ func (s *deadlineStore) IncrementPatternMatchCount(ctx context.Context, projectI
 	return s.Store.IncrementPatternMatchCount(ctx, projectID, patternID, delta)
 }
 
-func (s *deadlineStore) CountEventsAfterDigest(ctx context.Context, ids []string) (map[string]int, error) {
+func (s *deadlineStore) CountEventsAfterDigest(ctx context.Context, projectID string, ids []string) (map[string]int, error) {
 	_, s.alarmLimited = ctx.Deadline()
-	return s.Store.CountEventsAfterDigest(ctx, ids)
+	return s.Store.CountEventsAfterDigest(ctx, projectID, ids)
 }
 
 // The counts and alarms that go ahead after a save, whoever has left,

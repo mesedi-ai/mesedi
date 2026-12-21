@@ -259,7 +259,7 @@ func (s *SQLiteStore) GetProjectStorageStats(ctx context.Context) ([]*ProjectSto
 			COALESCE((
 				SELECT COUNT(*)
 				FROM events ev
-				JOIN executions e ON ev.execution_id = e.execution_id
+				JOIN executions e ON ev.project_id = e.project_id AND ev.execution_id = e.execution_id
 				WHERE e.project_id = p.project_id
 			), 0) AS events,
 			COALESCE((
@@ -279,7 +279,7 @@ func (s *SQLiteStore) GetProjectStorageStats(ctx context.Context) ([]*ProjectSto
 			COALESCE((
 				SELECT SUM(LENGTH(ev.payload))
 				FROM events ev
-				JOIN executions e ON ev.execution_id = e.execution_id
+				JOIN executions e ON ev.project_id = e.project_id AND ev.execution_id = e.execution_id
 				WHERE e.project_id = p.project_id
 			), 0) AS estimated_bytes
 		FROM projects p
@@ -775,11 +775,10 @@ var sqliteProjectCascadeStatements = []string{
 	`DELETE FROM project_webhooks WHERE project_id = ?`,
 	`DELETE FROM project_class_severities WHERE project_id = ?`,
 	`DELETE FROM abuse_signals WHERE project_id = ?`,
-	// events has no project_id column; it is reached through its
-	// execution. Until 2026-11-16 this read "WHERE project_id" and
-	// failed on both databases, so no account could be closed
-	// (the outside review of 2026-11-15).
-	`DELETE FROM events WHERE execution_id IN (SELECT execution_id FROM executions WHERE project_id = ?)`,
+	// Events carry their project (migration 073). Until then they
+	// were reached through their run's id, which another project may
+	// also use.
+	`DELETE FROM events WHERE project_id = ?`,
 	// Customer configuration and logs with no foreign key to
 	// projects, so nothing removed them on close. Robert's decision,
 	// 2026-11-16: only the audit log outlives a closed account

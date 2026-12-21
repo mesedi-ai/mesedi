@@ -1,7 +1,9 @@
 // Self-serve signup handler (POST /signup, public, IP-rate-limited).
 //
 // The v0.1 signup model creates a project per signing-up email and
-// returns a single fresh API key for that project. There is no users
+// returns two fresh API keys for that project: a send-only key for the
+// agent (api_key, the field every SDK quickstart reads) and an admin
+// key for the person (admin_api_key). There is no users
 // table at this layer: the email lives on projects.owner_email and is
 // the only identifier needed for the Cloud Hobby tier. Real user
 // accounts with passwords + email verification land when multi-user
@@ -14,9 +16,9 @@
 // abuse defense (Cloudflare Turnstile / hCaptcha + email verification +
 // disposable-domain blocking) layers on later before any Show HN moment.
 //
-// Returned API key is shown ONCE in the response body. The frontend
-// stashes it in localStorage and renders a one-time "save this key"
-// screen before redirecting to /app.
+// Both keys are shown ONCE in the response body. The frontend stashes
+// the admin key in localStorage and renders a one-time "save these
+// keys" screen before redirecting to /app.
 package api
 
 import (
@@ -43,18 +45,35 @@ type SignupRequest struct {
 }
 
 // SignupResponse is the wire shape returned on a successful signup.
-// The api_key field is the ONLY moment the raw key is ever surfaced;
-// the caller must store it immediately. ProjectName is echoed back so
-// the welcome screen can confirm what was created without a follow-up
+// This is the ONLY moment the raw keys are ever surfaced; the caller
+// must store them immediately. ProjectName is echoed back so the
+// welcome screen can confirm what was created without a follow-up
 // GET /project round-trip.
+//
+// api_key keeps its name and its place, because every SDK quickstart
+// and script reads it for the key the agent uses; since 20 December
+// 2026 it is a send-only key (role "ingest", key_roles.go), which can
+// send runs and events and nothing else. admin_api_key is the admin
+// key for the person: the dashboard, settings and other keys. A
+// reader written before then that only reads api_key keeps working
+// for sending; one that also read dashboards or changed settings with
+// it needs admin_api_key for those.
 type SignupResponse struct {
-	OK          bool   `json:"ok"`
-	ProjectID   string `json:"project_id"`
-	ProjectName string `json:"project_name"`
-	APIKey      string `json:"api_key"`
-	KeyPrefix   string `json:"key_prefix"`
-	Warning     string `json:"warning"`
+	OK             bool   `json:"ok"`
+	ProjectID      string `json:"project_id"`
+	ProjectName    string `json:"project_name"`
+	APIKey         string `json:"api_key"`
+	KeyPrefix      string `json:"key_prefix"`
+	APIKeyRole     string `json:"api_key_role"`
+	AdminAPIKey    string `json:"admin_api_key"`
+	AdminKeyPrefix string `json:"admin_key_prefix"`
+	Warning        string `json:"warning"`
 }
+
+// signupKeysWarning is the one-time notice returned with both keys.
+const signupKeysWarning = "Store both keys now. They will never be shown again. " +
+	"Give your agent api_key: it is send only, so it can send runs and events and nothing else. " +
+	"Keep admin_api_key for yourself, for the dashboard, settings and other keys; never give it to an agent."
 
 // emailRegex is the conservative RFC-5322-subset used for v0.1 validation.
 // It does not catch every invalid edge case (no email regex does) but it
@@ -261,41 +280,29 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 			"project_id", projectID, "error", err.Error())
 	}
 
-	// 4. Mint the first API key for this project.
-	rawKey, hash, prefix, err := MintAPIKey()
+	// 4. Mint the project's first two API keys: a send-only key for the
+	//    agent and an admin key for the person. Both are tagged with
+	//    the signup email as user_id so the auth chain knows which org
+	//    member they authenticate as (RBAC), the convention
+	//    bootstrapOrgForProject's admin row and the invite-accept flow
+	//    share, and with Source "signup": long-lived (no expires_at)
+	//    and customer-visible in /admin/api-keys, distinct from the
+	//    session-grade keys minted later by SSO login or magic-link
+	//    verify. Each has its role set explicitly, so neither depends on
+	//    the member row (rbac.go).
+	sendKey, err := h.mintSignupKey(r, projectID, email, "Signup key (send only)", apiKeyRoleIngest)
 	if err != nil {
-		h.Logger.Error("signup: mint key failed", "error", err.Error(), "project_id", projectID)
-		writeError(w, http.StatusInternalServerError, "failed to mint API key: "+err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	keyID := fmt.Sprintf("key-%s-%d", prefix[len("mesedi_sk_"):], now.UnixNano())
-	keyRecord := &store.APIKey{
-		KeyID:     keyID,
-		ProjectID: projectID,
-		KeyHash:   hash,
-		KeyPrefix: prefix,
-		Name:      "Signup key",
-		// Tag the key with the signup email as user_id so the auth
-		// chain knows which org member this key authenticates as
-		// (RBAC). Future-compat: when session auth lands, the
-		// signup user_id will be the session's user_id, but email-as-
-		// user-id is the convention until then -- matches the
-		// invite-accept flow and bootstrapOrgForProject's admin row.
-		UserID: email,
-		// Source tags this key as the first one minted at signup. It
-		// is long-lived (no expires_at) and customer-visible in
-		// /admin/api-keys, distinct from session-grade keys minted
-		// later by SSO login or magic-link verify.
-		Source: store.APIKeySourceSignup,
-	}
-	if err := h.Store.CreateAPIKey(r.Context(), keyRecord); err != nil {
-		h.Logger.Error("signup: persist key failed", "error", err.Error(), "project_id", projectID)
-		// Project was created but key was not. Leave the orphan project
-		// in place; the user can retry signup with a different email or
-		// contact support. The alternative (rolling back the project)
-		// requires a Store-level transaction surface that does not
-		// exist yet at v0.1.
-		writeError(w, http.StatusInternalServerError, "failed to persist API key: "+err.Error())
+	adminKey, err := h.mintSignupKey(r, projectID, email, "Signup admin key", apiKeyRoleAdmin)
+	if err != nil {
+		// Project and the send-only key were created but the admin key
+		// was not. Leave both in place, as a failed single key was left
+		// before; the user can retry signup with a different email or
+		// contact support. Rolling back needs a Store-level transaction
+		// surface that does not exist yet.
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
@@ -305,7 +312,8 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 
 	h.Logger.Info("signup ok",
 		"project_id", projectID,
-		"key_prefix", prefix,
+		"key_prefix", sendKey.prefix,
+		"admin_key_prefix", adminKey.prefix,
 		"email", cleanLogText(email),
 		"ip", ip,
 	)
@@ -364,7 +372,7 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("signup: mint verify token failed",
 			"error", tokenErr.Error(), "project_id", projectID)
 	}
-	h.sendWelcomeEmailWithVerify(email, projectName, prefix, verifyURL)
+	h.sendWelcomeEmailWithVerify(email, projectName, sendKey.prefix, verifyURL)
 	if len(nameSecretHits) > 0 {
 		h.recordAuditEventForProject(r.Context(), projectID, email, "secret_removed", "field", "project_name",
 			map[string]any{"field": "project_name", "rules": hitRuleIDs(nameSecretHits)})
@@ -377,13 +385,49 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, SignupResponse{
-		OK:          true,
-		ProjectID:   projectID,
-		ProjectName: projectName,
-		APIKey:      rawKey,
-		KeyPrefix:   prefix,
-		Warning:     "Store this api_key now. It will never be shown again.",
+		OK:             true,
+		ProjectID:      projectID,
+		ProjectName:    projectName,
+		APIKey:         sendKey.raw,
+		KeyPrefix:      sendKey.prefix,
+		APIKeyRole:     apiKeyRoleIngest,
+		AdminAPIKey:    adminKey.raw,
+		AdminKeyPrefix: adminKey.prefix,
+		Warning:        signupKeysWarning,
 	})
+}
+
+// signupKey is one key minted at signup: the raw value, shown once,
+// and its public prefix.
+type signupKey struct{ raw, prefix string }
+
+// mintSignupKey mints and stores one of the signup keys. The returned
+// error is the message for the caller; the cause is logged.
+func (h *Handlers) mintSignupKey(
+	r *http.Request, projectID, email, name, role string,
+) (signupKey, error) {
+	rawKey, hash, prefix, err := MintAPIKey()
+	if err != nil {
+		h.Logger.Error("signup: mint key failed", "error", err.Error(), "project_id", projectID, "role", role)
+		return signupKey{}, fmt.Errorf("failed to mint API key: %w", err)
+	}
+	keyRecord := &store.APIKey{
+		// Each key reads its own clock, so the two signup keys cannot
+		// share an id even if their random prefixes matched.
+		KeyID:     fmt.Sprintf("key-%s-%d", prefix[len("mesedi_sk_"):], time.Now().UTC().UnixNano()),
+		ProjectID: projectID,
+		KeyHash:   hash,
+		KeyPrefix: prefix,
+		Name:      name,
+		UserID:    email,
+		Source:    store.APIKeySourceSignup,
+		Role:      role,
+	}
+	if err := h.Store.CreateAPIKey(r.Context(), keyRecord); err != nil {
+		h.Logger.Error("signup: persist key failed", "error", err.Error(), "project_id", projectID, "role", role)
+		return signupKey{}, fmt.Errorf("failed to persist API key: %w", err)
+	}
+	return signupKey{raw: rawKey, prefix: prefix}, nil
 }
 
 // sendWelcomeEmail dispatches the welcome template on a background

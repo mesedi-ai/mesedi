@@ -83,7 +83,17 @@ func decompressMiddleware() Middleware {
 				next.ServeHTTP(w, r)
 				return
 			case EncodingZstd:
-				zr, err := zstd.NewReader(r.Body)
+				// The unpacker's own memory is held from the server's
+				// upload memory budget for the whole request, and the
+				// window a stream may declare is capped, so streams that
+				// declare a huge window and then wait cannot take memory
+				// the budget never sees (upload_memory_limits.go).
+				if !reserveUploadMemory(zstdDecoderReserve) {
+					writeUploadMemoryBusy(w)
+					return
+				}
+				defer releaseUploadMemory(zstdDecoderReserve)
+				zr, err := zstd.NewReader(r.Body, zstdDecoderOptions()...)
 				if err != nil {
 					if slow := floorReaderFrom(r.Context()); slow != nil && slow.tooSlow {
 						writeUploadTooSlow(w, slow.perSec)

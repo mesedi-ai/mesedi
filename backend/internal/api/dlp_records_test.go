@@ -41,9 +41,9 @@ func recordsFixture(t *testing.T) (*Handlers, *store.SQLiteStore, string) {
 
 func recordToken() string { return "gh" + "p_" + strings.Repeat("r", 36) }
 
-func runRecordAlert(t *testing.T, st *store.SQLiteStore, executionID string) *events.DLPScanResultPayload {
+func runRecordAlert(t *testing.T, st *store.SQLiteStore, projectID, executionID string) *events.DLPScanResultPayload {
 	t.Helper()
-	evts, err := st.ListEventsForExecution(context.Background(), executionID)
+	evts, err := st.ListEventsForExecution(context.Background(), executionID, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestARunsOwnRecordIsCleanedAndAlerts(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create returned %d: %s", rec.Code, rec.Body.String())
 	}
-	exec, err := st.GetExecution(context.Background(), "exec_rec")
+	exec, err := st.GetExecution(context.Background(), "exec_rec", projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestARunsOwnRecordIsCleanedAndAlerts(t *testing.T) {
 	if !strings.Contains(exec.InputSummary, "[REDACTED:github_personal_token]") {
 		t.Errorf("input summary %q lacks the mark", exec.InputSummary)
 	}
-	alert := runRecordAlert(t, st, "exec_rec")
+	alert := runRecordAlert(t, st, projectID, "exec_rec")
 	if alert == nil {
 		t.Fatal("no data_leakage scan result for the run record")
 	}
@@ -107,14 +107,14 @@ func TestARunsRecordIsCleanedOnUpdateToo(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH returned %d: %s", rec.Code, rec.Body.String())
 	}
-	exec, err := st.GetExecution(context.Background(), "exec_upd")
+	exec, err := st.GetExecution(context.Background(), "exec_upd", projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(exec.OutputSummary, tok) {
 		t.Fatalf("output summary stores the secret: %q", exec.OutputSummary)
 	}
-	if alert := runRecordAlert(t, st, "exec_upd"); alert == nil || strings.Join(alert.Fields, ",") != "output_summary" {
+	if alert := runRecordAlert(t, st, projectID, "exec_upd"); alert == nil || strings.Join(alert.Fields, ",") != "output_summary" {
 		t.Errorf("alert %+v; want one naming output_summary", alert)
 	}
 	h.DrainDispatches()

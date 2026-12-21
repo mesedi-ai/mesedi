@@ -27,13 +27,13 @@ type leaveAfterLateSaveStore struct {
 	raised int
 }
 
-func (s *leaveAfterLateSaveStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
-	got, err := s.Store.SaveEventsSent(context.WithoutCancel(ctx), batch, info)
+func (s *leaveAfterLateSaveStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+	got, err := s.Store.SaveEventsSent(context.WithoutCancel(ctx), projectID, batch, info)
 	s.cancel()
 	return got, err
 }
 
-func (s *leaveAfterLateSaveStore) CountEventsAfterDigest(ctx context.Context, ids []string) (map[string]int, error) {
+func (s *leaveAfterLateSaveStore) CountEventsAfterDigest(ctx context.Context, projectID string, ids []string) (map[string]int, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -136,7 +136,7 @@ type failingReadStore struct {
 	cancel context.CancelFunc
 }
 
-func (s *failingReadStore) GetExecution(ctx context.Context, id string) (*events.Execution, error) {
+func (s *failingReadStore) GetExecution(ctx context.Context, id, _ string) (*events.Execution, error) {
 	if s.cancel != nil {
 		s.cancel()
 		return nil, ctx.Err()

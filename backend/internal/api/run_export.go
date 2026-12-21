@@ -25,7 +25,7 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	executionID := r.PathValue("id")
-	exec, err := h.Store.GetExecution(r.Context(), executionID)
+	exec, err := h.Store.GetExecution(r.Context(), executionID, projectID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && exec.ProjectID != projectID) {
 		writeError(w, http.StatusNotFound, "execution not found")
 		return
@@ -36,13 +36,13 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all, err := h.Store.ListEventsForExecution(r.Context(), executionID)
+	all, err := h.Store.ListEventsForExecution(r.Context(), executionID, projectID)
 	if err != nil {
 		h.Logger.Error("run export: list events failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run's reports")
 		return
 	}
-	covered, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID)
+	covered, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID, projectID)
 	if err != nil {
 		h.Logger.Error("run export: list anchored events failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run's reports")
@@ -53,7 +53,7 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 	for _, e := range covered {
 		anchored[e.EventID] = true
 	}
-	rows, err := h.Store.ListReportChainRows(r.Context(), executionID)
+	rows, err := h.Store.ListReportChainRows(r.Context(), executionID, projectID)
 	if err != nil {
 		h.Logger.Error("run export: list chain failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run's chain")
@@ -101,7 +101,7 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 			PayloadSHA256: row.PayloadSHA256, KeyID: row.KeyID, Signature: row.Signature,
 		})
 	}
-	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID); err == nil {
+	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID, projectID); err == nil {
 		out.ReportChainStatus, out.ReportChainDetail = row.Status, row.Detail
 		if row.EndHash != "" {
 			out.ReportChainEnd = &attest.RunExportEnd{Hash: row.EndHash, KeyID: row.EndKeyID, Signature: row.EndSignature}

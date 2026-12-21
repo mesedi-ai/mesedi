@@ -121,6 +121,9 @@ func (h *Handlers) HandleCreatePatternConfig(w http.ResponseWriter, r *http.Requ
 	if !h.requireRole(w, r, "write") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Adding a custom pattern") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
@@ -211,6 +214,9 @@ func (h *Handlers) HandleUpdatePatternConfig(w http.ResponseWriter, r *http.Requ
 	if !h.requireRole(w, r, "write") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Changing a custom pattern") {
+		return
+	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
@@ -287,6 +293,9 @@ func (h *Handlers) HandleUpdatePatternConfig(w http.ResponseWriter, r *http.Requ
 //	→ 404 pattern not found (or belongs to another project)
 func (h *Handlers) HandleDeletePatternConfig(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "write") {
+		return
+	}
+	if !h.requireMayWeaken(w, r, "Deleting a custom pattern") {
 		return
 	}
 	authProjectID, ok := ProjectIDFromContext(r.Context())

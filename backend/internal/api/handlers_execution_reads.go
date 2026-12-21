@@ -59,7 +59,7 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exec, err := h.Store.GetExecution(r.Context(), executionID)
+	exec, err := h.Store.GetExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "execution not found")
@@ -73,7 +73,7 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	evts, err := h.Store.ListEventsForExecution(r.Context(), executionID)
+	evts, err := h.Store.ListEventsForExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		h.Logger.Warn("list events failed (returning execution without events)",
 			"execution_id", executionID,
@@ -148,7 +148,7 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	// The run's report-chain verdict (unchained, chained, signed or
 	// broken), recorded at completion; absent while the run is open.
-	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID); err == nil {
+	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID, authProjectID); err == nil {
 		chain := map[string]any{"status": row.Status}
 		if row.Detail != "" {
 			chain["detail"] = row.Detail
@@ -205,7 +205,7 @@ func (h *Handlers) HandleGetExecutionDigest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	exec, err := h.Store.GetExecution(r.Context(), executionID)
+	exec, err := h.Store.GetExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "execution not found")
@@ -227,19 +227,19 @@ func (h *Handlers) HandleGetExecutionDigest(w http.ResponseWriter, r *http.Reque
 	// (2026-11-16). Those are kept but sit outside the anchored record, so
 	// including them would produce a root, and proofs, that the published
 	// checkpoint never committed to (the outside review of 2026-11-15).
-	evts, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID)
+	evts, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list events failed: "+err.Error())
 		return
 	}
-	late, err := h.Store.CountEventsAfterDigest(r.Context(), []string{executionID})
+	late, err := h.Store.CountEventsAfterDigest(r.Context(), authProjectID, []string{executionID})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "count late events failed: "+err.Error())
 		return
 	}
 	afterAnchoring := late[executionID]
 
-	digest, err := anchoredMethodDigest(r.Context(), h.Store, executionID, evts)
+	digest, err := anchoredMethodDigest(r.Context(), h.Store, executionID, authProjectID, evts)
 	if err != nil {
 		if errors.Is(err, attest.ErrNoEvents) {
 			// 404 rather than an empty digest. An execution with no

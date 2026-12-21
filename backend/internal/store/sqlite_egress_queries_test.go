@@ -23,10 +23,10 @@ func newEgressQueryStore(t *testing.T) *SQLiteStore {
 	return st
 }
 
-func saveEgressEvent(t *testing.T, st *SQLiteStore, execID string, seq int, payload map[string]any, eventType string) {
+func saveEgressEvent(t *testing.T, st *SQLiteStore, projectID, execID string, seq int, payload map[string]any, eventType string) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
-	if err := st.SaveEvents(context.Background(), []events.Event{{
+	if err := st.SaveEvents(context.Background(), projectID, []events.Event{{
 		EventID: fmt.Sprintf("evt_%s_%d", execID, seq), ExecutionID: execID,
 		EventType: events.EventType(eventType), Sequence: seq,
 		Timestamp: time.Now().UTC(), Payload: raw,
@@ -44,12 +44,12 @@ func TestGetEnvironmentDeclarationModeFirstWins(t *testing.T) {
 	const projectID, execID = "proj_eq", "exec_eq_mode"
 	mustCreateProjectAndExecution(t, st, projectID, execID)
 
-	if mode, err := st.GetEnvironmentDeclarationMode(ctx, execID); err != nil || mode != "" {
+	if mode, err := st.GetEnvironmentDeclarationMode(ctx, execID, projectID); err != nil || mode != "" {
 		t.Fatalf("no declaration = (%q, %v), want empty and nil", mode, err)
 	}
-	saveEgressEvent(t, st, execID, 1, map[string]any{"mode": "simulation"}, "environment_declaration")
-	saveEgressEvent(t, st, execID, 2, map[string]any{"mode": "live"}, "environment_declaration")
-	mode, err := st.GetEnvironmentDeclarationMode(ctx, execID)
+	saveEgressEvent(t, st, projectID, execID, 1, map[string]any{"mode": "simulation"}, "environment_declaration")
+	saveEgressEvent(t, st, projectID, execID, 2, map[string]any{"mode": "live"}, "environment_declaration")
+	mode, err := st.GetEnvironmentDeclarationMode(ctx, execID, projectID)
 	if err != nil || mode != "simulation" {
 		t.Fatalf("mode = (%q, %v), want the FIRST declaration, simulation", mode, err)
 	}
@@ -61,11 +61,11 @@ func TestListEgressDestinationsDistinctFirstSeen(t *testing.T) {
 	const projectID, execID = "proj_eq2", "exec_eq_dests"
 	mustCreateProjectAndExecution(t, st, projectID, execID)
 
-	saveEgressEvent(t, st, execID, 1, map[string]any{"destination": "b.example-corp.com"}, "egress")
-	saveEgressEvent(t, st, execID, 2, map[string]any{"destination": "a.example-corp.com"}, "egress")
-	saveEgressEvent(t, st, execID, 3, map[string]any{"destination": "b.example-corp.com"}, "egress")
+	saveEgressEvent(t, st, projectID, execID, 1, map[string]any{"destination": "b.example-corp.com"}, "egress")
+	saveEgressEvent(t, st, projectID, execID, 2, map[string]any{"destination": "a.example-corp.com"}, "egress")
+	saveEgressEvent(t, st, projectID, execID, 3, map[string]any{"destination": "b.example-corp.com"}, "egress")
 
-	dests, err := st.ListEgressDestinations(ctx, execID)
+	dests, err := st.ListEgressDestinations(ctx, execID, projectID)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -84,10 +84,10 @@ func TestListCoordinatingEgressDestinationsThreshold(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		execID := fmt.Sprintf("exec_conv_%d", i)
 		mustCreateProjectAndExecution(t, st, projectID, execID)
-		saveEgressEvent(t, st, execID, 1, map[string]any{"destination": "drop.example-corp.com"}, "egress")
+		saveEgressEvent(t, st, projectID, execID, 1, map[string]any{"destination": "drop.example-corp.com"}, "egress")
 	}
 	// A destination only this one execution contacted must not count.
-	saveEgressEvent(t, st, "exec_conv_3", 2, map[string]any{"destination": "solo.example-corp.com"}, "egress")
+	saveEgressEvent(t, st, projectID, "exec_conv_3", 2, map[string]any{"destination": "solo.example-corp.com"}, "egress")
 
 	since := time.Now().UTC().Add(-time.Hour)
 	got, err := st.ListCoordinatingEgressDestinations(ctx, "exec_conv_3", projectID, since, 3)

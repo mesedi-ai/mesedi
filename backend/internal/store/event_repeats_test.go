@@ -39,15 +39,15 @@ func TestAResentEventIsSkippedWhenIdenticalAndRefusedWhenChanged(t *testing.T) {
 					DurationMs: d, Payload: json.RawMessage(payload)}
 			}
 			first := []events.Event{ev(1, `{"tool_name":"a"}`, dur), ev(2, `{"tool_name":"b"}`, 0)}
-			if err := c.st.SaveEvents(ctx, first); err != nil {
+			if err := c.st.SaveEvents(ctx, project, first); err != nil {
 				t.Fatal(err)
 			}
 			// The same upload again, as an SDK that missed the answer sends it.
-			if err := c.st.SaveEvents(ctx, first); err != nil {
+			if err := c.st.SaveEvents(ctx, project, first); err != nil {
 				t.Fatalf("an identical resend was refused: %v", err)
 			}
 			// A resend that also carries a new event saves the new one.
-			if err := c.st.SaveEvents(ctx, append(first, ev(3, `{"tool_name":"c"}`, 0))); err != nil {
+			if err := c.st.SaveEvents(ctx, project, append(first, ev(3, `{"tool_name":"c"}`, 0))); err != nil {
 				t.Fatalf("an identical resend with a new event was refused: %v", err)
 			}
 			// Any change under a saved id is refused, and the batch's new
@@ -68,12 +68,12 @@ func TestAResentEventIsSkippedWhenIdenticalAndRefusedWhenChanged(t *testing.T) {
 					return e
 				}(),
 			} {
-				err := c.st.SaveEvents(ctx, []events.Event{ev(4, `{"tool_name":"d"}`, 0), changed})
+				err := c.st.SaveEvents(ctx, project, []events.Event{ev(4, `{"tool_name":"d"}`, 0), changed})
 				if !errors.Is(err, ErrEventChanged) {
 					t.Fatalf("%s changed: got %v, want ErrEventChanged", name, err)
 				}
 			}
-			saved, err := c.st.ListEventsForExecution(ctx, exec)
+			saved, err := c.st.ListEventsForExecution(ctx, exec, project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,28 +117,28 @@ func TestAResentEventIsJudgedByItsFingerprintAsSent(t *testing.T) {
 					Payload: json.RawMessage(payload)}
 			}
 			e1 := ev(1, `{"k":"[REDACTED:a]"}`)
-			if err := saveSent(ctx, c.st, []events.Event{e1}, SentInfo{Sent: map[string]string{e1.EventID: "fp-1"}}); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{e1}, SentInfo{Sent: map[string]string{e1.EventID: "fp-1"}}); err != nil {
 				t.Fatal(err)
 			}
 			cleanedOtherwise := ev(1, `{"k":"[REDACTED:b]"}`)
-			if err := saveSent(ctx, c.st, []events.Event{cleanedOtherwise}, SentInfo{Sent: map[string]string{e1.EventID: "fp-1"}}); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{cleanedOtherwise}, SentInfo{Sent: map[string]string{e1.EventID: "fp-1"}}); err != nil {
 				t.Fatalf("same fingerprint, cleaned differently: %v", err)
 			}
-			if err := saveSent(ctx, c.st, []events.Event{e1}, SentInfo{Sent: map[string]string{e1.EventID: "fp-2"}}); !errors.Is(err, ErrEventChanged) {
+			if err := saveSent(ctx, c.st, project, []events.Event{e1}, SentInfo{Sent: map[string]string{e1.EventID: "fp-2"}}); !errors.Is(err, ErrEventChanged) {
 				t.Fatalf("different fingerprint: got %v, want ErrEventChanged", err)
 			}
 			// Saved before fingerprints were kept: content decides.
 			legacy := ev(2, `{"k":"v"}`)
-			if err := c.st.SaveEvents(ctx, []events.Event{legacy}); err != nil {
+			if err := c.st.SaveEvents(ctx, project, []events.Event{legacy}); err != nil {
 				t.Fatal(err)
 			}
-			if err := saveSent(ctx, c.st, []events.Event{legacy}, SentInfo{Sent: map[string]string{legacy.EventID: "fp-3"}}); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{legacy}, SentInfo{Sent: map[string]string{legacy.EventID: "fp-3"}}); err != nil {
 				t.Fatalf("identical resend of an event saved without a fingerprint: %v", err)
 			}
-			if err := saveSent(ctx, c.st, []events.Event{ev(2, `{"k":"w"}`)}, SentInfo{Sent: map[string]string{legacy.EventID: "fp-3"}}); !errors.Is(err, ErrEventChanged) {
+			if err := saveSent(ctx, c.st, project, []events.Event{ev(2, `{"k":"w"}`)}, SentInfo{Sent: map[string]string{legacy.EventID: "fp-3"}}); !errors.Is(err, ErrEventChanged) {
 				t.Fatalf("changed resend of an event saved without a fingerprint: got %v", err)
 			}
-			saved, err := c.st.ListEventsForExecution(ctx, exec)
+			saved, err := c.st.ListEventsForExecution(ctx, exec, project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,15 +149,15 @@ func TestAResentEventIsJudgedByItsFingerprintAsSent(t *testing.T) {
 			// A legacy event sent without a time: the server filled a new
 			// time in, so its saved copy is compared without it.
 			noTime := ev(3, `{"k":"t"}`)
-			if err := c.st.SaveEvents(ctx, []events.Event{noTime}); err != nil {
+			if err := c.st.SaveEvents(ctx, project, []events.Event{noTime}); err != nil {
 				t.Fatal(err)
 			}
 			later := noTime
 			later.Timestamp = now.Add(time.Minute)
-			if err := saveSent(ctx, c.st, []events.Event{later}, SentInfo{TimeFilled: map[string]bool{noTime.EventID: true}}); err != nil {
+			if err := saveSent(ctx, c.st, project, []events.Event{later}, SentInfo{TimeFilled: map[string]bool{noTime.EventID: true}}); err != nil {
 				t.Fatalf("resend of a legacy event whose time the server filled: %v", err)
 			}
-			if err := saveSent(ctx, c.st, []events.Event{later}, SentInfo{}); !errors.Is(err, ErrEventChanged) {
+			if err := saveSent(ctx, c.st, project, []events.Event{later}, SentInfo{}); !errors.Is(err, ErrEventChanged) {
 				t.Fatalf("a legacy event with a different time it was sent with: got %v", err)
 			}
 			// A finding is saved only with its event: never for an event
@@ -168,7 +168,7 @@ func TestAResentEventIsJudgedByItsFingerprintAsSent(t *testing.T) {
 					Payload: json.RawMessage(`{"parent_event_id":"` + parent + `"}`)}
 			}
 			fresh := ev(4, `{"k":"new"}`)
-			got, err := c.st.SaveEventsSent(ctx, []events.Event{e1, finding(1, e1.EventID), fresh, finding(2, fresh.EventID)},
+			got, err := c.st.SaveEventsSent(ctx, project, []events.Event{e1, finding(1, e1.EventID), fresh, finding(2, fresh.EventID)},
 				SentInfo{Sent: map[string]string{e1.EventID: "fp-1", fresh.EventID: "fp-4"},
 					ParentOf: map[string]string{exec + "-f1": e1.EventID, exec + "-f2": fresh.EventID}})
 			if err != nil {
@@ -177,7 +177,7 @@ func TestAResentEventIsJudgedByItsFingerprintAsSent(t *testing.T) {
 			if len(got) != 2 || !got[fresh.EventID] || !got[exec+"-f2"] {
 				t.Fatalf("inserted %v, want the new event and its finding only", got)
 			}
-			saved, err = c.st.ListEventsForExecution(ctx, exec)
+			saved, err = c.st.ListEventsForExecution(ctx, exec, project)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -205,28 +205,32 @@ func TestAResentEventIsJudgedByItsFingerprintAsSent(t *testing.T) {
 			if got, err := c.st.OwnedExecutionIDs(ctx, project, nil); err != nil || len(got) != 0 {
 				t.Fatalf("no ids: %v %v", got, err)
 			}
-			// Ids are unique across the server: another project's event
-			// under a used id is reported as taken, never as changed.
-			used, err := c.st.EventIDsUsedElsewhere(ctx, other, []string{e1.EventID, "nope"})
-			if err != nil || len(used) != 1 || !used[e1.EventID] {
-				t.Fatalf("used elsewhere, seen from the other project: %v %v", used, err)
-			}
-			if mine, err := c.st.EventIDsUsedElsewhere(ctx, project, []string{e1.EventID}); err != nil || len(mine) != 0 {
-				t.Fatalf("a project's own id reported as used elsewhere: %v %v", mine, err)
-			}
+			// Event ids are unique within a project: another project's
+			// event under the same id, with other content and another
+			// fingerprint, is a new event of that project, saved there,
+			// and neither project sees the other's.
 			theirs := events.Event{EventID: e1.EventID, ExecutionID: otherExec, EventType: events.EventTypeToolCall,
 				Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{"k":"theirs"}`)}
-			err = saveSent(ctx, c.st, []events.Event{theirs}, SentInfo{Sent: map[string]string{e1.EventID: "fp-1"}})
-			var taken *EventRefusedError
-			if !errors.As(err, &taken) || taken.EventID != e1.EventID || taken.Kind != RefusedIDTaken || errors.Is(err, ErrEventChanged) {
-				t.Fatalf("another project's event under a used id: got %v, want a RefusedIDTaken refusal", err)
+			ins, err := c.st.SaveEventsSent(ctx, other, []events.Event{theirs}, SentInfo{Sent: map[string]string{e1.EventID: "fp-theirs"}})
+			if err != nil || !ins[e1.EventID] {
+				t.Fatalf("another project's event under a used id: inserted %v, err %v; want it saved", ins, err)
+			}
+			if fps, err := c.st.SentFingerprints(ctx, other, []string{e1.EventID}); err != nil || fps[e1.EventID] != "fp-theirs" {
+				t.Fatalf("the other project's own fingerprint: %v %v", fps, err)
+			}
+			if fps, err := c.st.SentFingerprints(ctx, project, []string{e1.EventID}); err != nil || fps[e1.EventID] != "fp-1" {
+				t.Fatalf("this project's fingerprint after the other's save: %v %v", fps, err)
+			}
+			theirSaved, err := c.st.ListEventsForExecution(ctx, otherExec, other)
+			if err != nil || len(theirSaved) != 1 || string(theirSaved[0].Payload) != `{"k":"theirs"}` {
+				t.Fatalf("the other project's events: %v %v", theirSaved, err)
 			}
 		})
 	}
 }
 
 // saveSent saves through SaveEventsSent, keeping only its error.
-func saveSent(ctx context.Context, st Store, batch []events.Event, info SentInfo) error {
-	_, err := st.SaveEventsSent(ctx, batch, info)
+func saveSent(ctx context.Context, st Store, projectID string, batch []events.Event, info SentInfo) error {
+	_, err := st.SaveEventsSent(ctx, projectID, batch, info)
 	return err
 }

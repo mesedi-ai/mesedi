@@ -84,18 +84,18 @@ func TestPostgres_GetToolReturnValueStats_CountsTruncatedAndOversized(t *testing
 		INSERT INTO projects (project_id, name) VALUES ('proj-busy', 'busy');
 		INSERT INTO executions (execution_id, project_id, status, started_at)
 		VALUES ('exec-1', 'proj-busy', 'completed', NOW() - INTERVAL '1 hour');
-		INSERT INTO events (event_id, execution_id, event_type, sequence, timestamp, payload) VALUES
-		  ('ev-1', 'exec-1', 'tool_call', 1, NOW() - INTERVAL '1 hour',
+		INSERT INTO events (event_id, project_id, execution_id, event_type, sequence, timestamp, payload) VALUES
+		  ('ev-1', 'proj-busy', 'exec-1', 'tool_call', 1, NOW() - INTERVAL '1 hour',
 		   '{"return_value":"<truncated>","status":"ok"}'),
-		  ('ev-2', 'exec-1', 'tool_call', 2, NOW() - INTERVAL '2 hour',
+		  ('ev-2', 'proj-busy', 'exec-1', 'tool_call', 2, NOW() - INTERVAL '2 hour',
 		   '{"return_value":"' || repeat('x', 80) || '","status":"ok"}'),
-		  ('ev-3', 'exec-1', 'tool_call', 3, NOW() - INTERVAL '3 hour',
+		  ('ev-3', 'proj-busy', 'exec-1', 'tool_call', 3, NOW() - INTERVAL '3 hour',
 		   '{"return_value":"ok","status":"ok"}'),
-		  ('ev-4', 'exec-1', 'tool_call', 4, NOW() - INTERVAL '4 hour',
+		  ('ev-4', 'proj-busy', 'exec-1', 'tool_call', 4, NOW() - INTERVAL '4 hour',
 		   '{"return_value":"err","status":"failed"}'),
-		  ('ev-5', 'exec-1', 'llm_call', 5, NOW() - INTERVAL '5 hour',
+		  ('ev-5', 'proj-busy', 'exec-1', 'llm_call', 5, NOW() - INTERVAL '5 hour',
 		   '{"return_value":"<truncated>"}'),
-		  ('ev-6', 'exec-1', 'tool_call', 6, NOW() - INTERVAL '48 hour',
+		  ('ev-6', 'proj-busy', 'exec-1', 'tool_call', 6, NOW() - INTERVAL '48 hour',
 		   '{"return_value":"<truncated>","status":"ok"}');
 	`); err != nil {
 		t.Fatalf("seed: %v", err)

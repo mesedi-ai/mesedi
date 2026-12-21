@@ -18,8 +18,8 @@ import (
 // chainRecordsForDigest returns the chain record the server stored for
 // each of a run's reports, keyed by event id. A report with no record
 // (an older SDK) is digested with empty chain fields.
-func chainRecordsForDigest(ctx context.Context, st store.Store, executionID string) (map[string]attest.ChainRecord, error) {
-	rows, listErr := st.ListReportChainRows(ctx, executionID)
+func chainRecordsForDigest(ctx context.Context, st store.Store, executionID, projectID string) (map[string]attest.ChainRecord, error) {
+	rows, listErr := st.ListReportChainRows(ctx, executionID, projectID)
 	if listErr != nil {
 		return nil, fmt.Errorf("chain records for %s: %w", executionID, listErr)
 	}
@@ -36,15 +36,15 @@ func chainRecordsForDigest(ctx context.Context, st store.Store, executionID stri
 // method stored with the anchored digest, or the current method for a
 // run whose hour is not anchored yet. A digest built any other way would
 // not match the published anchor, and its proofs would prove nothing.
-func anchoredMethodDigest(ctx context.Context, st store.Store, executionID string, evts []*events.Event) (attest.Digest, error) {
-	alg, found, lookupErr := st.ExecutionDigestAlgorithm(ctx, executionID)
+func anchoredMethodDigest(ctx context.Context, st store.Store, executionID, projectID string, evts []*events.Event) (attest.Digest, error) {
+	alg, found, lookupErr := st.ExecutionDigestAlgorithm(ctx, executionID, projectID)
 	if lookupErr != nil {
 		return attest.Digest{}, lookupErr
 	}
 	if found && alg == attest.AlgorithmV1 {
 		return attest.Compute(executionID, evts)
 	}
-	chain, chainErr := chainRecordsForDigest(ctx, st, executionID)
+	chain, chainErr := chainRecordsForDigest(ctx, st, executionID, projectID)
 	if chainErr != nil {
 		return attest.Digest{}, chainErr
 	}

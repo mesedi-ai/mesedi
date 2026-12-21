@@ -69,7 +69,7 @@ type ExecutionDigestStore interface {
 	// ExecutionDigestAlgorithm returns the method the anchored digest of
 	// one execution was built with; found is false before its hour is
 	// anchored. A digest a reader asks for must be built the same way.
-	ExecutionDigestAlgorithm(ctx context.Context, executionID string) (algorithm string, found bool, err error)
+	ExecutionDigestAlgorithm(ctx context.Context, executionID, projectID string) (algorithm string, found bool, err error)
 
 	// ListLeavesMissingDigests returns up to limit leaves with neither
 	// stored digests nor a recorded history gap, oldest first.
@@ -89,22 +89,22 @@ type ExecutionDigestStore interface {
 
 	// ExistingExecutionIDs reports which of ids still have an execution
 	// row (the rest were deleted under retention).
-	ExistingExecutionIDs(ctx context.Context, ids []string) (map[string]bool, error)
+	ExistingExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error)
 
 	// ListDigestEventsForExecution returns the events a digest covers:
 	// every event except those that arrived after the execution's
 	// digest was stored.
-	ListDigestEventsForExecution(ctx context.Context, executionID string) ([]*events.Event, error)
+	ListDigestEventsForExecution(ctx context.Context, executionID, projectID string) ([]*events.Event, error)
 
 	// CountEventsAfterDigest returns, for each of the given executions
 	// that has any, how many of its events arrived after its digest was
 	// stored. Executions with none are absent from the map. One query per
 	// 500 ids, so ingest asks once per batch rather than once per run.
-	CountEventsAfterDigest(ctx context.Context, executionIDs []string) (map[string]int, error)
+	CountEventsAfterDigest(ctx context.Context, projectID string, executionIDs []string) (map[string]int, error)
 
 	// ListReportChainStatuses returns the recorded report-chain verdict
 	// of each given run that has one, for the hourly export.
-	ListReportChainStatuses(ctx context.Context, executionIDs []string) (map[string]string, error)
+	ListReportChainStatuses(ctx context.Context, projectID string, executionIDs []string) (map[string]string, error)
 }
 
 // validateDigestsFold checks that digests fold exactly to the leaf: same
@@ -200,12 +200,12 @@ func insertExecutionDigestsTx(ctx context.Context, tx *sql.Tx, insert string,
 	return nil
 }
 
-func (r digestRepo) executionDigestAlgorithm(ctx context.Context, executionID string) (string, bool, error) {
+func (r digestRepo) executionDigestAlgorithm(ctx context.Context, executionID, projectID string) (string, bool, error) {
 	var alg string
 	err := r.db.QueryRowContext(ctx, r.q(`
 		SELECT algorithm FROM execution_digests
-		 WHERE execution_id = ?
-		 ORDER BY checkpoint_seq LIMIT 1`), executionID).Scan(&alg)
+		 WHERE execution_id = ? AND project_id = ?
+		 ORDER BY checkpoint_seq LIMIT 1`), executionID, projectID).Scan(&alg)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", false, nil
@@ -375,13 +375,13 @@ func (r digestRepo) idsParam(ids []string) (string, string, error) {
 	return "SELECT value FROM json_each(?)", string(raw), nil
 }
 
-func (r digestRepo) existingExecutionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+func (r digestRepo) existingExecutionIDs(ctx context.Context, projectID string, ids []string) (map[string]bool, error) {
 	sub, param, err := r.idsParam(ids)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, r.q(`SELECT execution_id FROM executions
-		WHERE execution_id IN (`+sub+`)`), param)
+		WHERE project_id = ? AND execution_id IN (`+sub+`)`), projectID, param)
 	if err != nil {
 		return nil, fmt.Errorf("existing execution ids: %w", err)
 	}
@@ -397,14 +397,14 @@ func (r digestRepo) existingExecutionIDs(ctx context.Context, ids []string) (map
 	return out, rows.Err()
 }
 
-func (r digestRepo) countEventsAfterDigest(ctx context.Context, ids []string) (map[string]int, error) {
+func (r digestRepo) countEventsAfterDigest(ctx context.Context, projectID string, ids []string) (map[string]int, error) {
 	sub, param, err := r.idsParam(ids)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, r.q(`SELECT execution_id, COUNT(*) FROM events
-		WHERE execution_id IN (`+sub+`) AND `+r.lateTrue()+`
-		GROUP BY execution_id`), param)
+		WHERE project_id = ? AND execution_id IN (`+sub+`) AND `+r.lateTrue()+`
+		GROUP BY execution_id`), projectID, param)
 	if err != nil {
 		return nil, fmt.Errorf("count events after digest: %w", err)
 	}
@@ -423,13 +423,13 @@ func (r digestRepo) countEventsAfterDigest(ctx context.Context, ids []string) (m
 
 // listReportChainStatuses returns each given run's recorded chain
 // verdict (migration 067). Runs with none recorded are absent.
-func (r digestRepo) listReportChainStatuses(ctx context.Context, ids []string) (map[string]string, error) {
+func (r digestRepo) listReportChainStatuses(ctx context.Context, projectID string, ids []string) (map[string]string, error) {
 	sub, param, err := r.idsParam(ids)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := r.db.QueryContext(ctx, r.q(`SELECT execution_id, status FROM report_chain_status
-		WHERE execution_id IN (`+sub+`)`), param)
+		WHERE project_id = ? AND execution_id IN (`+sub+`)`), projectID, param)
 	if err != nil {
 		return nil, fmt.Errorf("list report chain statuses: %w", err)
 	}

@@ -70,7 +70,7 @@ func TestHandleUpdateExecution_FiresEnvironmentMisapprehension(t *testing.T) {
 	}
 	declPayload, _ := json.Marshal(map[string]any{"mode": "simulation", "declared_by": "harness"})
 	egressPayload, _ := json.Marshal(map[string]any{"destination": "api.example-corp.com:443", "protocol": "https"})
-	if err := st.SaveEvents(ctx, []events.Event{
+	if err := st.SaveEvents(ctx, projectID, []events.Event{
 		{EventID: "evt_env_1", ExecutionID: executionID, EventType: "environment_declaration",
 			Sequence: 1, Timestamp: now.Add(-4 * time.Minute), Payload: declPayload},
 		{EventID: "evt_env_2", ExecutionID: executionID, EventType: "egress",
@@ -120,7 +120,7 @@ func TestHandleUpdateExecution_FiresCovertCoordination(t *testing.T) {
 			t.Fatalf("create execution %d: %v", i, err)
 		}
 		payload, _ := json.Marshal(map[string]any{"destination": sharedDest, "protocol": "https"})
-		if err := st.SaveEvents(ctx, []events.Event{{
+		if err := st.SaveEvents(ctx, projectID, []events.Event{{
 			EventID: fmt.Sprintf("evt_covert_%d", i), ExecutionID: execID,
 			EventType: "egress", Sequence: 1,
 			Timestamp: now.Add(-9 * time.Minute), Payload: payload,
@@ -163,7 +163,7 @@ func TestHandleUpdateExecution_FiresCovertCoordination(t *testing.T) {
 			t.Fatalf("create below-threshold execution %d: %v", i, err)
 		}
 		payload, _ := json.Marshal(map[string]any{"destination": sharedDest})
-		if err := st2.SaveEvents(ctx, []events.Event{{
+		if err := st2.SaveEvents(ctx, p2, []events.Event{{
 			EventID: fmt.Sprintf("evt_below_%d", i), ExecutionID: execID,
 			EventType: "egress", Sequence: 1,
 			Timestamp: now.Add(-9 * time.Minute), Payload: payload,

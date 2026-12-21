@@ -56,7 +56,7 @@ func TestTheParentLinkRebuildKeepsEveryRowAndIndex(t *testing.T) {
 	if _, err := s.CreateExecutionSent(ctx, &events.Execution{ExecutionID: "exec-child", ProjectID: "p1", ParentExecutionID: &parent, Status: events.StatusStarted, StartedAt: now}, "fp-child"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveEvents(ctx, []events.Event{{EventID: "evt-1", ExecutionID: "exec-child", EventType: events.EventTypeToolCall, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{"a":1}`)}}); err != nil {
+	if err := s.SaveEvents(ctx, "p1", []events.Event{{EventID: "evt-1", ExecutionID: "exec-child", EventType: events.EventTypeToolCall, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{"a":1}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	beforeIdx := sqliteNames(t, s, "index")
@@ -105,14 +105,14 @@ func TestTheParentLinkRebuildKeepsEveryRowAndIndex(t *testing.T) {
 			}
 		}
 	}
-	child, err := s.GetExecution(ctx, "exec-child")
+	child, err := s.GetExecution(ctx, "exec-child", "p1")
 	if err != nil || child.ParentExecutionID == nil || *child.ParentExecutionID != parent {
 		t.Fatalf("child: %+v %v", child, err)
 	}
-	if rs, err := s.GetRunStart(ctx, "exec-child"); err != nil || rs.Sent != "fp-child" {
+	if rs, err := s.GetRunStart(ctx, "exec-child", "p1"); err != nil || rs.Sent != "fp-child" {
 		t.Fatalf("start: %+v %v", rs, err)
 	}
-	if n, err := s.CountEventsForExecution(ctx, "exec-child"); err != nil || n != 1 {
+	if n, err := s.CountEventsForExecution(ctx, "exec-child", "p1"); err != nil || n != 1 {
 		t.Fatalf("events: %d %v", n, err)
 	}
 	rows, err := s.db.Query(`PRAGMA foreign_key_check`)
@@ -124,7 +124,7 @@ func TestTheParentLinkRebuildKeepsEveryRowAndIndex(t *testing.T) {
 	}
 	rows.Close()
 	// Events still need their run: a link check on them is back on.
-	if err := s.SaveEvents(ctx, []events.Event{{EventID: "evt-x", ExecutionID: "exec-none", EventType: events.EventTypeToolCall, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{}`)}}); err == nil {
+	if err := s.SaveEvents(ctx, "p1", []events.Event{{EventID: "evt-x", ExecutionID: "exec-none", EventType: events.EventTypeToolCall, Sequence: 1, Timestamp: now, Payload: json.RawMessage(`{}`)}}); err == nil {
 		t.Fatal("an event for a missing run was saved")
 	}
 }
@@ -157,7 +157,7 @@ func TestAParentLinkBlocksNoCleanUp(t *testing.T) {
 			if err := c.st.DeleteProjectCascade(ctx, projA); err != nil {
 				t.Fatalf("deleting project A while B links to its run: %v", err)
 			}
-			if b, err := c.st.GetExecution(ctx, runA+"-b"); err != nil || b == nil || b.ParentExecutionID == nil || *b.ParentExecutionID != runA {
+			if b, err := c.st.GetExecution(ctx, runA+"-b", projB); err != nil || b == nil || b.ParentExecutionID == nil || *b.ParentExecutionID != runA {
 				t.Fatalf("project B's run: %+v %v", b, err)
 			}
 		})

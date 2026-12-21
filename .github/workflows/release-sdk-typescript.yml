@@ -54,18 +54,18 @@ jobs:
       name: npm
       url: https://www.npmjs.com/package/mesedi
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org/"
 
       - name: Upgrade npm to v11+ for Trusted Publishing
-        run: npm install -g npm@latest
+        run: npm install -g npm@12.2.3
 
       - name: Verify tag matches package.json version
         working-directory: sdk-typescript
@@ -85,7 +85,7 @@ jobs:
 
       - name: Install
         working-directory: sdk-typescript
-        run: npm install
+        run: npm ci
 
       - name: Build
         working-directory: sdk-typescript
@@ -128,7 +128,7 @@ jobs:
         # which the no-forward-promises
         # policy forbids on customer-facing surfaces. Whoever cuts
         # a new SDK release updates RELEASE_NOTES.md first.
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           generate_release_notes: false
           body_path: sdk-typescript/RELEASE_NOTES.md

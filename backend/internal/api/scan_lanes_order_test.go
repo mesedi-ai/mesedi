@@ -128,7 +128,7 @@ type tripStore struct {
 	increments atomic.Int64
 }
 
-func (s *tripStore) SaveEventsSent(ctx context.Context, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
+func (s *tripStore) SaveEventsSent(ctx context.Context, projectID string, batch []events.Event, info store.SentInfo) (map[string]bool, error) {
 	switch s.tripOn {
 	case "save":
 		s.cancel()
@@ -139,7 +139,7 @@ func (s *tripStore) SaveEventsSent(ctx context.Context, batch []events.Event, in
 		s.cancel()
 		return nil, errors.New("disk full")
 	}
-	return s.Store.SaveEventsSent(ctx, batch, info)
+	return s.Store.SaveEventsSent(ctx, projectID, batch, info)
 }
 
 func (s *tripStore) ListProjectDetectorThresholds(ctx context.Context, projectID, detector string) ([]*store.DetectorThreshold, error) {
@@ -183,7 +183,7 @@ func TestASenderLeavingDuringTheSaveIsAnswered499(t *testing.T) {
 	if rec.Code != 499 || !strings.Contains(rec.Body.String(), "being saved") {
 		t.Fatalf("got %d %s, want 499 naming the save", rec.Code, rec.Body.String())
 	}
-	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec)
+	saved, err := c.st.ListEventsForExecution(context.Background(), c.exec, c.project)
 	if err != nil {
 		t.Fatal(err)
 	}

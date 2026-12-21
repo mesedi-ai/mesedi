@@ -79,7 +79,7 @@ Open the dashboard:
 http://localhost:8080/ui/
 ```
 
-You should see executions, events, failure groups, the playbook surface per failure class, the webhook escalation page, and the API-key management page. Local dev API key, created only with `MESEDI_DEV_BOOTSTRAP=1`: `mesedi_sk_dev_local_only`.
+You should see executions, events, failure groups, the playbook surface per failure class, the webhook escalation page, and the API-key management page. Local dev API key, created only with `MESEDI_DEV_BOOTSTRAP=1`: `mesedi_sk_dev_local_only`. It works as an admin key. A change that weakens monitoring, such as deleting a webhook, needs a signed-in person unless API keys are allowed to make it; locally, start the server with `MESEDI_API_KEYS_MAY_WEAKEN=1` to make it with this key (see `backend/README.md`, "API keys and roles").
 
 ## Status
 

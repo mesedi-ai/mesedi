@@ -26,7 +26,7 @@ func (s *SQLiteStore) SaveReportChainRows(ctx context.Context, rows []ReportChai
 			   (event_id, execution_id, project_id, prev_hash, hash,
 			    payload_sha256, key_id, signature, recorded_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(event_id) DO NOTHING`,
+			 ON CONFLICT(project_id, event_id) DO NOTHING`,
 			r.EventID, r.ExecutionID, r.ProjectID, r.PrevHash, r.Hash,
 			r.PayloadSHA256, r.KeyID, r.Signature, now); err != nil {
 			return fmt.Errorf("insert report_chain %s: %w", r.EventID, err)
@@ -39,12 +39,12 @@ func (s *SQLiteStore) SaveReportChainRows(ctx context.Context, rows []ReportChai
 }
 
 // ListReportChainRows: see the interface doc.
-func (s *SQLiteStore) ListReportChainRows(ctx context.Context, executionID string) ([]ReportChainRow, error) {
+func (s *SQLiteStore) ListReportChainRows(ctx context.Context, executionID, projectID string) ([]ReportChainRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT event_id, execution_id, project_id, prev_hash, hash,
 		        payload_sha256, key_id, signature
-		 FROM report_chain WHERE execution_id = ? ORDER BY event_id`,
-		executionID)
+		 FROM report_chain WHERE execution_id = ? AND project_id = ? ORDER BY event_id`,
+		executionID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list report_chain: %w", err)
 	}
@@ -62,11 +62,11 @@ func (s *SQLiteStore) ListReportChainRows(ctx context.Context, executionID strin
 }
 
 // ExecutionHasSignedReports: see the interface doc.
-func (s *SQLiteStore) ExecutionHasSignedReports(ctx context.Context, executionID string) (bool, error) {
+func (s *SQLiteStore) ExecutionHasSignedReports(ctx context.Context, executionID, projectID string) (bool, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM report_chain WHERE execution_id = ? AND signature <> ''`,
-		executionID).Scan(&n)
+		`SELECT COUNT(*) FROM report_chain WHERE execution_id = ? AND project_id = ? AND signature <> ''`,
+		executionID, projectID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("count signed reports: %w", err)
 	}
@@ -152,7 +152,7 @@ func (s *SQLiteStore) SetReportChainStatus(ctx context.Context, row ReportChainS
 		`INSERT INTO report_chain_status
 		   (execution_id, project_id, status, detail, end_hash, end_key_id, end_signature, checked_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(execution_id) DO UPDATE SET
+		 ON CONFLICT(project_id, execution_id) DO UPDATE SET
 		   status = excluded.status, detail = excluded.detail,
 		   end_hash = excluded.end_hash, end_key_id = excluded.end_key_id,
 		   end_signature = excluded.end_signature, checked_at = excluded.checked_at`,
@@ -165,12 +165,12 @@ func (s *SQLiteStore) SetReportChainStatus(ctx context.Context, row ReportChainS
 }
 
 // GetReportChainStatus: see the interface doc.
-func (s *SQLiteStore) GetReportChainStatus(ctx context.Context, executionID string) (ReportChainStatusRow, error) {
+func (s *SQLiteStore) GetReportChainStatus(ctx context.Context, executionID, projectID string) (ReportChainStatusRow, error) {
 	row := ReportChainStatusRow{ExecutionID: executionID}
 	err := s.db.QueryRowContext(ctx,
 		`SELECT project_id, status, detail, end_hash, end_key_id, end_signature
-		 FROM report_chain_status WHERE execution_id = ?`,
-		executionID).Scan(&row.ProjectID, &row.Status, &row.Detail, &row.EndHash, &row.EndKeyID, &row.EndSignature)
+		 FROM report_chain_status WHERE execution_id = ? AND project_id = ?`,
+		executionID, projectID).Scan(&row.ProjectID, &row.Status, &row.Detail, &row.EndHash, &row.EndKeyID, &row.EndSignature)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ReportChainStatusRow{}, ErrNotFound
 	}

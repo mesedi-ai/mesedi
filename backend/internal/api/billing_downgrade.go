@@ -26,6 +26,9 @@ func (h *Handlers) HandleDowngradeToHobby(w http.ResponseWriter, r *http.Request
 	if !h.requireRole(w, r, "admin") {
 		return
 	}
+	if !h.requireMayWeaken(w, r, "Downgrading the plan, which shortens retention,") {
+		return
+	}
 	projectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")

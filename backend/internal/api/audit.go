@@ -85,6 +85,10 @@ const (
 	AuditClassSeverityDelete     = "class_severity.delete"
 	AuditDetectorThresholdDelete = "detector_threshold.delete"
 	AuditPatternDelete           = "pattern.delete"
+
+	// AuditAPIKeyPolicySet records a change to whether API keys may
+	// make changes that weaken monitoring (weakening_changes.go).
+	AuditAPIKeyPolicySet = "api_key_policy.set"
 )
 
 // AuditActorPlatformAdmin is the synthetic actor_email written by

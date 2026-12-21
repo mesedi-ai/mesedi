@@ -127,6 +127,11 @@ func (h *Handlers) HandleSetProviderIncidentConfig(w http.ResponseWriter, r *htt
 			"min_tenants must be <= 1000")
 		return
 	}
+	// Needing more tenants before firing weakens the detector.
+	if cur, err := h.Store.GetProjectProviderIncidentMinTenants(r.Context(), authProjectID); (err != nil || body.MinTenants > cur) &&
+		!h.requireMayWeaken(w, r, "Raising the provider_incident threshold") {
+		return
+	}
 	if err := h.Store.SetProjectProviderIncidentMinTenants(
 		r.Context(), authProjectID, body.MinTenants,
 	); err != nil {
@@ -239,6 +244,11 @@ func (h *Handlers) HandleSetTimeBudgetConfig(w http.ResponseWriter, r *http.Requ
 		))
 		return
 	}
+	// A longer time budget lets a run go on longer before it fires.
+	if cur, err := h.Store.GetProjectTimeBudgetMs(r.Context(), authProjectID); (err != nil || body.ThresholdMs > cur) &&
+		!h.requireMayWeaken(w, r, "Raising the time_budget threshold") {
+		return
+	}
 	if err := h.Store.SetProjectTimeBudgetMs(
 		r.Context(), authProjectID, body.ThresholdMs,
 	); err != nil {
@@ -337,6 +347,11 @@ func (h *Handlers) HandleSetCostVelocityConfig(w http.ResponseWriter, r *http.Re
 	if body.ThresholdUSD > maxThresholdUSD {
 		writeError(w, http.StatusBadRequest,
 			"threshold_usd must be <= 10000.00")
+		return
+	}
+	// A higher spend threshold fires later.
+	if cur, err := h.Store.GetProjectCostVelocityThresholdUSD(r.Context(), authProjectID); (err != nil || body.ThresholdUSD > cur) &&
+		!h.requireMayWeaken(w, r, "Raising the cost_velocity threshold") {
 		return
 	}
 	if err := h.Store.SetProjectCostVelocityThresholdUSD(
@@ -491,6 +506,13 @@ func (h *Handlers) HandleSetCostVelocityRateConfig(w http.ResponseWriter, r *htt
 		ThresholdUSDPerMin: body.ThresholdUSDPerMin,
 		WindowMinutes:      body.WindowMinutes,
 	}
+	// A higher rate fires later; a different window changes what a
+	// spike looks like, so it is treated as weakening either way.
+	if cur, err := h.Store.GetProjectCostVelocityRateConfig(r.Context(), authProjectID); (err != nil ||
+		cfg.ThresholdUSDPerMin > cur.ThresholdUSDPerMin || cfg.WindowMinutes != cur.WindowMinutes) &&
+		!h.requireMayWeaken(w, r, "Raising the cost_velocity rate threshold or changing its window") {
+		return
+	}
 	if err := h.Store.SetProjectCostVelocityRateConfig(
 		r.Context(), authProjectID, cfg,
 	); err != nil {
@@ -596,6 +618,11 @@ func (h *Handlers) HandleSetToolReturnValueConfig(w http.ResponseWriter, r *http
 			"max_bytes %d exceeds your tier cap of %d bytes (%s tier)",
 			body.MaxBytes, tierCap, projectTier,
 		))
+		return
+	}
+	// A smaller cap keeps less of what each tool returned.
+	if cur, err := h.Store.GetProjectToolReturnValueMaxBytes(r.Context(), authProjectID); (err != nil || body.MaxBytes < cur) &&
+		!h.requireMayWeaken(w, r, "Lowering the stored tool return value size") {
 		return
 	}
 	if err := h.Store.SetProjectToolReturnValueMaxBytes(
