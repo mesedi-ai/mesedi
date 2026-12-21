@@ -43,6 +43,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"mesedi/backend/internal/dlp"
 	"mesedi/backend/internal/store"
@@ -74,14 +75,13 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 		crw := &captureResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(crw, r)
 
-		// Only log when the request was authenticated. Unauth paths
-		// (signup, login, etc.) drop out here.
-		projectID, hasProject := ProjectIDFromContext(r.Context())
-		if !hasProject || projectID == "" {
-			return
-		}
-		keyID, hasKey := APIKeyIDFromContext(r.Context())
-		if !hasKey || keyID == "" {
+		// Only log a request the auth step tied to a project and key,
+		// which it records on crw: the project and key it adds to the
+		// request's context are on a copy this wrapper never sees, so
+		// reading them here found nothing and no row was ever written.
+		// Unauth paths (signup, login, etc.) drop out here.
+		projectID, keyID := crw.projectID, crw.keyID
+		if projectID == "" || keyID == "" {
 			return
 		}
 
@@ -133,6 +133,12 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 type captureResponseWriter struct {
 	http.ResponseWriter
 	status int
+	// projectID and keyID are recorded by the auth step (recordSender).
+	projectID, keyID string
+}
+
+func (w *captureResponseWriter) recordSender(projectID, keyID string) {
+	w.projectID, w.keyID = projectID, keyID
 }
 
 func (w *captureResponseWriter) WriteHeader(code int) {
@@ -192,12 +198,15 @@ var pathScanner = sync.OnceValue(func() *dlp.Scanner {
 // was logged as sent (batch 12 attack review).
 func cleanLogText(t string) string { return cleanPath(t) }
 
-// cleanPath returns the path with any secret replaced by its mark.
+// cleanPath returns the path with any secret replaced by its mark and
+// any NUL or byte that is not UTF-8 replaced by U+FFFD, so a log line,
+// an alert or a saved record never carries a client's secret or text
+// Postgres cannot keep. Every log or record of a path goes through it:
+// the paths are logged before the guard that refuses such text runs.
 func cleanPath(p string) string {
-	s := pathScanner()
-	if s == nil {
-		return p
+	if s := pathScanner(); s != nil {
+		p, _ = s.ScanAndRedactDecoded(p)
 	}
-	cleaned, _ := s.ScanAndRedactDecoded(p)
-	return cleaned
+	p = strings.ToValidUTF8(p, string(utf8.RuneError))
+	return strings.ReplaceAll(p, "\x00", string(utf8.RuneError))
 }

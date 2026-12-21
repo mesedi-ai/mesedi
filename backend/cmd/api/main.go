@@ -323,6 +323,7 @@ func main() {
 	applyUploadMemoryLimits(logger)
 	// Whether API keys may weaken monitoring by default (api_key_policy.go).
 	applyAPIKeysMayWeakenDefault(logger)
+	applyRefuseUncomparedEnds(logger)
 	// How often an upload holding a changed event may page, per project
 	// (changed_event_pages.go). Unset: once an hour; 0: every time.
 	if raw := strings.TrimSpace(os.Getenv(api.ChangedEventPageEnv())); raw != "" {

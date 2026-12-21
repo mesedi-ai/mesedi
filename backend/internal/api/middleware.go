@@ -148,7 +148,7 @@ func recoverMiddleware(logger *slog.Logger) Middleware {
 					logger.Error("panic recovered",
 						"panic", rec,
 						"method", r.Method,
-						"path", r.URL.Path,
+						"path", cleanPath(r.URL.Path),
 						"stack", string(debug.Stack()),
 					)
 					// If headers haven't been sent yet, return 500. If they
@@ -228,7 +228,7 @@ func fireAlertWebhook(r *http.Request, status int, durationMS int64, projectID s
 	}
 
 	method := r.Method
-	path := r.URL.Path
+	path := cleanPath(r.URL.Path)
 	host := r.Host
 
 	go func() {
@@ -320,17 +320,31 @@ func isDiscordWebhook(url string) bool {
 	return strings.Contains(url, "discord.com") || strings.Contains(url, "discordapp.com")
 }
 
-// SetProjectIDForLogging stamps the authenticated project_id onto the
-// underlying statusRecorder so the request-log middleware can include
-// it in the structured log line. Called by the auth middleware after
-// the bearer token resolves to a project. No-op if the writer isn't a
-// statusRecorder (which only happens in test harnesses that don't
-// install the top chain).
-func SetProjectIDForLogging(w http.ResponseWriter, projectID string) {
-	if rec, ok := w.(*statusRecorder); ok {
-		rec.projectID = projectID
+// senderRecorder is a response wrapper outside the auth step that logs
+// who sent the request. The auth step adds the project and key to a
+// copy of the request, which wrappers outside it never see.
+type senderRecorder interface {
+	recordSender(projectID, keyID string)
+}
+
+// recordSender tells every wrapper beneath w that logs the sender who
+// sent this request: the auth step calls it once the key or session is
+// known. It walks Unwrap, so a wrapper between them does not hide one
+// (TestEveryResponseWriterWrapperUnwraps keeps every wrapper walkable).
+func recordSender(w http.ResponseWriter, projectID, keyID string) {
+	for w != nil {
+		if r, ok := w.(senderRecorder); ok {
+			r.recordSender(projectID, keyID)
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = u.Unwrap()
 	}
 }
+
+func (s *statusRecorder) recordSender(projectID, _ string) { s.projectID = projectID }
 
 // statusRecorder wraps http.ResponseWriter to capture the status code
 // for logging. Required because http.ResponseWriter does not expose a
@@ -391,7 +405,7 @@ func oversizedPayloadMiddleware(detector *AbuseDetector) Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.ContentLength > oversizedPayloadByteThreshold && detector != nil {
 				if projectID, ok := ProjectIDFromContext(r.Context()); ok {
-					detector.RecordOversizedPayload(r.Context(), projectID, r.ContentLength, r.Method, r.URL.Path)
+					detector.RecordOversizedPayload(r.Context(), projectID, r.ContentLength, r.Method, cleanPath(r.URL.Path))
 				}
 			}
 			next.ServeHTTP(w, r)

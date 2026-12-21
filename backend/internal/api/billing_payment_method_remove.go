@@ -133,6 +133,11 @@ func (h *Handlers) HandleRemovePaymentMethod(w http.ResponseWriter, r *http.Requ
 	if !h.requireRole(w, r, "admin") {
 		return
 	}
+	// Without the card the plan's next payment fails and it lapses, so
+	// this follows the downgrade rule.
+	if !h.requireMayWeaken(w, r, "Removing the saved card, which lets the plan lapse,") {
+		return
+	}
 	if !h.Stripe.Configured() {
 		billingNotConfigured(w)
 		return

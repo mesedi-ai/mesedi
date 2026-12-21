@@ -235,11 +235,23 @@
         <div id="mint-revealed"></div>
         <div class="mint-form">
           <input type="text" id="mint-name" placeholder="Label (optional), e.g. 'production', 'staging', 'ci'" />
+          <select id="mint-role" title="What the key may do">
+            <option value="ingest" selected>Send only: sends runs and events, nothing else (give this to your agent)</option>
+            <option value="read">Read: views runs, findings and settings</option>
+            <option value="write">Write: also sends and changes settings</option>
+            <option value="admin">Admin: also manages keys, members and billing</option>
+          </select>
           <button onclick="mintApiKey()">+ Mint new key</button>
         </div>
         <div id="keys-content"><div class="empty">Loading…</div></div>
       `;
       await refreshKeys();
+    }
+
+    // The label for a key's role; a key with no role acts as admin.
+    function roleLabel(role) {
+      const labels = { ingest: "Send only", read: "Read", write: "Write", admin: "Admin" };
+      return labels[role] || "Admin (no role set)";
     }
 
     async function refreshKeys() {
@@ -255,13 +267,14 @@
           '<tr>' +
             '<td class="mono">' + escapeHtml(k.key_prefix) + '…</td>' +
             '<td>' + escapeHtml(k.name || "n/a") + '</td>' +
+            '<td>' + escapeHtml(roleLabel(k.role)) + '</td>' +
             '<td>' + fmtDate(k.created_at) + '</td>' +
             '<td>' + (k.last_used_at ? fmtDate(k.last_used_at) : "never") + '</td>' +
             '<td><button class="revoke-btn" onclick="revokeKey(\'' + escapeHtml(k.key_id) + '\', \'' + escapeHtml(k.key_prefix) + '\')">Revoke</button></td>' +
           '</tr>'
         ).join("");
         c.innerHTML = '<table><thead><tr>' +
-          '<th>Prefix</th><th>Label</th><th>Created</th><th>Last used</th><th></th>' +
+          '<th>Prefix</th><th>Label</th><th>Role</th><th>Created</th><th>Last used</th><th></th>' +
           '</tr></thead><tbody>' + rows + '</tbody></table>';
       } catch (e) {
         c.innerHTML = '<div class="error">Fetch failed: ' + e.message + '</div>';
@@ -271,6 +284,7 @@
     async function mintApiKey() {
       const nameEl = document.getElementById("mint-name");
       const name = nameEl.value.trim();
+      const role = document.getElementById("mint-role").value;
       try {
         const r = await fetch("/api-keys", {
           method: "POST",
@@ -278,7 +292,7 @@
             ...HEADERS,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ name }),
+          body: JSON.stringify({ name, role }),
         });
         if (!r.ok) {
           const text = await r.text();
@@ -739,6 +753,14 @@
             <input type="text" id="admin-mint-project" placeholder="project_id (customer scope only)" style="flex: 1; min-width: 220px;" />
             <input type="date" id="admin-mint-expires" title="Optional expiry (UTC end-of-day)" />
           </div>
+          <div id="admin-role-block" style="margin-top: 8px;">
+            <select id="admin-mint-role" title="What the key may do">
+            <option value="ingest" selected>Send only: sends runs and events, nothing else (give this to your agent)</option>
+            <option value="read">Read: views runs, findings and settings</option>
+            <option value="write">Write: also sends and changes settings</option>
+            <option value="admin">Admin: also manages keys, members and billing</option>
+          </select>
+          </div>
           <div class="scope-picker">
             <label><input type="radio" name="admin-scope" value="customer" checked onchange="onAdminScopeChange()"> Customer scope (project key)</label>
             <label><input type="radio" name="admin-scope" value="admin" onchange="onAdminScopeChange()"> Admin scope (privileged)</label>
@@ -772,6 +794,8 @@
       const confirmBlock = document.getElementById("admin-confirm-block");
       const projInput = document.getElementById("admin-mint-project");
       if (confirmBlock) confirmBlock.classList.toggle("active", adminSelected);
+      const roleBlock = document.getElementById("admin-role-block");
+      if (roleBlock) roleBlock.style.display = adminSelected ? "none" : "block";
       if (projInput) {
         projInput.disabled = adminSelected;
         projInput.placeholder = adminSelected
@@ -847,7 +871,10 @@
 
       const body = { name, scope };
       if (scope === "admin") body.confirm_admin_scope = true;
-      if (scope === "customer") body.project_id = projectID;
+      if (scope === "customer") {
+        body.project_id = projectID;
+        body.role = document.getElementById("admin-mint-role").value;
+      }
       if (expiresAt) body.expires_at = expiresAt;
 
       try {

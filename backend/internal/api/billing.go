@@ -485,6 +485,10 @@ func (h *Handlers) HandleCreatePortal(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "admin") {
 		return
 	}
+	// The portal can cancel the plan, so it follows the downgrade rule.
+	if !h.requireMayWeaken(w, r, "Opening the billing portal, where the plan can be cancelled,") {
+		return
+	}
 	if !h.Stripe.Configured() {
 		billingNotConfigured(w)
 		return

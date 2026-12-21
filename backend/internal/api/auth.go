@@ -319,7 +319,7 @@ func authViaBearer(
 		ctx = context.WithValue(ctx, ctxKeyAPIKeyRole, key.Role)
 	}
 
-	SetProjectIDForLogging(w, key.ProjectID)
+	recordSender(w, key.ProjectID, key.KeyID)
 
 	if detector != nil {
 		detector.RecordRequestForKeyLeak(r.Context(), key.ProjectID, key.KeyPrefix, extractClientIP(r))
@@ -394,7 +394,7 @@ func authViaSessionCookie(
 		ctx = context.WithValue(ctx, ctxKeyUserID, sess.UserID)
 	}
 
-	SetProjectIDForLogging(w, sess.ProjectID)
+	recordSender(w, sess.ProjectID, "")
 
 	next.ServeHTTP(w, r.WithContext(ctx))
 }

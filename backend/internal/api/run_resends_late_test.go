@@ -101,8 +101,11 @@ func TestASlowStartAbandonedAtTheLookupIsAnswered499(t *testing.T) {
 }
 
 // A run started before migration 069 is compared on every field a start
-// saves: a resend claiming another status, an end or a cost is refused
-// as changed, an identical one is answered with the saved status.
+// saves. One whose start fields match but whose end differs (another
+// status, an end or a cost) is answered with the saved status, as the
+// run may have been updated since; with the operator's setting it is
+// refused as changed, as before. A changed start field is always
+// refused; an identical one is answered with the saved status.
 func TestARunStartedBeforeFingerprintsIsComparedOnEveryField(t *testing.T) {
 	c := newChainHarness(t)
 	run := c.exec + "_legacy_all"
@@ -111,16 +114,30 @@ func TestARunStartedBeforeFingerprintsIsComparedOnEveryField(t *testing.T) {
 		t.Fatalf("first: %d %s", rec.Code, rec.Body.String())
 	}
 	c.h.Store = &legacyRunStore{Store: c.st}
-	for name, body := range map[string]string{
+	endOnly := map[string]string{
 		"status":    `{"execution_id":"` + run + `","status":"completed","started_at":"2026-12-18T10:00:00Z","sdk_version":"1"}`,
 		"no status": `{"execution_id":"` + run + `","status":"not-a-status","started_at":"2026-12-18T10:00:00Z","sdk_version":"1"}`,
 		"cost":      `{"execution_id":"` + run + `","status":"started","started_at":"2026-12-18T10:00:00Z","sdk_version":"1","estimated_cost_usd":9}`,
 		"output":    `{"execution_id":"` + run + `","status":"started","started_at":"2026-12-18T10:00:00Z","sdk_version":"1","output_summary":"forged"}`,
 		"end":       `{"execution_id":"` + run + `","status":"started","started_at":"2026-12-18T10:00:00Z","sdk_version":"1","ended_at":"2026-12-18T10:01:00Z"}`,
-	} {
-		if rec := createRun(t, c.h, c.project, body); rec.Code != http.StatusConflict {
-			t.Fatalf("%s: got %d %s, want 409", name, rec.Code, rec.Body.String())
+	}
+	for name, body := range endOnly {
+		rec := createRun(t, c.h, c.project, body)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"started"`) {
+			t.Fatalf("%s: got %d %s, want 200 with the saved status", name, rec.Code, rec.Body.String())
 		}
+	}
+	SetRefuseUncomparedEnds(true)
+	t.Cleanup(func() { SetRefuseUncomparedEnds(false) })
+	for name, body := range endOnly {
+		if rec := createRun(t, c.h, c.project, body); rec.Code != http.StatusConflict {
+			t.Fatalf("%s with the setting: got %d %s, want 409", name, rec.Code, rec.Body.String())
+		}
+	}
+	SetRefuseUncomparedEnds(false)
+	changedStart := `{"execution_id":"` + run + `","status":"completed","started_at":"2026-12-18T10:00:00Z","sdk_version":"2"}`
+	if rec := createRun(t, c.h, c.project, changedStart); rec.Code != http.StatusConflict {
+		t.Fatalf("changed start field: got %d %s, want 409", rec.Code, rec.Body.String())
 	}
 	rec := createRun(t, c.h, c.project, start)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"started"`) {
@@ -169,5 +186,21 @@ func TestARunThatCannotBeReadIsNotTakenForAChange(t *testing.T) {
 	}
 	if n := countAlerts(alerts); n != 0 {
 		t.Fatalf("%d pages for runs that could not be read", n)
+	}
+}
+
+// The operator setting keeps its name, and a value that is neither on
+// nor off is refused, leaving resends answered.
+func TestTheResentEndSettingReadsOnlyOnOrOff(t *testing.T) {
+	if RefuseUncomparedEndsEnv() != "MESEDI_REFUSE_UNCOMPARED_RESENT_ENDS" {
+		t.Fatalf("setting renamed to %s; the pages and README name the old one", RefuseUncomparedEndsEnv())
+	}
+	for raw, want := range map[string]bool{"": false, "0": false, "false": false, "1": true, " TRUE ": true} {
+		if got, err := ParseRefuseUncomparedEnds(raw); err != nil || got != want {
+			t.Errorf("%q: %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	if _, err := ParseRefuseUncomparedEnds("yes"); err == nil {
+		t.Error("an unreadable value was accepted")
 	}
 }

@@ -177,7 +177,7 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 			if budget != nil && budget.over {
 				if logger != nil {
 					logger.Warn("request answered busy: the server's upload memory budget is in use",
-						"path", r.URL.Path, "bytes_read", budget.held)
+						"path", cleanPath(r.URL.Path), "bytes_read", budget.held)
 				}
 				writeUploadMemoryBusy(w)
 				return
@@ -187,14 +187,14 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 				if slow.tooSlow {
 					if logger != nil {
 						logger.Warn("request body slower than the upload speed floor",
-							"path", r.URL.Path, "floor_kb_per_s", slow.perSec/1024, "bytes_read", slow.got)
+							"path", cleanPath(r.URL.Path), "floor_kb_per_s", slow.perSec/1024, "bytes_read", slow.got)
 					}
 					writeUploadTooSlow(w, slow.perSec)
 					return
 				}
 				if slow.unusable && logger != nil {
 					logger.Warn("upload speed floor could not set a read deadline; only a slow trickle is caught",
-						"path", r.URL.Path)
+						"path", cleanPath(r.URL.Path))
 				}
 			}
 			if limit > 0 && int64(len(buf)) > limit {

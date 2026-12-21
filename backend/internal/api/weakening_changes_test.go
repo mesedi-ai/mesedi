@@ -233,6 +233,11 @@ func weakeningCases() []weakenCase {
 			func(h *Handlers) http.HandlerFunc { return h.HandleDowngradeToHobby }}},
 		{name: "close the account", ok: 200, adminOnly: true, ownStore: true, call: weakenCall{"POST", "/billing/close-account", "", nil,
 			func(h *Handlers) http.HandlerFunc { return h.HandleCloseAccount }}},
+		// Billing is not configured in tests, so a let-through call answers 503.
+		{name: "open the billing portal", ok: 503, adminOnly: true, call: weakenCall{"POST", "/billing/portal", "", nil,
+			func(h *Handlers) http.HandlerFunc { return h.HandleCreatePortal }}},
+		{name: "remove the saved card", ok: 503, adminOnly: true, call: weakenCall{"POST", "/billing/payment-method/remove", "", nil,
+			func(h *Handlers) http.HandlerFunc { return h.HandleRemovePaymentMethod }}},
 	}
 }
 

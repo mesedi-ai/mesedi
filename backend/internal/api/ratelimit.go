@@ -175,11 +175,11 @@ func rateLimitMiddleware(logger *slog.Logger, detector *AbuseDetector) Middlewar
 				logger.Warn("rate limit exceeded",
 					"project_id", projectID,
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", cleanPath(r.URL.Path),
 					"retry_after_sec", retryAfter,
 				)
 				if detector != nil {
-					detector.RecordRateLimit(r.Context(), projectID, r.Method, r.URL.Path)
+					detector.RecordRateLimit(r.Context(), projectID, r.Method, cleanPath(r.URL.Path))
 				}
 				writeError(w, http.StatusTooManyRequests,
 					"rate limit exceeded for project "+projectID)

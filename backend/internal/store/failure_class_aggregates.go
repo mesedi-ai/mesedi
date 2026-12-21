@@ -68,32 +68,67 @@ func (s *SQLiteStore) AggregateFailureClassesForMonth(
 	if err != nil {
 		return 0, fmt.Errorf("aggregate failure classes: %w", err)
 	}
-	defer rows.Close()
-
-	now := time.Now().UTC()
-	written := 0
-	for rows.Next() {
-		var fc string
-		var tenants, projects, groups int
-		var execs int64
-		if err := rows.Scan(&fc, &tenants, &projects, &groups, &execs); err != nil {
-			return 0, fmt.Errorf("scan aggregate row: %w", err)
-		}
-		_, err := s.db.ExecContext(ctx, `
-			INSERT OR REPLACE INTO failure_class_aggregates (
-				period_year_month, failure_class,
-				distinct_tenants_count, distinct_projects_count,
-				failure_groups_count, affected_executions_count,
-				aggregated_at
-			)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, period, fc, tenants, projects, groups, execs, now)
-		if err != nil {
-			return 0, fmt.Errorf("upsert aggregate: %w", err)
-		}
-		written++
+	// Every count is read and the read closed before any is written:
+	// SQLite here has one connection, and a write waiting on it while
+	// this read still held it hung every database request.
+	counts, err := readAggregateCounts(rows)
+	if err != nil {
+		return 0, err
 	}
-	return written, rows.Err()
+	now := time.Now().UTC()
+	if err := writeAggregateCounts(ctx, s.db, `
+				INSERT OR REPLACE INTO failure_class_aggregates (
+					period_year_month, failure_class,
+					distinct_tenants_count, distinct_projects_count,
+					failure_groups_count, affected_executions_count,
+					aggregated_at
+				)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+			`, period, counts, now); err != nil {
+		return 0, fmt.Errorf("upsert aggregate: %w", err)
+	}
+	return len(counts), nil
+}
+
+// aggregateCount is one failure class's counts for a month.
+type aggregateCount struct {
+	class                     string
+	tenants, projects, groups int
+	execs                     int64
+}
+
+// writeAggregateCounts saves every count in one transaction with
+// upsert, whose arguments are the period, the count's fields and now.
+func writeAggregateCounts(ctx context.Context, db *sql.DB, upsert, period string, counts []aggregateCount, now time.Time) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op once committed
+	for _, c := range counts {
+		if _, err := tx.ExecContext(ctx, upsert, period, c.class, c.tenants, c.projects, c.groups, c.execs, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// readAggregateCounts reads every row and closes rows, so the caller
+// writes only after the read has let go of its connection.
+func readAggregateCounts(rows *sql.Rows) ([]aggregateCount, error) {
+	defer rows.Close()
+	var out []aggregateCount
+	for rows.Next() {
+		var c aggregateCount
+		if err := rows.Scan(&c.class, &c.tenants, &c.projects, &c.groups, &c.execs); err != nil {
+			return nil, fmt.Errorf("scan aggregate row: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read aggregate rows: %w", err)
+	}
+	return out, nil
 }
 
 // ListFailureClassAggregates returns aggregates ordered period DESC,
@@ -152,38 +187,31 @@ func (s *PostgresStore) AggregateFailureClassesForMonth(
 	if err != nil {
 		return 0, fmt.Errorf("aggregate failure classes (postgres): %w", err)
 	}
-	defer rows.Close()
-
-	now := time.Now().UTC()
-	written := 0
-	for rows.Next() {
-		var fc string
-		var tenants, projects, groups int
-		var execs int64
-		if err := rows.Scan(&fc, &tenants, &projects, &groups, &execs); err != nil {
-			return 0, fmt.Errorf("scan aggregate row: %w", err)
-		}
-		_, err := s.db.ExecContext(ctx, `
-			INSERT INTO failure_class_aggregates (
-				period_year_month, failure_class,
-				distinct_tenants_count, distinct_projects_count,
-				failure_groups_count, affected_executions_count,
-				aggregated_at
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-			ON CONFLICT (period_year_month, failure_class) DO UPDATE SET
-				distinct_tenants_count = EXCLUDED.distinct_tenants_count,
-				distinct_projects_count = EXCLUDED.distinct_projects_count,
-				failure_groups_count = EXCLUDED.failure_groups_count,
-				affected_executions_count = EXCLUDED.affected_executions_count,
-				aggregated_at = EXCLUDED.aggregated_at
-		`, period, fc, tenants, projects, groups, execs, now)
-		if err != nil {
-			return 0, fmt.Errorf("upsert aggregate (postgres): %w", err)
-		}
-		written++
+	// Read and closed before writing, as in the SQLite twin, so the
+	// write never needs a second connection while the read holds one.
+	counts, err := readAggregateCounts(rows)
+	if err != nil {
+		return 0, err
 	}
-	return written, rows.Err()
+	now := time.Now().UTC()
+	if err := writeAggregateCounts(ctx, s.db, `
+				INSERT INTO failure_class_aggregates (
+					period_year_month, failure_class,
+					distinct_tenants_count, distinct_projects_count,
+					failure_groups_count, affected_executions_count,
+					aggregated_at
+				)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+				ON CONFLICT (period_year_month, failure_class) DO UPDATE SET
+					distinct_tenants_count = EXCLUDED.distinct_tenants_count,
+					distinct_projects_count = EXCLUDED.distinct_projects_count,
+					failure_groups_count = EXCLUDED.failure_groups_count,
+					affected_executions_count = EXCLUDED.affected_executions_count,
+					aggregated_at = EXCLUDED.aggregated_at
+			`, period, counts, now); err != nil {
+		return 0, fmt.Errorf("upsert aggregate (postgres): %w", err)
+	}
+	return len(counts), nil
 }
 
 // ListFailureClassAggregates is the Postgres twin.

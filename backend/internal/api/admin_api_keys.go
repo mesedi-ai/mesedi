@@ -40,6 +40,10 @@ type adminCreateKeyRequest struct {
 	// ("2026-12-31T23:59:59Z") or YYYY-MM-DD (parsed as end-of-day
 	// UTC). Empty == never expires. Past timestamps are rejected.
 	ExpiresAt string `json:"expires_at,omitempty"`
+	// Role is the customer-scope key's role: ingest (send only), read,
+	// write or admin. Omitted keeps the old behaviour, a key with no
+	// role, which acts as admin. Refused for admin scope.
+	Role string `json:"role,omitempty"`
 }
 
 // HandleAdminCreateAPIKey mints a new API key. See adminCreateKeyRequest.
@@ -71,6 +75,16 @@ func (h *Handlers) HandleAdminCreateAPIKey(w http.ResponseWriter, r *http.Reques
 	if scope == store.APIKeyScopeAdmin && !req.ConfirmAdminScope {
 		writeError(w, http.StatusBadRequest,
 			"admin scope requires confirm_admin_scope:true")
+		return
+	}
+
+	role := strings.ToLower(strings.TrimSpace(req.Role))
+	switch {
+	case role != "" && scope == store.APIKeyScopeAdmin:
+		writeError(w, http.StatusBadRequest, "role applies to customer-scope keys only")
+		return
+	case role != "" && role != apiKeyRoleIngest && role != apiKeyRoleRead && role != apiKeyRoleWrite && role != apiKeyRoleAdmin:
+		writeError(w, http.StatusBadRequest, "role must be one of: ingest (send only), read, write, admin")
 		return
 	}
 
@@ -124,6 +138,7 @@ func (h *Handlers) HandleAdminCreateAPIKey(w http.ResponseWriter, r *http.Reques
 		CreatedAt: now,
 		Scope:     scope,
 		ExpiresAt: expiresAt,
+		Role:      role,
 	}
 	if err := h.Store.CreateAPIKey(r.Context(), k); err != nil {
 		writeError(w, http.StatusInternalServerError, "create key: "+err.Error())
