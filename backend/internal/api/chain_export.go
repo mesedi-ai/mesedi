@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -110,6 +111,15 @@ func (h *Handlers) buildChainExport(
 		GeneratedAt:     time.Now().UTC(),
 		ProjectID:       projectID,
 		IntervalSeconds: int(interval.Seconds()),
+	}
+
+	// A run id has no length limit and the export holds every id it
+	// lists until it is written, so every hour's ids are charged to the
+	// request at once before any is read (text_list_memory.go).
+	if ok, err := takeExportIDs(ctx, h.exportIDsSizer(projectID, cps, leavesBySeq)); err != nil {
+		return attest.ChainExport{}, fmt.Errorf("size of the exported executions: %w", err)
+	} else if !ok {
+		return attest.ChainExport{}, errUploadMemory
 	}
 
 	totalExecutions := 0
@@ -252,9 +262,20 @@ func (h *Handlers) exportedExecutions(
 		return nil, "", fmt.Errorf("list sealed executions: %w", err)
 	}
 	out := make([]attest.ExportedExecution, 0, len(ids))
+	acct := requestMemAccount(ctx)
 	for _, execID := range ids {
+		// One run is held at a time, charged while it is
+		// (run_read_memory.go).
+		held, ok, err := takeRunRead(ctx, h.Store, acct, execID, projectID, true, runDigestReadFactor, memoryWait)
+		if err != nil {
+			return nil, "", fmt.Errorf("size of %s: %w", execID, err)
+		}
+		if !ok {
+			return nil, "", errUploadMemory
+		}
 		evts, err := h.Store.ListDigestEventsForExecution(ctx, execID, projectID)
 		if err != nil {
+			acct.give(held)
 			return nil, "", fmt.Errorf("events for %s: %w", execID, err)
 		}
 		// ComputeForChain, not Compute: an execution with no events must
@@ -266,6 +287,7 @@ func (h *Handlers) exportedExecutions(
 			return nil, "", fmt.Errorf("digest execution %s: %w", execID, err)
 		}
 		out = append(out, attest.ExportedExecution{ExecutionID: execID, DigestRoot: d.Root})
+		acct.give(held)
 	}
 	return out, "", nil
 }
@@ -333,6 +355,10 @@ func (h *Handlers) HandleChainExport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	export, err := h.buildChainExport(r.Context(), authProjectID, fromSeq, toSeq)
+	if errors.Is(err, errUploadMemory) {
+		writeUploadMemoryBusy(w)
+		return
+	}
 	if err != nil {
 		// The range errors are the caller's to fix and say so plainly;
 		// anything else is ours and must not leak internals.

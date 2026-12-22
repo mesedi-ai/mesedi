@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -46,6 +47,13 @@ func (h *Handlers) HandleListWebhooks(w http.ResponseWriter, r *http.Request) {
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
+		return
+	}
+	// A webhook's name and address have no length limit; the list is
+	// charged before it is read (text_list_memory.go).
+	if !h.holdListRead(w, r, "webhooks", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ProjectWebhooksSize(ctx, authProjectID)
+	}, textListFactor) {
 		return
 	}
 	hooks, err := h.Store.ListProjectWebhooksForProject(r.Context(), authProjectID)
@@ -464,6 +472,13 @@ func (h *Handlers) HandleListWebhookDeliveries(w http.ResponseWriter, r *http.Re
 		limit = 200
 	}
 
+	// A delivery's signature is a run's crash signature, which has no
+	// length limit; charged before it is read (run_list_memory.go).
+	if !h.holdListRead(w, r, "webhook deliveries", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.DeliveriesForWebhookSize(ctx, webhookID, limit)
+	}, listReadFactor) {
+		return
+	}
 	deliveries, err := h.Store.ListDeliveriesForWebhook(r.Context(), webhookID, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list deliveries: "+err.Error())

@@ -9,16 +9,18 @@ package api
 //     means as large as the ceiling allows. Default 8. An operator who
 //     sets 0 has no ceiling, and a project's 0 then switches its limit
 //     off, as before the ceiling existed.
-//   - MESEDI_UPLOAD_QUEUE, how many of a project's event uploads may
-//     wait beyond its scan lanes (requests.scan_lanes, 1 by default).
-//     Default 4, so 5 uploads at once with one lane. Counted before the
-//     body is read; one more is answered 429 with Retry-After, which
-//     both SDKs treat as temporary and send again. "off" removes the
-//     cap.
-//   - MESEDI_UPLOAD_MEMORY_MB, the server-wide budget for request
-//     bodies held in memory after decompression, across all projects.
-//     Default 256. A body that would take the total past it is answered
-//     429 with Retry-After. 0 removes the budget.
+//   - MESEDI_UPLOAD_QUEUE, how many of a project's requests with a body
+//     (event uploads, run starts and ends, settings) may wait beyond its
+//     scan lanes (requests.scan_lanes, 1 by default). Default 4, so 5 at
+//     once with one lane. Counted before the body is read; one more
+//     waits up to 5 seconds for a place and is then answered 429 with
+//     Retry-After, which both SDKs' senders treat as temporary and send
+//     again. "off" removes the cap.
+//   - MESEDI_UPLOAD_MEMORY_MB, the server-wide budget for what requests
+//     hold in memory, across all projects: bodies after decompression,
+//     the checking of them, and reads of a whole run. Default 256. 0
+//     removes the budget. How it is held and shared is in
+//     memory_budget.go.
 //
 // The fourth part, an event whose payload is over the per-event limit
 // being refused while the upload is unpacked rather than after, is in
@@ -34,6 +36,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -67,16 +70,9 @@ var serverBodyCeiling atomic.Int64
 // lanes, -1 for no cap.
 var serverUploadQueue atomic.Int64
 
-// uploadMemory is the server-wide budget and what bodies hold now.
-var uploadMemory struct {
-	budget atomic.Int64 // bytes, 0 for none
-	held   atomic.Int64 // bytes held by bodies being handled
-}
-
 func init() {
 	serverBodyCeiling.Store(bodyCeilingDefaultMB * 1024 * 1024)
 	serverUploadQueue.Store(uploadQueueDefault)
-	uploadMemory.budget.Store(uploadMemoryDefault * 1024 * 1024)
 }
 
 // SetBodyCeilingMB sets the size ceiling; 0 removes it.
@@ -90,9 +86,6 @@ func SetUploadQueue(n int) {
 	}
 	serverUploadQueue.Store(int64(n))
 }
-
-// SetUploadMemoryMB sets the server-wide budget; 0 removes it.
-func SetUploadMemoryMB(mb int) { uploadMemory.budget.Store(int64(mb) * 1024 * 1024) }
 
 // ParseOperatorMB reads a size setting as written in the environment:
 // a whole number of MB from 0 to 1048576, 0 meaning none.
@@ -135,16 +128,22 @@ func underCeiling(projectLimit int64) int64 {
 	return projectLimit
 }
 
-// projectUploads counts each project's event uploads from the moment
-// they are admitted, before the body is read, until they are answered.
+// projectUploads counts each project's requests with a body from the
+// moment they are admitted, before the body is read, until they are
+// answered.
 type projectUploads struct {
-	mu sync.Mutex
-	n  map[string]int // max: one entry per project with an upload in progress
+	mu      sync.Mutex
+	n       map[string]int // max: one entry per project with a request in progress
+	changed chan struct{}  // closed and replaced whenever a place is freed
 }
 
-var uploadsInProgress = &projectUploads{n: make(map[string]int)}
+var uploadsInProgress = &projectUploads{n: make(map[string]int), changed: make(chan struct{})}
 
-// admit takes a place for one more upload, or reports false when the
+// lineWait is how long a request waits for a place in its project's
+// line before 429. A variable so tests can shorten it.
+var lineWait = 5 * time.Second
+
+// admit takes a place for one more request, or reports false when the
 // project already has max in progress.
 func (p *projectUploads) admit(projectID string, max int) bool {
 	p.mu.Lock()
@@ -156,6 +155,30 @@ func (p *projectUploads) admit(projectID string, max int) bool {
 	return true
 }
 
+// admitWait waits up to wait for a place. A waiting request has not
+// read its body, so it holds no memory.
+func (p *projectUploads) admitWait(ctx context.Context, projectID string, max int, wait time.Duration) bool {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		p.mu.Lock()
+		if p.n[projectID] < max {
+			p.n[projectID]++
+			p.mu.Unlock()
+			return true
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		select {
+		case <-changed:
+		case <-deadline.C:
+			return false
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
 func (p *projectUploads) leave(projectID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -163,36 +186,47 @@ func (p *projectUploads) leave(projectID string) {
 	if p.n[projectID] <= 0 {
 		delete(p.n, projectID)
 	}
+	close(p.changed)
+	p.changed = make(chan struct{})
 }
 
-// isEventUpload reports whether the request is an event upload, the
-// requests that wait in a project's scan lanes.
+// isEventUpload reports whether the request is an event upload, whose
+// checking is measured separately from other bodies.
 func isEventUpload(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/events"
 }
 
-// projectUploadQueue admits a project's event upload only while fewer
-// than its lanes plus the operator's queue are in progress. It runs
-// after authentication and before the body is read, so an upload
-// refused here costs no memory.
+// hasBody reports whether the request carries a body: a declared
+// length above 0, or an unknown one (-1, as a chunked body has).
+func hasBody(r *http.Request) bool {
+	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
+}
+
+// projectUploadQueue gives every signed-in request its memory account
+// (memory_budget.go), and admits a project's request with a body only
+// while fewer than its lanes plus the operator's queue are in progress.
+// It runs after authentication and before the body is read, so a
+// request refused here costs no memory.
 func projectUploadQueue(st store.Store, logger *slog.Logger) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, w, r, done := memAccountFor(w, r)
+			defer done()
 			queue := serverUploadQueue.Load()
 			projectID, ok := ProjectIDFromContext(r.Context())
-			if queue < 0 || !ok || projectID == "" || !isEventUpload(r) {
+			if queue < 0 || !ok || projectID == "" || !hasBody(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
 			max := projectScanLanes(r.Context(), st, logger, projectID) + int(queue)
-			if !uploadsInProgress.admit(projectID, max) {
+			if !uploadsInProgress.admitWait(r.Context(), projectID, max, lineWait) {
 				if logger != nil {
-					logger.Warn("upload answered busy: the project has the most uploads in progress the server allows",
-						"project_id", projectID, "most", max)
+					logger.Warn("request answered busy: the project has the most requests with a body in progress the server allows",
+						"project_id", projectID, "most", max, "path", cleanPath(r.URL.Path))
 				}
 				w.Header().Set("Retry-After", strconv.Itoa(uploadRetryAfterSec))
 				writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
-					"this project already has %d uploads being checked or waiting, the most this server allows "+
+					"this project already has %d requests with a body being checked or waiting, the most this server allows "+
 						"(the project's scan lanes plus %s); try again in %d seconds",
 					max, uploadQueueEnv, uploadRetryAfterSec))
 				return
@@ -233,83 +267,58 @@ func zstdDecoderOptions() []zstd.DOption {
 	}
 }
 
-// reserveUploadMemory holds n bytes of the budget, or reports false when
-// that would pass it. With no budget it always succeeds and holds
-// nothing.
-func reserveUploadMemory(n int64) bool {
-	if !budgetOn() {
-		return true
-	}
-	if uploadMemory.held.Add(n) > uploadMemory.budget.Load() {
-		uploadMemory.held.Add(-n)
-		return false
-	}
-	return true
-}
-
-// releaseUploadMemory gives back what reserveUploadMemory held.
-func releaseUploadMemory(n int64) {
-	if budgetOn() {
-		uploadMemory.held.Add(-n)
-	}
-}
-
-// uploadCheckFactor is how many times its unpacked size an upload holds
-// from the budget while its events are decoded and checked, beyond the
-// body itself. Measured on 21 December 2026 with the costliest shape,
-// many tiny events: an 8 MB upload of 46,600 events raised the server's
-// memory by about 85 MB beyond its body, 10.6 times its size.
+// uploadCheckFactor is how many times its unpacked size an event upload
+// holds from the budget while its events are decoded and checked, beyond
+// the body itself. Measured on 21 December 2026 with the costliest
+// shape, many tiny events: an 8 MB upload of 46,600 events raised the
+// server's memory by about 85 MB beyond its body, 10.6 times its size.
 const uploadCheckFactor = 12
 
-// uploadCheckCharge is what an upload of n unpacked bytes holds for its
-// checking; an unknown length (the budget off) holds nothing.
-func uploadCheckCharge(n int64) int64 {
+// bodyCheckFactor is the same for every other body: a run's start or
+// end, whose text is cleaned of secrets field by field. Measured on 21
+// December 2026 over plain text and the costliest shapes found: plain
+// text 39 times its body; card-like digit groups 82 times, private key
+// headers 55, percent-encoding 44 (2 MB summaries; larger ones cost
+// less per byte). Charged at 96, above the costliest measured.
+const bodyCheckFactor = 96
+
+// bodyCheckCharge is what a body of n unpacked bytes holds while the
+// handler checks it.
+func bodyCheckCharge(r *http.Request, n int64) int64 {
 	if n <= 0 {
 		return 0
 	}
-	return n * uploadCheckFactor
+	if isEventUpload(r) {
+		return n * uploadCheckFactor
+	}
+	return n * bodyCheckFactor
 }
 
 // errUploadMemory reports that a body would take the server past its
 // memory budget.
-var errUploadMemory = fmt.Errorf("the server's memory budget for uploads is in use")
+var errUploadMemory = fmt.Errorf("the server's memory budget is in use")
 
-// budgetReader counts the bytes it reads against the server-wide
-// budget. held is what this body has taken; release returns it.
+// budgetReader charges the bytes it reads to the request's account,
+// waiting for memory as takeWait does.
 type budgetReader struct {
+	ctx  context.Context
 	r    io.Reader
-	held int64
+	acct *memAccount
 	over bool
 }
 
 func (b *budgetReader) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
-	if n > 0 {
-		b.held += int64(n)
-		if uploadMemory.held.Add(int64(n)) > uploadMemory.budget.Load() {
-			b.over = true
-			return n, errUploadMemory
-		}
+	if n > 0 && !b.acct.takeWait(b.ctx, int64(n), memoryWait) {
+		b.over = true
+		return n, errUploadMemory
 	}
 	return n, err
 }
 
-func (b *budgetReader) release() {
-	if b.held > 0 {
-		uploadMemory.held.Add(-b.held)
-		b.held = 0
-	}
-}
-
-// budgetOn reports whether the server-wide budget applies.
-func budgetOn() bool { return uploadMemory.budget.Load() > 0 }
-
 func writeUploadMemoryBusy(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", strconv.Itoa(uploadRetryAfterSec))
 	writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
-		"the server is holding as many uploads in memory as its budget allows (%s); try again in %d seconds",
+		"the server is holding as much in memory for requests as its budget allows (%s); try again in %d seconds",
 		uploadMemoryEnv, uploadRetryAfterSec))
 }
-
-// uploadMemoryHeld is what bodies hold now; for tests.
-func uploadMemoryHeld(context.Context) int64 { return uploadMemory.held.Load() }

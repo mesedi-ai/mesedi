@@ -69,6 +69,7 @@ func TestCustomRulesKeepTheirMeaningUnderMarks(t *testing.T) {
 // text of the same length: the counted repeats in the link pattern made it
 // 27 times longer.
 func TestBracketsCostNoMoreThanOrdinaryText(t *testing.T) {
+	skipStopwatchUnderRace(t)
 	timeIt := func(unit string) time.Duration {
 		text := strings.Repeat(unit, (64<<10)/len(unit))
 		return fastestOfThree(func() { DetectInjectionSpan(text, nil) })

@@ -22,6 +22,7 @@ import (
 func TestBudgetCeilingAndRetentionEndpoints(t *testing.T) {
 	const projectID = "proj_bc"
 	h, st := newHandlerCoverageHarness(t, projectID)
+	h.Stripe = takesPayments // the per-plan retention caps checked below
 
 	t.Run("CeilingEmptyStateIs404", func(t *testing.T) {
 		rec := httptest.NewRecorder()

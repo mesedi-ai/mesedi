@@ -143,7 +143,7 @@ func (h *Handlers) clampRetentionForTier(
 	ctx context.Context,
 	projectID, actorEmail, fromTier, toTier string,
 ) error {
-	cap, allowIndefinite := tierRetentionCap(toTier)
+	cap, allowIndefinite := h.retentionCap(toTier)
 	current, err := h.Store.GetProjectRetentionDays(ctx, projectID)
 	if err != nil {
 		return fmt.Errorf("read retention: %w", err)

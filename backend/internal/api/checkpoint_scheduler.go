@@ -481,9 +481,22 @@ func (s *CheckpointScheduler) digestFold(
 	}
 	out := make([]store.ExecutionDigest, 0, len(ids))
 	roots := make([]string, 0, len(ids))
+	// One run is held at a time, charged to the server's memory budget
+	// while it is; a run the budget cannot take in time fails this hour,
+	// which the next tick tries again (run_read_memory.go).
+	acct := newMemAccount(projectID)
+	defer acct.close()
 	for i, execID := range ids {
+		held, ok, err := takeRunRead(ctx, s.Store, acct, execID, projectID, true, runDigestReadFactor, digestMemoryWait)
+		if err != nil {
+			return "", nil, fmt.Errorf("size of %s: %w", execID, err)
+		}
+		if !ok {
+			return "", nil, fmt.Errorf("events for %s: %w", execID, errUploadMemory)
+		}
 		evts, err := s.Store.ListDigestEventsForExecution(ctx, execID, projectID)
 		if err != nil {
+			acct.give(held)
 			return "", nil, fmt.Errorf("events for %s: %w", execID, err)
 		}
 		var d attest.Digest
@@ -504,6 +517,7 @@ func (s *CheckpointScheduler) digestFold(
 			ExecutionID: execID, ProjectID: projectID, Position: i,
 			Root: d.Root, LeafCount: d.LeafCount, Algorithm: d.Algorithm,
 		})
+		acct.give(held)
 	}
 	root, err := attest.RootOverExecutionDigests(roots)
 	if err != nil {

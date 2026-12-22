@@ -26,12 +26,18 @@ func (h *Handlers) HandleListFailureGroups(w http.ResponseWriter, r *http.Reques
 	q := normalizeListQuery(r.URL.Query().Get("q"))
 	includeResolved := r.URL.Query().Get("include_resolved") == "true"
 
-	groups, err := h.Store.ListFailureGroups(r.Context(), authProjectID, store.ListFailureGroupsOpts{
+	opts := store.ListFailureGroupsOpts{
 		Q:               q,
 		IncludeResolved: includeResolved,
 		Limit:           limit,
 		Offset:          offset,
-	})
+	}
+	// A group's signature and sample run id have no length limit; the
+	// list is charged before it is read (text_list_memory.go).
+	if !h.holdListRead(w, r, "failure groups", h.failureGroupsSizer(authProjectID, opts), textListFactor) {
+		return
+	}
+	groups, err := h.Store.ListFailureGroups(r.Context(), authProjectID, opts)
 	if err != nil {
 		h.Logger.Error("list failure_groups failed",
 			"project_id", authProjectID,

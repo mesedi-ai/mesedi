@@ -1,8 +1,8 @@
 // Package mail sends transactional email via Resend.
 //
 // The Mailer interface decouples the signup handler from the
-// concrete provider; tests and local-dev runs without RESEND_API_KEY
-// configured use NoopMailer, which silently swallows every send.
+// concrete provider; a server without RESEND_API_KEY configured uses
+// NoopMailer, which sends nothing and writes each email to the log.
 //
 // Welcome email is the only template that ships in this
 // slice. Day-1 and day-3 nudges land later once a scheduled-job
@@ -61,122 +61,114 @@ type Mailer interface {
 	Enabled() bool
 }
 
-// NoopMailer accepts every send and discards it. Used when no
-// RESEND_API_KEY is configured. Logs at debug so dev runs aren't
-// silent.
+// NoopMailer is the mailer of a server with no mail service (no
+// RESEND_API_KEY). It sends nothing and writes each email it would have
+// sent to the server's own log at Info instead, so the person running
+// the server can pass it on. The emails that carry a one-time code or
+// link (the welcome email with its confirm link, the sign-in link and
+// the team invite) are logged whole, link included; the rest are
+// logged by kind and their main facts.
 type NoopMailer struct {
 	Logger *slog.Logger
 }
 
-func (m NoopMailer) SendWelcome(ctx context.Context, in WelcomeInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: welcome (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"project", in.ProjectName,
-		)
+// unsentMessage labels every email a NoopMailer logs.
+const unsentMessage = "mail not sent: this server has no mail service (RESEND_API_KEY is not set); the email it would have sent follows"
+
+// logUnsent writes one unsent email to the log. attrs are the facts
+// that email carries, after its kind and recipient.
+func (m NoopMailer) logUnsent(kind, to string, attrs ...any) { // any: slog's key and value pairs
+	if m.Logger == nil {
+		return
 	}
+	m.Logger.Info(unsentMessage, append([]any{"kind", kind, "to", logAddress(to)}, attrs...)...) // any: slog's key and value pairs
+}
+
+func (m NoopMailer) SendWelcome(ctx context.Context, in WelcomeInput) error {
+	m.logUnsent("welcome", in.ToEmail,
+		"subject", "Welcome to Mesedi",
+		"confirm_link", in.VerifyURL,
+		"text", welcomeText(in),
+	)
 	return nil
 }
 
 func (m NoopMailer) SendSuspensionWarning(ctx context.Context, in SuspensionWarningInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: suspension warning (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"project", in.ProjectName,
-			"signal_kind", in.SignalKind,
-		)
-	}
+	m.logUnsent("suspension warning", in.ToEmail,
+		"project", in.ProjectName,
+		"signal_kind", in.SignalKind,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendBudgetCeilingBreach(ctx context.Context, in BudgetCeilingBreachInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: budget ceiling breach (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"burn_usd", in.BurnUSD,
-			"ceiling_usd", in.CeilingUSD,
-		)
-	}
+	m.logUnsent("budget ceiling breach", in.ToEmail,
+		"burn_usd", in.BurnUSD,
+		"ceiling_usd", in.CeilingUSD,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: org invite (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"org", in.OrgName,
-			"role", in.Role,
-			"inviter", in.InviterEmail,
-		)
-	}
+	subject, text := orgInviteText(in)
+	m.logUnsent("team invite", in.ToEmail,
+		"subject", subject,
+		"accept_link", in.AcceptURL,
+		"text", text,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendHobbyBillingNotification(ctx context.Context, in HobbyBillingNotificationInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: hobby billing notification (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"kind", string(in.Kind),
-			"project", in.ProjectName,
-			"amount_usd", in.AmountUSD,
-		)
-	}
+	m.logUnsent("billing notification", in.ToEmail,
+		"billing_kind", string(in.Kind),
+		"project", in.ProjectName,
+		"amount_usd", in.AmountUSD,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendDowngradeScheduled(ctx context.Context, in DowngradeScheduledInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: downgrade scheduled (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"project", in.ProjectName,
-			"period_end", in.PeriodEnd,
-			"immediate_flip", in.ImmediateFlip,
-		)
-	}
+	m.logUnsent("downgrade scheduled", in.ToEmail,
+		"project", in.ProjectName,
+		"period_end", in.PeriodEnd,
+		"immediate_flip", in.ImmediateFlip,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendTierSettingsClamped(ctx context.Context, in TierSettingsClampedInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: tier settings clamped (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"project", in.ProjectName,
-			"setting", in.Setting,
-			"old_value", in.OldValue,
-			"new_value", in.NewValue,
-			"new_tier", in.NewTier,
-		)
-	}
+	m.logUnsent("plan settings reduced", in.ToEmail,
+		"project", in.ProjectName,
+		"setting", in.Setting,
+		"old_value", in.OldValue,
+		"new_value", in.NewValue,
+		"new_tier", in.NewTier,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendAccountClosed(ctx context.Context, in AccountClosedInput) error {
-	if m.Logger != nil {
-		m.Logger.Debug("mail: account closed (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"project", in.ProjectName,
-			"closed_at", in.ClosedAt,
-		)
-	}
+	m.logUnsent("account closed", in.ToEmail,
+		"project", in.ProjectName,
+		"closed_at", in.ClosedAt,
+	)
 	return nil
 }
 
 func (m NoopMailer) SendMagicLink(ctx context.Context, in MagicLinkInput) error {
-	if m.Logger != nil {
-		// Log the URL at debug so dev runs can copy/paste it from the
-		// log instead of needing a real Resend account.
-		m.Logger.Debug("mail: magic-link (noop, no RESEND_API_KEY)",
-			"to", logAddress(in.ToEmail),
-			"sign_in_url", in.SignInURL,
-			"expires_at", in.ExpiresAt,
-		)
-	}
+	subject, text := magicLinkText(in)
+	m.logUnsent("sign-in link", in.ToEmail,
+		"subject", subject,
+		"sign_in_link", in.SignInURL,
+		"expires_at", in.ExpiresAt,
+		"text", text,
+	)
 	return nil
 }
 
-// Enabled reports whether this Noop mailer actually sends anything.
-// Always false; callers can use this to skip pre-render work when no
-// mailer is wired.
+// Enabled reports whether this mailer delivers email. Always false;
+// callers use it to skip work only a delivered email needs.
 func (m NoopMailer) Enabled() bool { return false }
 
 // ResendMailer posts transactional sends to Resend's HTTP API. No
@@ -388,13 +380,11 @@ func (m *ResendMailer) SendBudgetCeilingBreach(ctx context.Context, in BudgetCei
 	return nil
 }
 
-// SendOrgInvite renders and ships the team-invite email. The
-// invitee receives a link to the accept page carrying the token.
-func (m *ResendMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) error {
-	subject := fmt.Sprintf("%s invited you to %s on Mesedi",
+// orgInviteText is the subject and plain text of the team-invite email.
+func orgInviteText(in OrgInviteInput) (subject, text string) {
+	subject = fmt.Sprintf("%s invited you to %s on Mesedi",
 		in.InviterEmail, in.OrgName)
-
-	textBody := fmt.Sprintf(
+	text = fmt.Sprintf(
 		"%s has invited you to join the %s organization on Mesedi as a %s.\n\n"+
 			"Accept the invite: %s\n\n"+
 			"This invite expires on %s. If you weren't expecting this, you can ignore the message.\n",
@@ -402,6 +392,13 @@ func (m *ResendMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) err
 		in.AcceptURL,
 		in.ExpiresAt.Format("Jan 2, 2006"),
 	)
+	return subject, text
+}
+
+// SendOrgInvite renders and ships the team-invite email. The
+// invitee receives a link to the accept page carrying the token.
+func (m *ResendMailer) SendOrgInvite(ctx context.Context, in OrgInviteInput) error {
+	subject, textBody := orgInviteText(in)
 	htmlBody := fmt.Sprintf(
 		"<p><strong>%s</strong> has invited you to join the <strong>%s</strong> "+
 			"organization on Mesedi as a <strong>%s</strong>.</p>"+
@@ -878,20 +875,26 @@ func (m *ResendMailer) SendAccountClosed(ctx context.Context, in AccountClosedIn
 	return nil
 }
 
-// SendMagicLink ships the one-time sign-in link email. Body
-// is intentionally austere: one URL, a short expiry note, no
-// branding or marketing. Customers expect transactional auth mail to
-// look transactional; HTML-heavy templates raise phishing concerns.
-func (m *ResendMailer) SendMagicLink(ctx context.Context, in MagicLinkInput) error {
-	subject := "Your Mesedi sign-in link"
+// magicLinkText is the subject and plain text of the sign-in email.
+func magicLinkText(in MagicLinkInput) (subject, text string) {
 	expiresIn := time.Until(in.ExpiresAt).Round(time.Minute)
-	textBody := fmt.Sprintf(
+	text = fmt.Sprintf(
 		"Click the link below to sign in to Mesedi.\n\n"+
 			"%s\n\n"+
 			"This link is valid for %s and can be used once.\n"+
 			"If you did not request this, you can ignore the email.\n",
 		in.SignInURL, expiresIn,
 	)
+	return "Your Mesedi sign-in link", text
+}
+
+// SendMagicLink ships the one-time sign-in link email. Body
+// is intentionally austere: one URL, a short expiry note, no
+// branding or marketing. Customers expect transactional auth mail to
+// look transactional; HTML-heavy templates raise phishing concerns.
+func (m *ResendMailer) SendMagicLink(ctx context.Context, in MagicLinkInput) error {
+	subject, textBody := magicLinkText(in)
+	expiresIn := time.Until(in.ExpiresAt).Round(time.Minute)
 	htmlBody := fmt.Sprintf(
 		"<p>Click the link below to sign in to Mesedi.</p>"+
 			"<p><a href=\"%s\">%s</a></p>"+

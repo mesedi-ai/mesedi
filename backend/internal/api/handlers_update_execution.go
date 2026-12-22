@@ -99,6 +99,13 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		))
 		return
 	}
+	// A run's end reads the whole run for its checks. The memory is
+	// held before anything is saved, so a run end answered busy changes
+	// nothing and can be sent again (run_read_memory.go).
+	if patch.Status.IsTerminal() &&
+		!h.holdRunRead(w, r, executionID, authProjectID, false, runEndReadFactor) {
+		return
+	}
 
 	// Branch on the four meaningful transitions.
 	now := time.Now().UTC()
@@ -260,7 +267,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 			)
 		}
 		detectorThresholds = LoadProjectDetectorThresholds(
-			r.Context(), h.Store, h.Logger, authProjectID, thresholdTier, auditWriter,
+			r.Context(), h.Store, h.Logger, authProjectID, h.planTier(thresholdTier), auditWriter,
 		)
 	}
 
@@ -881,6 +888,15 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
+			// After the answer, so charged to its own account and given
+			// back when the emission ends (run_read_memory.go).
+			acct := newMemAccount(authProjectID)
+			defer acct.close()
+			if _, ok, mErr := takeRunRead(ctx, h.Store, acct, executionID, authProjectID, false, runDetailReadFactor, 30*time.Second); mErr != nil || !ok {
+				h.Logger.Warn("otel: emission skipped: the run's size could not be read or the server's memory budget stayed in use",
+					"execution_id", executionID)
+				return
+			}
 			finalExec, gErr := h.Store.GetExecution(ctx, executionID, authProjectID)
 			if gErr != nil {
 				h.Logger.Warn("otel: load execution for emission failed",

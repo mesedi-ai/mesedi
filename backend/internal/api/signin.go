@@ -81,7 +81,7 @@ type SigninResponse struct {
 	OK bool `json:"ok"`
 	// APIKey is the legacy mesedi_sk_... bearer the dashboard used
 	// before . As of step 4 (2026-06-16) we only populate it
-	// when SessionToken minting failed, so the dashboard's worker
+	// when no HandoffCode could be issued, so the dashboard's worker
 	// route has a fallback credential to write into the legacy
 	// localStorage path. On the happy path APIKey is empty and the
 	// omitempty tag drops it from the JSON wire payload entirely.
@@ -90,20 +90,21 @@ type SigninResponse struct {
 	ProjectName string `json:"project_name"`
 	KeyPrefix   string `json:"key_prefix"`
 	Warning     string `json:"warning"`
-	// SessionToken is the raw HttpOnly cookie value the dashboard
-	// Worker writes onto its browser-facing response (Batch 2).
-	// The backend persists only the SHA-256 hash in the sessions
-	// table; this raw value is shown exactly once, in this response.
-	// Empty only if session creation failed; the dashboard treats
-	// this as the primary success signal post--step-4.
-	SessionToken string `json:"session_token,omitempty"`
-	// SessionExpiresAt mirrors SessionToken's expires_at column from
-	// the sessions table as an RFC 3339 string. Lets the Worker set
-	// the cookie Max-Age without re-deriving the TTL on its side.
-	SessionExpiresAt string `json:"session_expires_at,omitempty"`
+	// HandoffCode is the one-time code the dashboard Worker sends the
+	// browser to GET /auth/session-handoff with. The API redeems it
+	// once, creates the session there and sets the session cookie for
+	// its own address alone, so the Worker never holds the session
+	// token (session_handoff.go). Only the code's SHA-256 is stored;
+	// the raw value is shown exactly once, in this response. Empty
+	// only if the code could not be stored; the dashboard treats it
+	// as the success signal.
+	HandoffCode string `json:"handoff_code,omitempty"`
+	// HandoffExpiresAt is when HandoffCode stops working, as an
+	// RFC 3339 string: SessionHandoffTTL after it was issued.
+	HandoffExpiresAt string `json:"handoff_expires_at,omitempty"`
 	// NeedsTOTP is true when the user has 2FA enabled and
 	// the signin path is pausing for the customer to enter their
-	// authenticator-app code. When true, SessionToken is empty and
+	// authenticator-app code. When true, HandoffCode is empty and
 	// PendingToken / PendingTokenExpiresAt are populated; the
 	// dashboard Worker should redirect to the 6-digit-code prompt
 	// page and POST {pending_token, code} to /auth/2fa-verify when
@@ -321,37 +322,16 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			"error", totpErr.Error(), "email", cleanLogText(email))
 	}
 
-	// 6b. Batch 2: also create a real session row + return its
-	//     raw token to the Worker. The dashboard's Worker writes the
-	//     raw token into a browser-side HttpOnly cookie in Batch 3;
-	//     once the dashboard is fully cut over we drop the API key
-	//     from this response. Best-effort: a session-create failure
-	//     does NOT roll back the signin because the API-key path
-	//     still works for legacy / SDK consumers.
-	var sessionToken string
-	var sessionExpiresAt time.Time
-	rawSess, sessHash, sessErr := MintSessionToken()
-	if sessErr != nil {
-		h.Logger.Warn("signin: mint session token failed (API-key path still works)",
-			"error", sessErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
-	} else {
-		sessionExpiresAt = now.Add(SessionTTL)
-		sess := &store.Session{
-			TokenHash:  sessHash,
-			UserID:     email,
-			ProjectID:  project.ProjectID,
-			CreatedAt:  now,
-			ExpiresAt:  sessionExpiresAt,
-			LastUsedAt: now,
-			UserAgent:  h.sessionUserAgent(r.Context(), r.Header.Get("User-Agent")),
-			IPAddress:  extractClientIP(r),
-		}
-		if persistErr := h.Store.CreateSession(r.Context(), sess); persistErr != nil {
-			h.Logger.Warn("signin: persist session failed (API-key path still works)",
-				"error", persistErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
-		} else {
-			sessionToken = rawSess
-		}
+	// 6b. Issue the one-time handoff code the browser carries to
+	//     GET /auth/session-handoff, where the API creates the
+	//     session and sets the cookie for its own address alone
+	//     (session_handoff.go). Best-effort: a failure here does NOT
+	//     roll back the signin because the API-key path still works
+	//     for legacy / SDK consumers.
+	handoffCode, handoffExpiresAt, handoffErr := h.issueSessionHandoffCode(r, email, project.ProjectID, false, now)
+	if handoffErr != nil {
+		h.Logger.Warn("signin: issue session handoff code failed (API-key path still works)",
+			"error", handoffErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)
 	}
 
 	h.Logger.Info("signin ok",
@@ -359,14 +339,15 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 		"key_prefix", prefix,
 		"email", cleanLogText(email),
 		"source", source,
-		"session_created", sessionToken != "",
+		"handoff_issued", handoffCode != "",
 	)
 
-	// 7. Return the session token + project metadata to the dashboard
-	//    Worker. The Worker writes session_token into the HttpOnly
-	//    mesedi_session cookie that authenticates every subsequent
-	//    dashboard request. The raw values never live in URL query
-	//    strings, Referer headers, or server logs.
+	// 7. Return the handoff code + project metadata to the dashboard
+	//    Worker. The Worker sends the browser to the API with the
+	//    code, and the API sets the HttpOnly mesedi_session cookie
+	//    that authenticates every subsequent dashboard request. The
+	//    session token itself never leaves the API except in that
+	//    cookie, and is never in a URL, a Referer header or a log.
 	//
 	//    step 4 (2026-06-16): we no longer return APIKey on the
 	//    happy path. The dashboard's session cookie is now the only
@@ -385,11 +366,11 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprint(store.APIKeyLoginExpiryDays) +
 			" days. Hidden from the API keys list.",
 	}
-	if sessionToken != "" {
-		resp.SessionToken = sessionToken
-		resp.SessionExpiresAt = sessionExpiresAt.UTC().Format(time.RFC3339Nano)
+	if handoffCode != "" {
+		resp.HandoffCode = handoffCode
+		resp.HandoffExpiresAt = handoffExpiresAt.UTC().Format(time.RFC3339Nano)
 	} else {
-		// Session mint failed; fall back to api_key-only auth so the
+		// No handoff code; fall back to api_key-only auth so the
 		// dashboard's legacy localStorage path can keep the user in.
 		resp.APIKey = rawKey
 	}

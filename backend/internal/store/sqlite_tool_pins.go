@@ -72,12 +72,7 @@ func (s *SQLiteStore) ListToolContractPins(
 	ctx context.Context,
 	projectID string,
 ) ([]*ToolContractPin, error) {
-	rows, err := s.db.QueryContext(
-		ctx,
-		`SELECT project_id, tool_name, kind, pinned_hash, created_at, updated_at
-		 FROM tool_contract_pins
-		 WHERE project_id = ?
-		 ORDER BY tool_name ASC, kind ASC`,
+	rows, err := s.db.QueryContext(ctx, sqliteToolPinsQuery,
 		projectID,
 	)
 	if err != nil {
@@ -100,6 +95,13 @@ func (s *SQLiteStore) ListToolContractPins(
 	}
 	return out, nil
 }
+
+// sqliteToolPinsQuery is ListToolContractPins's query (project id),
+// shared with ToolContractPinsSize.
+const sqliteToolPinsQuery = `SELECT project_id, tool_name, kind, pinned_hash, created_at, updated_at
+		 FROM tool_contract_pins
+		 WHERE project_id = ?
+		 ORDER BY tool_name ASC, kind ASC`
 
 // UpsertToolContractPin records the approved contract hash for
 // (projectID, toolName, kind), replacing any existing pin for the

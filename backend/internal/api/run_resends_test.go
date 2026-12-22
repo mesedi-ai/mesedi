@@ -210,6 +210,7 @@ func TestAResentRunStartIsAnsweredBeforeTheBillingCap(t *testing.T) {
 		t.Fatalf("first: %d %s", rec.Code, rec.Body.String())
 	}
 	c.h.Store = &pastCapStore{Store: c.st}
+	c.h.Stripe = takesPayments // the billing cap is a plan limit
 	if rec := createRun(t, c.h, c.project, `{"execution_id":"`+run+`_new","status":"started"}`); rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("a new run past the cap: got %d, want 402", rec.Code)
 	}

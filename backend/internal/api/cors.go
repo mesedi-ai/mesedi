@@ -4,7 +4,9 @@
 // directly. Production origins are mesedi.ai (marketing) and
 // app.mesedi.ai (dashboard). Preview deployments are served from
 // Cloudflare Workers under *.workers.dev; local dev uses
-// localhost:3000 (default Next.js dev server).
+// localhost:3000 (default Next.js dev server). A self-hosted server
+// also allows the origin of its own dashboard, MESEDI_DASHBOARD_URL
+// (AllowDashboardOrigin), so a dashboard on its own hostname works.
 //
 // Handles the CORS preflight OPTIONS request inline (returns 204 with
 // the appropriate Access-Control-* headers) and forwards everything
@@ -17,8 +19,11 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 // allowedOrigins is the set of explicit, exact-match origins permitted
@@ -31,13 +36,55 @@ var allowedOrigins = map[string]struct{}{
 	"http://127.0.0.1:3000": {},
 }
 
+// dashboardOrigin is the origin of this server's own dashboard, set
+// once at start from MESEDI_DASHBOARD_URL. Nil when none is set.
+var dashboardOrigin atomic.Pointer[string]
+
+// AllowDashboardOrigin allows the origin of the dashboard at rawURL, in
+// addition to the fixed origins above, which stay allowed whatever it
+// is. An empty rawURL allows nothing more. The origin is the scheme and
+// host of rawURL as a browser sends it: lower case, with no path and
+// no default port.
+func AllowDashboardOrigin(rawURL string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		dashboardOrigin.Store(nil)
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("dashboard URL %q: %w", rawURL, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("dashboard URL %q: must start with http:// or https://", rawURL)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || u.User != nil {
+		return fmt.Errorf("dashboard URL %q: must name a host and nothing else before it", rawURL)
+	}
+	origin := scheme + "://" + host
+	if strings.Contains(host, ":") {
+		origin = scheme + "://[" + host + "]"
+	}
+	if port := u.Port(); port != "" && !(scheme == "http" && port == "80") && !(scheme == "https" && port == "443") {
+		origin += ":" + port
+	}
+	dashboardOrigin.Store(&origin)
+	return nil
+}
+
 // isAllowedOrigin reports whether origin should be allowed by CORS.
-// Matches exact entries in allowedOrigins, plus any Cloudflare Workers
+// Matches exact entries in allowedOrigins, the origin of this server's
+// own dashboard (AllowDashboardOrigin), plus any Cloudflare Workers
 // preview deployment URL for the mesedi-web project. CF preview URLs
 // look like https://mesedi-web.<account-subdomain>.workers.dev or
 // https://<hash>-mesedi-web.<account-subdomain>.workers.dev.
 func isAllowedOrigin(origin string) bool {
 	if _, ok := allowedOrigins[origin]; ok {
+		return true
+	}
+	if own := dashboardOrigin.Load(); own != nil && origin == *own {
 		return true
 	}
 	// Cloudflare Workers preview origins.

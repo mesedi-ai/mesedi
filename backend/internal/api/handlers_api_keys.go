@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,13 @@ func (h *Handlers) HandleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
+		return
+	}
+	// A key's name has no length limit; the list is charged before it is
+	// read (text_list_memory.go).
+	if !h.holdListRead(w, r, "api keys", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.APIKeysForProjectSize(ctx, authProjectID)
+	}, textListFactor) {
 		return
 	}
 	keys, err := h.Store.ListAPIKeysForProject(r.Context(), authProjectID)
@@ -57,13 +65,15 @@ func (h *Handlers) HandleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 // the raw key immediately; a lost raw key requires a new mint.
 //
 // Request body (optional): {"name": "human-readable label",
-// "role": "admin|write|read|ingest"}. When role is omitted the minted
-// key inherits the caller's user role (legacy behavior); when present,
-// the minted key resolves to that role verbatim regardless of the
-// caller's identity, the mechanism that lets an admin create
-// scoped credentials for CI, monitoring scripts, or partners.
-// "ingest" is the send-only key an agent should hold (key_roles.go);
-// it is a key-only role, never a member's.
+// "role": "admin|write|read|ingest"}. The minted key resolves to that
+// role verbatim regardless of the caller's identity, the mechanism
+// that lets an admin create scoped credentials for CI, monitoring
+// scripts, or partners. When role is omitted the key is send-only
+// ("ingest", key_roles.go), the key an agent should hold; it is a
+// key-only role, never a member's. Making an admin or write key hands
+// out the power to change monitoring, so it needs a person signed in
+// to the dashboard unless the project allows API keys to make changes
+// that weaken monitoring (requireMayGrant).
 func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "admin") {
 		return
@@ -99,10 +109,17 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	// pasting "ADMIN" from a form doesn't get a confusing 400.
 	role := strings.ToLower(strings.TrimSpace(body.Role))
 	switch role {
-	case "", apiKeyRoleAdmin, apiKeyRoleWrite, apiKeyRoleRead, apiKeyRoleIngest:
+	case "":
+		// A key made without naming a role can only send, so a key
+		// handed out without thought cannot change anything.
+		role = apiKeyRoleIngest
+	case apiKeyRoleAdmin, apiKeyRoleWrite, apiKeyRoleRead, apiKeyRoleIngest:
 		// ok
 	default:
 		writeError(w, http.StatusBadRequest, createKeyRoleMessage)
+		return
+	}
+	if !h.requireMayGrantKeyRole(w, r, role) {
 		return
 	}
 
@@ -172,7 +189,20 @@ func (h *Handlers) HandleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 
 // createKeyRoleMessage is the refusal for a role a key cannot have.
 const createKeyRoleMessage = "role must be one of: ingest (send only), read, write, admin " +
-	"(or omit to inherit caller's role)"
+	"(or omit for send only)"
+
+// requireMayGrantKeyRole applies requireMayGrant to making an admin or
+// write key; a read or send-only key gives out no power to change
+// anything, so any admin may make one.
+func (h *Handlers) requireMayGrantKeyRole(w http.ResponseWriter, r *http.Request, role string) bool {
+	switch role {
+	case apiKeyRoleAdmin:
+		return h.requireMayGrant(w, r, "Making an admin key gives out the power to weaken monitoring")
+	case apiKeyRoleWrite:
+		return h.requireMayGrant(w, r, "Making a write key gives out the power to change monitoring settings")
+	}
+	return true
+}
 
 // HandleRevokeAPIKey hard-deletes an API key. Project-scoped via the
 // Store method's project_id guard. Admin-only (RBAC): a Read or

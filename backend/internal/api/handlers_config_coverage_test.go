@@ -89,6 +89,7 @@ func seedCoverageExecution(t *testing.T, st *store.SQLiteStore, projectID, execI
 func TestDetectorConfigEndpointsRoundTripAndBounds(t *testing.T) {
 	const projectID = "proj_cfg"
 	h, _ := newHandlerCoverageHarness(t, projectID)
+	h.Stripe = takesPayments // the per-plan caps checked below
 
 	do := func(fn http.HandlerFunc, method, target, body string) (*httptest.ResponseRecorder, map[string]any) {
 		rec := httptest.NewRecorder()

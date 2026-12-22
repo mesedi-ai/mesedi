@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -165,19 +166,18 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 			if limit > 0 {
 				src = io.LimitReader(src, limit+1)
 			}
-			// Every byte held is counted against the server-wide budget
-			// until the request is answered (upload_memory_limits.go).
-			var budget *budgetReader
-			if budgetOn() {
-				budget = &budgetReader{r: src}
-				src = budget
-				defer budget.release()
-			}
-			buf, readErr := io.ReadAll(src)
-			if budget != nil && budget.over {
+			// Every byte held, and then the checking of the body at its
+			// measured cost, is charged to the request's account until
+			// the request is answered (memory_budget.go).
+			acct, w, withAcct, done := memAccountFor(w, r)
+			r = withAcct
+			defer done()
+			budget := &budgetReader{ctx: r.Context(), r: src, acct: acct}
+			buf, readErr := io.ReadAll(budget)
+			if budget.over || acct.cutOff() {
 				if logger != nil {
-					logger.Warn("request answered busy: the server's upload memory budget is in use",
-						"path", cleanPath(r.URL.Path), "bytes_read", budget.held)
+					logger.Warn("request answered busy: the server's memory budget is in use",
+						"path", cleanPath(r.URL.Path), "bytes_read", len(buf))
 				}
 				writeUploadMemoryBusy(w)
 				return
@@ -199,6 +199,17 @@ func bodyLimitMiddleware(limitFor func(*http.Request) int64, logger *slog.Logger
 			}
 			if limit > 0 && int64(len(buf)) > limit {
 				writeBodyTooLarge(w, limit)
+				return
+			}
+			if errors.Is(readErr, errZstdWindow) {
+				writeError(w, http.StatusRequestEntityTooLarge, errZstdWindow.Error())
+				return
+			}
+			if readErr == nil && !holdRequestMemory(w, r, bodyCheckCharge(r, int64(len(buf)))) {
+				if logger != nil {
+					logger.Warn("request answered busy: checking its body would pass the server's memory budget",
+						"path", cleanPath(r.URL.Path), "body_bytes", len(buf))
+				}
 				return
 			}
 			var body io.Reader = bytes.NewReader(buf)

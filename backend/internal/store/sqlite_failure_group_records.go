@@ -81,6 +81,27 @@ func (s *SQLiteStore) ListFailureGroups(
 	projectID string,
 	opts ListFailureGroupsOpts,
 ) ([]*FailureGroup, error) {
+	query, args := sqliteFailureGroupsQuery(projectID, opts)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query failure_groups: %w", err)
+	}
+	defer rows.Close()
+
+	var out []*FailureGroup
+	for rows.Next() {
+		g, err := scanFailureGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// sqliteFailureGroupsQuery is ListFailureGroups's query, shared with
+// FailureGroupsSize.
+func sqliteFailureGroupsQuery(projectID string, opts ListFailureGroupsOpts) (string, []any) { // any: query arguments of mixed types
 	// Search filter (list-search-paginate wave): when Q is non-empty,
 	// restrict to rows whose signature OR failure_class contains it,
 	// case-insensitively. Resolved-visibility filter
@@ -100,7 +121,7 @@ func (s *SQLiteStore) ListFailureGroups(
 	}
 	args = append(args, opts.Limit, opts.Offset)
 
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
@@ -115,25 +136,11 @@ func (s *SQLiteStore) ListFailureGroups(
 			fg.resolved_at, fg.resolved_by
 		FROM failure_groups fg
 		LEFT JOIN executions e ON e.failure_group_id = fg.group_id
-		WHERE `+whereClause+`
+		WHERE ` + whereClause + `
 		GROUP BY fg.group_id
 		ORDER BY fg.last_seen DESC
 		LIMIT ? OFFSET ?
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query failure_groups: %w", err)
-	}
-	defer rows.Close()
-
-	var out []*FailureGroup
-	for rows.Next() {
-		g, err := scanFailureGroup(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
+	`, args
 }
 
 // GetFailureGroup returns a single failure_group by its deterministic id.

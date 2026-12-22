@@ -44,6 +44,8 @@ func (h *Handlers) HandleAdminGetProjectDetail(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "missing project id")
 		return
 	}
+	_, w, r, doneMem := memAccountFor(w, r)
+	defer doneMem()
 	ctx := r.Context()
 
 	// Resolve the project. We re-use ListAllProjects + filter so the
@@ -70,15 +72,25 @@ func (h *Handlers) HandleAdminGetProjectDetail(w http.ResponseWriter, r *http.Re
 	// failing we log + continue with an empty slice rather than 500-ing
 	// the whole detail page. Founder needs to see SOMETHING even if
 	// one source is unhappy.
+	// The recent runs are charged before they are read: a run's text
+	// has no length limit (run_list_memory.go).
+	if !h.holdListRead(w, r, "recent runs", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsSize(ctx, projectID, "", 20, 0)
+	}, listReadFactor) {
+		return
+	}
 	executions, err := h.Store.ListExecutions(ctx, projectID, "", 20, 0)
 	if err != nil {
 		h.Logger.Warn("admin: list executions failed", "project_id", projectID, "error", err.Error())
 		executions = nil
 	}
-	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, store.ListFailureGroupsOpts{
-		Limit:           20,
-		IncludeResolved: true,
-	})
+	groupOpts := store.ListFailureGroupsOpts{Limit: 20, IncludeResolved: true}
+	// The groups, webhooks and keys carry client text with no length
+	// limit too, charged before they are read (text_list_memory.go).
+	if !h.holdListRead(w, r, "project settings", sumSizes(h.failureGroupsSizer(projectID, groupOpts), h.projectSettingsSizer(projectID)), textListFactor) {
+		return
+	}
+	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, groupOpts)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		h.Logger.Warn("admin: list failure groups failed", "project_id", projectID, "error", err.Error())
 		failureGroups = nil
@@ -142,6 +154,10 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "missing project id")
 		return
 	}
+	// Every run's events are held until the export is written, so each
+	// is charged to this request before it is read (run_read_memory.go).
+	acct, w, r, doneMem := memAccountFor(w, r)
+	defer doneMem()
 	ctx := r.Context()
 
 	// Reuse ListAllProjects + filter (same pattern as the detail
@@ -163,14 +179,27 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// 1,000,000 is "all" for any project at our current scale. If
+	// real customers ever exceed this we'll add streaming. The run list,
+	// failure groups, webhooks and keys carry client text with no length
+	// limit and are held until the export is written, so they are charged
+	// as one before any is read, as each run's events are below
+	// (run_list_memory.go, text_list_memory.go).
+	groupOpts := store.ListFailureGroupsOpts{Limit: 1_000_000, IncludeResolved: true}
+	if _, ok, mErr := takeListRead(ctx, acct, sumSizes(func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsSize(ctx, projectID, "", 1_000_000, 0)
+	}, h.failureGroupsSizer(projectID, groupOpts), h.projectSettingsSizer(projectID)), textListFactor, memoryWait); mErr == nil && !ok {
+		h.Logger.Warn("admin export answered busy: the project's runs, groups, webhooks and keys would pass the server's memory budget",
+			"project_id", projectID)
+		writeUploadMemoryBusy(w)
+		return
+	}
 	apiKeys, err := h.Store.ListAPIKeysForProject(ctx, projectID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list api keys: "+err.Error())
 		return
 	}
 
-	// 1,000,000 is "all" for any project at our current scale. If
-	// real customers ever exceed this we'll add streaming.
 	executions, err := h.Store.ListExecutions(ctx, projectID, "", 1_000_000, 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list executions: "+err.Error())
@@ -178,6 +207,12 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 	}
 	exportedExecutions := make([]*ExportedExecution, 0, len(executions))
 	for _, e := range executions {
+		if _, ok, mErr := takeRunRead(ctx, h.Store, acct, e.ExecutionID, projectID, false, runDetailReadFactor, memoryWait); mErr == nil && !ok {
+			h.Logger.Warn("admin export answered busy: holding every run would pass the server's memory budget",
+				"project_id", projectID, "execution_id", e.ExecutionID)
+			writeUploadMemoryBusy(w)
+			return
+		}
 		evts, err := h.Store.ListEventsForExecution(ctx, e.ExecutionID, projectID)
 		if err != nil {
 			// Log but keep going, a missing events list shouldn't
@@ -192,10 +227,7 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
-	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, store.ListFailureGroupsOpts{
-		Limit:           1_000_000,
-		IncludeResolved: true,
-	})
+	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, groupOpts)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusInternalServerError, "list failure groups: "+err.Error())
 		return
@@ -209,6 +241,11 @@ func (h *Handlers) HandleAdminExportProject(w http.ResponseWriter, r *http.Reque
 
 	// Aggregate deliveries across every webhook so the export shows
 	// the full delivery history.
+	// A delivery's signature is a run's crash signature; every
+	// webhook's deliveries are charged before they are read.
+	if !h.chargeExportDeliveries(ctx, w, acct, projectID, webhooks) {
+		return
+	}
 	deliveries := []*store.WebhookDelivery{}
 	for _, wh := range webhooks {
 		ds, err := h.Store.ListDeliveriesForWebhook(ctx, wh.WebhookID, 100_000)
@@ -328,7 +365,7 @@ func (h *Handlers) HandleAdminDeleteProject(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotFound, "project not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "delete project: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "could not delete the project: "+err.Error())
 		return
 	}
 	// audit_events is deliberately NOT in the delete cascade, and the
@@ -499,7 +536,7 @@ func (h *Handlers) HandleAdminSetTier(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "project not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "update tier: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "could not change the tier: "+err.Error())
 		return
 	}
 	h.Logger.Info("admin: tier set",

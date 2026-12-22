@@ -91,7 +91,7 @@ func (h *Handlers) HandleListDetectorThresholds(w http.ResponseWriter, r *http.R
 			// should be impossible (write path validates), but we
 			// surface the parse failure rather than silently lying
 			// about the value.
-			parsed, err := spec.Parse(rawOverride, tier)
+			parsed, err := spec.Parse(rawOverride, h.planTier(tier))
 			if err != nil {
 				h.Logger.Warn("stored detector_threshold failed re-parse",
 					"project_id", authProjectID, "detector", spec.Detector,
@@ -159,7 +159,7 @@ func (h *Handlers) HandleGetDetectorThreshold(w http.ResponseWriter, r *http.Req
 		resp["value"] = spec.Default
 		resp["is_default"] = true
 	} else {
-		parsed, perr := spec.Parse(row.ValueJSON, tier)
+		parsed, perr := spec.Parse(row.ValueJSON, h.planTier(tier))
 		if perr != nil {
 			h.Logger.Warn("stored detector_threshold failed re-parse",
 				"project_id", authProjectID, "detector", detector,
@@ -209,7 +209,7 @@ func (h *Handlers) HandleSetDetectorThreshold(w http.ResponseWriter, r *http.Req
 	// types; the value is cleaned of secrets before it is checked and
 	// stored (owner decision G2).
 	valueJSON := h.cleanJSONText(r, authProjectID, "detector_threshold", string(body.Value))
-	parsed, err := spec.Parse(valueJSON, tier)
+	parsed, err := spec.Parse(valueJSON, h.planTier(tier))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

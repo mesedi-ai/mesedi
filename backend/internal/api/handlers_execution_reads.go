@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -27,6 +28,13 @@ func (h *Handlers) HandleListExecutions(w http.ResponseWriter, r *http.Request) 
 	offset := parseIntQuery(r, "offset", 0, 0, 1_000_000)
 	q := normalizeListQuery(r.URL.Query().Get("q"))
 
+	// Charged before it is read: a run's text has no length limit
+	// (run_list_memory.go).
+	if !h.holdListRead(w, r, "runs", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsSize(ctx, authProjectID, q, limit, offset)
+	}, listReadFactor) {
+		return
+	}
 	execs, err := h.Store.ListExecutions(r.Context(), authProjectID, q, limit, offset)
 	if err != nil {
 		h.Logger.Error("list executions failed", "error", err.Error())
@@ -73,6 +81,9 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.holdRunRead(w, r, executionID, authProjectID, false, runDetailReadFactor) {
+		return
+	}
 	evts, err := h.Store.ListEventsForExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		h.Logger.Warn("list events failed (returning execution without events)",
@@ -227,6 +238,9 @@ func (h *Handlers) HandleGetExecutionDigest(w http.ResponseWriter, r *http.Reque
 	// (2026-11-16). Those are kept but sit outside the anchored record, so
 	// including them would produce a root, and proofs, that the published
 	// checkpoint never committed to (the outside review of 2026-11-15).
+	if !h.holdRunRead(w, r, executionID, authProjectID, true, runDigestReadFactor) {
+		return
+	}
 	evts, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID, authProjectID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list events failed: "+err.Error())
@@ -307,6 +321,13 @@ func (h *Handlers) HandleGetExecutionTopology(w http.ResponseWriter, r *http.Req
 		return
 	}
 	depth := parseIntQuery(r, "depth", 8, 1, 32)
+	// Every run the walk reaches is held, however many children each
+	// has, so the walk is charged before it is made.
+	if !h.holdListRead(w, r, "run topology", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ExecutionTopologySize(ctx, authProjectID, executionID, depth)
+	}, listReadFactor) {
+		return
+	}
 	nodes, err := h.Store.GetExecutionTopology(r.Context(), authProjectID, executionID, depth)
 	if err != nil {
 		h.Logger.Error("get execution topology failed",
@@ -360,6 +381,11 @@ func (h *Handlers) HandleListExecutionsInFailureGroup(w http.ResponseWriter, r *
 	limit := parseIntQuery(r, "limit", 50, 1, 200)
 	offset := parseIntQuery(r, "offset", 0, 0, 1_000_000)
 
+	if !h.holdListRead(w, r, "failure group runs", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsByFailureGroupSize(ctx, groupID, limit, offset)
+	}, listReadFactor) {
+		return
+	}
 	execs, err := h.Store.ListExecutionsByFailureGroup(r.Context(), groupID, limit, offset)
 	if err != nil {
 		h.Logger.Error("list executions by failure_group failed",

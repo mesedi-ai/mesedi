@@ -63,6 +63,17 @@ func (s *stubDigestStore) ListDigestEventsForExecution(ctx context.Context, id, 
 	return s.ListEventsForExecution(ctx, id, projectID)
 }
 
+// The run's size, for the memory charge before the read.
+func (s *stubDigestStore) RunEventSize(ctx context.Context, id, projectID string, _ bool) (store.RunSize, error) {
+	evts, err := s.ListEventsForExecution(ctx, id, projectID)
+	var size store.RunSize
+	for _, e := range evts {
+		size.Events++
+		size.PayloadBytes += int64(len(e.Payload))
+	}
+	return size, err
+}
+
 func (s *stubDigestStore) CountEventsAfterDigest(_ context.Context, _ string, _ []string) (map[string]int, error) {
 	return map[string]int{}, nil
 }

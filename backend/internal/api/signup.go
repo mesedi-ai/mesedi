@@ -272,8 +272,12 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	//     fails the project still works (NULL retention means indefinite
 	//     until customer-set), and the operator can backfill from a
 	//     console; we just log and continue.
+	//     A server that takes no payments applies no plan limits, so
+	//     it sets no window and keeps data until the project sets one.
 	hobbyDefaultRetention := HobbyDefaultRetentionDays
-	if err := h.Store.SetProjectRetentionDays(
+	if !h.planLimitsApply() {
+		h.Logger.Info("signup: no plan retention window; this server takes no payments", "project_id", projectID)
+	} else if err := h.Store.SetProjectRetentionDays(
 		r.Context(), projectID, &hobbyDefaultRetention,
 	); err != nil {
 		h.Logger.Warn("signup: set default retention failed (project will use indefinite until customer sets)",

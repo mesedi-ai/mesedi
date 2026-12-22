@@ -143,7 +143,17 @@ func (s *SQLiteStore) ListAuditEventsByProject(
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, sqliteAuditEventsQuery, projectID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list audit events: %w", err)
+	}
+	defer rows.Close()
+	return scanAuditEventRows(rows)
+}
+
+// sqliteAuditEventsQuery is ListAuditEventsByProject's query (project
+// id, limit), shared with AuditEventsByProjectSize.
+const sqliteAuditEventsQuery = `
 		SELECT event_id, project_id,
 		       actor_key_id, actor_key_name, actor_email,
 		       action, target_type, target_id, metadata_json,
@@ -154,13 +164,7 @@ func (s *SQLiteStore) ListAuditEventsByProject(
 		  AND project_deleted_at IS NULL
 		ORDER BY created_at DESC
 		LIMIT ?
-	`, projectID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list audit events: %w", err)
-	}
-	defer rows.Close()
-	return scanAuditEventRows(rows)
-}
+	`
 
 // SnapshotAuditEventsForClosedProject stamps project_name_snapshot
 // + project_deleted_at on every audit row for the given project.
@@ -346,7 +350,17 @@ func (s *PostgresStore) ListAuditEventsByProject(
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, pgAuditEventsQuery, projectID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list audit events: %w", err)
+	}
+	defer rows.Close()
+	return scanAuditEventRows(rows)
+}
+
+// pgAuditEventsQuery is ListAuditEventsByProject's query ($1 project
+// id, $2 limit), shared with AuditEventsByProjectSize.
+const pgAuditEventsQuery = `
 		SELECT event_id, project_id,
 		       actor_key_id, actor_key_name, actor_email,
 		       action, target_type, target_id, metadata_json,
@@ -357,13 +371,7 @@ func (s *PostgresStore) ListAuditEventsByProject(
 		  AND project_deleted_at IS NULL
 		ORDER BY created_at DESC
 		LIMIT $2
-	`, projectID, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list audit events: %w", err)
-	}
-	defer rows.Close()
-	return scanAuditEventRows(rows)
-}
+	`
 
 // SnapshotAuditEventsForClosedProject is the Postgres twin of the
 // SQLite method. Stamps project_name_snapshot + project_deleted_at

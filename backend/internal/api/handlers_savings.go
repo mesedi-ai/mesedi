@@ -172,10 +172,13 @@ func (h *Handlers) HandleSavings(w http.ResponseWriter, r *http.Request) {
 	// is the seed data for the loop and drift buckets. Pagination
 	// not relevant here: even an enormously failure-rich account
 	// has at most a few hundred groups per month.
-	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, store.ListFailureGroupsOpts{
-		Limit:           1000,
-		IncludeResolved: true,
-	})
+	groupOpts := store.ListFailureGroupsOpts{Limit: 1000, IncludeResolved: true}
+	// A group's signature has no length limit; charged before the groups
+	// are read (text_list_memory.go).
+	if !h.holdListRead(w, r, "failure groups", h.failureGroupsSizer(projectID, groupOpts), textListFactor) {
+		return
+	}
+	failureGroups, err := h.Store.ListFailureGroups(ctx, projectID, groupOpts)
 	if err != nil {
 		h.Logger.Error("savings: list failure groups failed",
 			"project_id", projectID, "error", err.Error())

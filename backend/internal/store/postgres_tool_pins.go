@@ -48,12 +48,7 @@ func (s *PostgresStore) ListToolContractPins(
 	ctx context.Context,
 	projectID string,
 ) ([]*ToolContractPin, error) {
-	rows, err := s.db.QueryContext(
-		ctx,
-		`SELECT project_id, tool_name, kind, pinned_hash, created_at, updated_at
-		 FROM tool_contract_pins
-		 WHERE project_id = $1
-		 ORDER BY tool_name ASC, kind ASC`,
+	rows, err := s.db.QueryContext(ctx, pgToolPinsQuery,
 		projectID,
 	)
 	if err != nil {
@@ -76,6 +71,13 @@ func (s *PostgresStore) ListToolContractPins(
 	}
 	return out, nil
 }
+
+// pgToolPinsQuery is ListToolContractPins's query ($1 project id),
+// shared with ToolContractPinsSize.
+const pgToolPinsQuery = `SELECT project_id, tool_name, kind, pinned_hash, created_at, updated_at
+		 FROM tool_contract_pins
+		 WHERE project_id = $1
+		 ORDER BY tool_name ASC, kind ASC`
 
 // UpsertToolContractPin records the approved contract hash for
 // (projectID, toolName, kind).

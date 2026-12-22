@@ -57,8 +57,10 @@ const (
 	// value directly and skips the user-role fallback. This is what
 	// lets an admin mint a scoped "read" or "write" credential
 	// without inviting a new user just to hold the lower role.
-	// Empty when the key was minted before migration 056 or when the
-	// caller opted for the legacy user-role-inheriting behavior.
+	// Empty for keys minted before migration 056, operator keys, and
+	// the keys sign-in and accepting an invite make, which act with
+	// their member's role. A key made on the key routes without naming
+	// a role is send-only, never empty.
 	ctxKeyAPIKeyRole
 )
 

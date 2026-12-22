@@ -216,6 +216,15 @@ func (h *Handlers) RegisterPublicRoutes(mux *http.ServeMux) {
 	// (expired, kicked, key revoked) can still click Sign Out
 	// without a 401. See auth_logout.go.
 	mux.HandleFunc("POST /auth/logout", h.HandleAuthLogout)
+	// The browser's one hop to the API after a sign-in: redeems the
+	// one-time code /signin or /auth/2fa-verify issued, sets the
+	// session cookie for the API's own address and redirects to the
+	// dashboard. Public because the code IS the credential; see
+	// session_handoff.go. RateLimit posture: no per-caller limit. The
+	// code is 256 random bits, single use and valid for a minute, so it
+	// cannot be guessed; a wrong code costs one update by its hash,
+	// which matches nothing.
+	mux.HandleFunc("GET /auth/session-handoff", h.HandleSessionHandoff)
 	// Stripe webhook receiver. Public because Stripe POSTs server-
 	// to-server with no bearer; authenticity is verified inside the
 	// handler via the Stripe-Signature header against the configured

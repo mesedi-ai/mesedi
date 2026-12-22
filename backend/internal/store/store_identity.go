@@ -194,6 +194,13 @@ type IdentityStore interface {
 	UpdateSessionProjectID(ctx context.Context, tokenHash, newProjectID string) error
 	DeleteExpiredSessions(ctx context.Context, asOf time.Time) (int, error)
 
+	// CreateSessionHandoffCode + UseSessionHandoffCode back the one-time
+	// code a finished sign-in is handed to the API with, so the API sets
+	// the session cookie for its own address alone. See
+	// store/session_handoff_codes.go and migration 074.
+	CreateSessionHandoffCode(ctx context.Context, c *SessionHandoffCode) error
+	UseSessionHandoffCode(ctx context.Context, codeHash string, usedAt time.Time) (*SessionHandoffCode, error)
+
 	// User TOTP, backup codes, pending 2FA tokens, and session
 	// passed_2fa flag, back the customer-facing two-factor
 	// authentication feature. See store/user_totp.go for the

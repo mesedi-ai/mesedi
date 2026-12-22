@@ -265,20 +265,7 @@ func (s *PostgresStore) GetOrganizationInviteByToken(ctx context.Context, token 
 }
 
 func (s *PostgresStore) ListOrganizationInvites(ctx context.Context, orgID string, pendingOnly bool) ([]*OrganizationInvite, error) {
-	query := `
-		SELECT invite_id, org_id, email, role, '' as token,
-		       invited_by_user_id, created_at, expires_at,
-		       accepted_at, accepted_by_user_id
-		FROM organization_invites
-		WHERE org_id = $1
-	`
-	args := []any{orgID}
-	if pendingOnly {
-		query += " AND accepted_at IS NULL AND expires_at > $2"
-		args = append(args, time.Now().UTC().Unix())
-	}
-	query += " ORDER BY created_at DESC"
-
+	query, args := pgInvitesQuery(orgID, pendingOnly, time.Now().UTC())
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list organization_invites: %w", err)
@@ -293,6 +280,26 @@ func (s *PostgresStore) ListOrganizationInvites(ctx context.Context, orgID strin
 		out = append(out, inv)
 	}
 	return out, rows.Err()
+}
+
+// pgInvitesQuery is ListOrganizationInvites's query, shared with
+// OrganizationInvitesSize; pending means not accepted and not expired
+// at now.
+func pgInvitesQuery(orgID string, pendingOnly bool, now time.Time) (string, []any) { // any: query arguments of mixed types
+	query := `
+		SELECT invite_id, org_id, email, role, '' as token,
+		       invited_by_user_id, created_at, expires_at,
+		       accepted_at, accepted_by_user_id
+		FROM organization_invites
+		WHERE org_id = $1
+	`
+	args := []any{orgID} // any: query arguments of mixed types
+	if pendingOnly {
+		query += " AND accepted_at IS NULL AND expires_at > $2"
+		args = append(args, now.Unix())
+	}
+	query += " ORDER BY created_at DESC"
+	return query, args
 }
 
 func (s *PostgresStore) MarkInviteAccepted(ctx context.Context, inviteID, acceptedByUserID string) error {

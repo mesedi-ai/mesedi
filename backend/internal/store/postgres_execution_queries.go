@@ -16,6 +16,18 @@ import (
 )
 
 func (s *PostgresStore) ListExecutions(ctx context.Context, projectID string, q string, limit, offset int) ([]*events.Execution, error) {
+	query, args := pgListExecutionsQuery(projectID, q, limit, offset)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query executions: %w", err)
+	}
+	defer rows.Close()
+	return scanExecutionRowsPg(rows)
+}
+
+// pgListExecutionsQuery is ListExecutions's query, shared with
+// ListExecutionsSize so the size measured is the read made.
+func pgListExecutionsQuery(projectID, q string, limit, offset int) (string, []any) { // any: query arguments of mixed types
 	// Search filter (list-search-paginate wave): when q is non-empty,
 	// restrict to rows whose execution_id OR crash_signature ILIKE q.
 	// Postgres' ILIKE is case-insensitive by definition (vs SQLite's
@@ -36,23 +48,17 @@ func (s *PostgresStore) ListExecutions(ctx context.Context, projectID string, q 
 	// placeholders). limitPlaceholder / offsetPlaceholder are
 	// server-controlled $N tokens, never user input. All user-supplied
 	// values flow through args... as parameterized placeholders.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT
 			execution_id, project_id, status,
 			started_at, ended_at,
 			duration_ms, total_tokens_in, total_tokens_out,
 			estimated_cost_usd, sdk_language, sdk_version, crash_signature
 		FROM executions
-		WHERE `+whereClause+`
+		WHERE ` + whereClause + `
 		ORDER BY started_at DESC
-		LIMIT `+limitPlaceholder+` OFFSET `+offsetPlaceholder+`
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query executions: %w", err)
-	}
-	defer rows.Close()
-	return scanExecutionRowsPg(rows)
+		LIMIT ` + limitPlaceholder + ` OFFSET ` + offsetPlaceholder + `
+	`, args
 }
 
 // ListActiveExecutionsByProject is the Postgres counterpart to
@@ -77,11 +83,22 @@ func (s *PostgresStore) ListActiveExecutionsByProject(ctx context.Context, proje
 }
 
 func (s *PostgresStore) ListExecutionsByFailureGroup(ctx context.Context, groupID string, limit, offset int) ([]*events.Execution, error) {
-	// JOIN through execution_failure_groups so we surface executions
-	// whose PRIMARY classification went to a different group but
-	// where this group was a SECONDARY classification. See sqlite.go
-	// counterpart and migration 039 for the rationale.
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, pgExecutionsByFailureGroupQuery, groupID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query executions by failure_group: %w", err)
+	}
+	defer rows.Close()
+	return scanExecutionRowsPg(rows)
+}
+
+// pgExecutionsByFailureGroupQuery is ListExecutionsByFailureGroup's
+// query ($1 group id, $2 limit, $3 offset), shared with its size.
+//
+// JOIN through execution_failure_groups so we surface executions
+// whose PRIMARY classification went to a different group but
+// where this group was a SECONDARY classification. See sqlite.go
+// counterpart and migration 039 for the rationale.
+const pgExecutionsByFailureGroupQuery = `
 		SELECT
 			e.execution_id, e.project_id, e.status,
 			e.started_at, e.ended_at,
@@ -93,13 +110,7 @@ func (s *PostgresStore) ListExecutionsByFailureGroup(ctx context.Context, groupI
 		WHERE efg.group_id = $1
 		ORDER BY e.started_at DESC
 		LIMIT $2 OFFSET $3
-	`, groupID, limit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("query executions by failure_group: %w", err)
-	}
-	defer rows.Close()
-	return scanExecutionRowsPg(rows)
-}
+	`
 
 // scanExecutionRowsPg is the postgres counterpart to scanExecutionRows.
 // The only difference: started_at / ended_at come back as time.Time
@@ -264,6 +275,36 @@ func (s *PostgresStore) GetCostByTenant(
 	until time.Time,
 	limit int,
 ) ([]TenantCostRow, error) {
+	query, args := pgCostByTenantQuery(projectID, since, until, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get cost by tenant: %w", err)
+	}
+	defer rows.Close()
+
+	out := []TenantCostRow{}
+	for rows.Next() {
+		var r TenantCostRow
+		if err := rows.Scan(
+			&r.TenantID,
+			&r.TotalCostUSD,
+			&r.ExecutionCount,
+			&r.TotalTokensIn,
+			&r.TotalTokensOut,
+		); err != nil {
+			return nil, fmt.Errorf("scan tenant cost row: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tenant cost rows: %w", err)
+	}
+	return out, nil
+}
+
+// pgCostByTenantQuery is GetCostByTenant's query, shared with
+// CostByTenantSize.
+func pgCostByTenantQuery(projectID string, since, until time.Time, limit int) (string, []any) { // any: query arguments of mixed types
 	query := `
 		SELECT
 			COALESCE(tenant_id, '') AS tenant_id,
@@ -298,29 +339,5 @@ func (s *PostgresStore) GetCostByTenant(
 		query += fmt.Sprintf(" LIMIT $%d", next) //nolint:gosec // G202: $N is a placeholder index, value is parameterized
 		args = append(args, limit)
 	}
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get cost by tenant: %w", err)
-	}
-	defer rows.Close()
-
-	out := []TenantCostRow{}
-	for rows.Next() {
-		var r TenantCostRow
-		if err := rows.Scan(
-			&r.TenantID,
-			&r.TotalCostUSD,
-			&r.ExecutionCount,
-			&r.TotalTokensIn,
-			&r.TotalTokensOut,
-		); err != nil {
-			return nil, fmt.Errorf("scan tenant cost row: %w", err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate tenant cost rows: %w", err)
-	}
-	return out, nil
+	return query, args
 }

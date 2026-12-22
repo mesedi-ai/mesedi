@@ -43,12 +43,19 @@ var ErrPostgresNotYetPorted = errors.New(
 type PostgresStore struct {
 	db     *sql.DB
 	logger *slog.Logger
+	opts   OpenOptions
 }
 
 // OpenPostgres opens a Postgres connection at the given DSN and runs
 // all pending migrations from the embedded migrations-postgres/
 // directory. Neon DSNs include sslmode=require natively.
 func OpenPostgres(dsn string, logger *slog.Logger) (*PostgresStore, error) {
+	return OpenPostgresWith(dsn, logger, OpenOptions{})
+}
+
+// OpenPostgresWith is OpenPostgres for a server that says what it is;
+// see OpenOptions.
+func OpenPostgresWith(dsn string, logger *slog.Logger, opts OpenOptions) (*PostgresStore, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("postgres dsn is empty")
 	}
@@ -64,7 +71,7 @@ func OpenPostgres(dsn string, logger *slog.Logger) (*PostgresStore, error) {
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	s := &PostgresStore{db: db, logger: logger}
+	s := &PostgresStore{db: db, logger: logger, opts: opts}
 	if err := s.applyMigrations(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply postgres migrations: %w", err)
@@ -109,6 +116,10 @@ func (s *PostgresStore) applyMigrations(ctx context.Context) error {
 	`); err != nil {
 		return fmt.Errorf("bootstrap schema_migrations: %w", err)
 	}
+	// A database the self-hosted edition made numbered its own 022.
+	if err := upgradeSelfHostEdition022(ctx, s.db, true, s.logger); err != nil {
+		return err
+	}
 
 	entries, err := fs.ReadDir(migrationsPostgresFS, "migrations-postgres")
 	if err != nil {
@@ -139,6 +150,15 @@ func (s *PostgresStore) applyMigrations(ctx context.Context) error {
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("check postgres migration %d: %w", version, err)
+		}
+
+		if skipsPlanRetentionCut(s.opts, version, name, s.logger) {
+			if _, err := s.db.ExecContext(ctx,
+				"INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+				version); err != nil {
+				return fmt.Errorf("record postgres migration %d: %w", version, err)
+			}
+			continue
 		}
 
 		body, err := fs.ReadFile(migrationsPostgresFS, path.Join("migrations-postgres", name))

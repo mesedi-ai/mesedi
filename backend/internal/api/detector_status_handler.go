@@ -138,7 +138,7 @@ func (h *Handlers) HandleGetDetectorStatus(w http.ResponseWriter, r *http.Reques
 		tierForReads = normalizeTier(proj.Tier)
 	}
 	thresholds := LoadProjectDetectorThresholds(
-		r.Context(), h.Store, h.Logger, authProjectID, tierForReads, nil,
+		r.Context(), h.Store, h.Logger, authProjectID, h.planTier(tierForReads), nil,
 	)
 	resp.ToolSchemaDrift.MinHistoryCalls = thresholds.ToolSchemaDrift.MinHistoryCalls
 

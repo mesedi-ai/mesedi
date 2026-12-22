@@ -12,7 +12,7 @@
 //	--log-level           MESEDI_LOG_LEVEL              info
 //	--db-url              MESEDI_DB_URL                 file:./mesedi-dev.db?_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)
 //	--db-url-postgres     MESEDI_DB_URL_POSTGRES        (empty; when set, Postgres backend used; SQLite fallback otherwise)
-//	--dashboard-url       MESEDI_DASHBOARD_URL          (empty, falls back to request Host)
+//	--dashboard-url       MESEDI_DASHBOARD_URL          (empty; see below for what each use falls back to)
 //
 // When MESEDI_DB_URL_POSTGRES is set (non-empty), the backend connects
 // to Postgres via the pgx driver and runs the postgres-flavored
@@ -23,12 +23,8 @@
 // methods (anything beyond CreateProject/GetProject/DeleteProject
 // currently returns ErrPostgresNotYetPorted).
 //
-// MESEDI_DASHBOARD_URL is the public origin of the React dashboard
-// (Cloudflare Workers in prod, e.g. https://app.mesedi.ai). When set,
-// webhook payloads and embed deep-links use this base; otherwise the
-// scheme+host of the inbound request is used (correct for same-origin
-// dev setups, wrong when the backend and dashboard live on different
-// hosts).
+// MESEDI_DASHBOARD_URL is the public origin of the dashboard; what each
+// use falls back to when it is empty is in dashboard_url_settings.go.
 package main
 
 import (
@@ -221,16 +217,28 @@ func main() {
 	//   2. Run the data-migration tool to copy live SQLite -> Postgres
 	//   3. Confirm parity (row counts, spot-check a few SDK round trips)
 	//   4. Flip MESEDI_DB_URL_POSTGRES via fly secrets and `fly deploy`
+	//
+	// The Stripe settings are read before the database opens: a server
+	// that takes no payments has no plans, so opening it must not run
+	// the migrations that cut free-plan retention (store.OpenOptions).
+	stripeCfg := api.StripeConfig{
+		SecretKey:         cfg.StripeSecretKey,
+		SecretKeyTest:     cfg.StripeSecretKeyTest,
+		WebhookSecret:     cfg.StripeWebhookSecret,
+		WebhookSecretTest: cfg.StripeWebhookSecretTest,
+		TeamPriceID:       cfg.StripeTeamPriceID,
+	}
+	openOpts := store.OpenOptions{NoPayments: !stripeCfg.Configured()}
 	var st store.Store
 	if backend == "postgres" {
-		pst, err := store.OpenPostgres(cfg.DBURLPostgres, logger)
+		pst, err := store.OpenPostgresWith(cfg.DBURLPostgres, logger, openOpts)
 		if err != nil {
 			logger.Error("postgres store open failed", "error", err.Error())
 			os.Exit(1)
 		}
 		st = pst
 	} else {
-		sst, err := store.OpenSQLite(cfg.DBURL, logger)
+		sst, err := store.OpenSQLiteWith(cfg.DBURL, logger, openOpts)
 		if err != nil {
 			logger.Error("sqlite store open failed", "error", err.Error())
 			os.Exit(1)
@@ -294,13 +302,6 @@ func main() {
 	publicMux.Handle("GET /ui/", dashboard.Handler())
 
 	privateMux := http.NewServeMux()
-	stripeCfg := api.StripeConfig{
-		SecretKey:         cfg.StripeSecretKey,
-		SecretKeyTest:     cfg.StripeSecretKeyTest,
-		WebhookSecret:     cfg.StripeWebhookSecret,
-		WebhookSecretTest: cfg.StripeWebhookSecretTest,
-		TeamPriceID:       cfg.StripeTeamPriceID,
-	}
 	logger.Info("stripe billing configured",
 		"configured", stripeCfg.Configured(),
 		"webhook_test_secret_set", cfg.StripeWebhookSecretTest != "",
@@ -369,8 +370,10 @@ func main() {
 		}
 	} else {
 		mailer = mail.NoopMailer{Logger: logger}
-		logger.Info("transactional email disabled", "reason", "RESEND_API_KEY not set")
+		logger.Info("transactional email disabled: each email, with its confirm or sign-in link, is written to this log instead",
+			"reason", "RESEND_API_KEY not set", "links_point_at", cfg.DashboardURL)
 	}
+	applyDashboardURL(logger, cfg.DashboardURL, cfg.ResendAPIKey == "")
 
 	handlers := api.New(logger, st, cfg.DashboardURL, stripeCfg, mailer)
 
@@ -468,10 +471,12 @@ func main() {
 	// read the project + key IDs the chain stamps into the context
 	// AND capture the response status code on the way out. Hobby +
 	// Enterprise tiers are skipped inside the middleware; only Team
-	// requests land a row in the request_log table.
+	// requests land a row in the request_log table, except on a
+	// server that takes no payments, where every project's do.
 	requestLogger := &api.RequestLogger{
-		Store:  st,
-		Logger: logger,
+		Store:        st,
+		Logger:       logger,
+		NoPlanLimits: !stripeCfg.Configured(),
 	}
 	privateHandler := requestLogger.Middleware(
 		api.NewAuthChain(logger, st, handlers.Abuse)(privateMux),
@@ -534,6 +539,10 @@ func main() {
 	// should still be able to click Sign Out without a 401.
 	mux.Handle("POST /auth/logout", signupHandler)
 	mux.Handle("OPTIONS /auth/logout", signupHandler)
+	// The browser's one hop after a sign-in: redeems a one-time code
+	// and sets the session cookie for the API's own address alone.
+	// Public: the single-use code in the URL is the credential.
+	mux.Handle("GET /auth/session-handoff", signupHandler)
 	//, server-to-server 2FA verify. Same shape as /signin:
 	// shared secret in X-Mesedi-Signin-Secret, called by the
 	// dashboard Worker after the customer enters their authenticator

@@ -89,14 +89,7 @@ func (s *SQLiteStore) ListProjectWebhooksForProject(
 	ctx context.Context,
 	projectID string,
 ) ([]*ProjectWebhook, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT webhook_id, project_id, name, url,
-		       enabled_classes, enabled, created_at, severity_filter,
-		       recurrence_mode, recurrence_window_seconds
-		FROM project_webhooks
-		WHERE project_id = ?
-		ORDER BY created_at DESC
-	`, projectID)
+	rows, err := s.db.QueryContext(ctx, sqliteProjectWebhooksQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list project_webhooks: %w", err)
 	}
@@ -129,6 +122,17 @@ func (s *SQLiteStore) ListProjectWebhooksForProject(
 	return out, rows.Err()
 }
 
+// sqliteProjectWebhooksQuery is ListProjectWebhooksForProject's query
+// (project id), shared with ProjectWebhooksSize.
+const sqliteProjectWebhooksQuery = `
+		SELECT webhook_id, project_id, name, url,
+		       enabled_classes, enabled, created_at, severity_filter,
+		       recurrence_mode, recurrence_window_seconds
+		FROM project_webhooks
+		WHERE project_id = ?
+		ORDER BY created_at DESC
+	`
+
 // ListEnabledProjectWebhooks returns only the enabled webhooks for a
 // project, WITH the Secret populated. Used by the dispatcher to sign
 // payloads. Never call this from a handler that returns the result to
@@ -137,14 +141,7 @@ func (s *SQLiteStore) ListEnabledProjectWebhooks(
 	ctx context.Context,
 	projectID string,
 ) ([]*ProjectWebhook, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT webhook_id, project_id, name, url, secret, auth_token,
-		       enabled_classes, enabled, created_at, severity_filter,
-		       recurrence_mode, recurrence_window_seconds
-		FROM project_webhooks
-		WHERE project_id = ? AND enabled = 1
-		ORDER BY created_at ASC
-	`, projectID)
+	rows, err := s.db.QueryContext(ctx, sqliteEnabledWebhooksQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list enabled project_webhooks: %w", err)
 	}
@@ -180,6 +177,17 @@ func (s *SQLiteStore) ListEnabledProjectWebhooks(
 	}
 	return out, rows.Err()
 }
+
+// sqliteEnabledWebhooksQuery is ListEnabledProjectWebhooks's query
+// (project id), shared with EnabledProjectWebhooksSize.
+const sqliteEnabledWebhooksQuery = `
+		SELECT webhook_id, project_id, name, url, secret, auth_token,
+		       enabled_classes, enabled, created_at, severity_filter,
+		       recurrence_mode, recurrence_window_seconds
+		FROM project_webhooks
+		WHERE project_id = ? AND enabled = 1
+		ORDER BY created_at ASC
+	`
 
 // DeleteProjectWebhook hard-deletes a webhook by id, scoped to project.
 // Returns ErrNotFound if the webhook is absent OR belongs to another
@@ -370,27 +378,7 @@ func (s *SQLiteStore) ListDeliveriesForWebhook(
 	webhookID string,
 	limit int,
 ) ([]*WebhookDelivery, error) {
-	// Mirror Postgres clamp (alert ). Negative / zero falls
-	// back to a sane default; anything above the package ceiling is
-	// clamped so a future-bug caller can not drive an unbounded
-	// allocation -- and CodeQL sees a constant upper bound at the
-	// make() site below.
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > WebhookDeliveryListLimitMax {
-		limit = WebhookDeliveryListLimitMax
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT delivery_id, webhook_id, project_id,
-		       failure_class, signature, group_id,
-		       attempt, status, http_status, error, response_body,
-		       duration_ms, created_at
-		FROM webhook_deliveries
-		WHERE webhook_id = ?
-		ORDER BY created_at DESC
-		LIMIT ?
-	`, webhookID, limit)
+	rows, err := s.db.QueryContext(ctx, sqliteDeliveriesQuery, webhookID, sqliteDeliveriesLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("list webhook_deliveries: %w", err)
 	}
@@ -437,6 +425,35 @@ func (s *SQLiteStore) ListDeliveriesForWebhook(
 		out = append(out, &d)
 	}
 	return out, rows.Err()
+}
+
+// sqliteDeliveriesQuery is ListDeliveriesForWebhook's query (webhook
+// id, limit), shared with DeliveriesForWebhookSize.
+const sqliteDeliveriesQuery = `
+		SELECT delivery_id, webhook_id, project_id,
+		       failure_class, signature, group_id,
+		       attempt, status, http_status, error, response_body,
+		       duration_ms, created_at
+		FROM webhook_deliveries
+		WHERE webhook_id = ?
+		ORDER BY created_at DESC
+		LIMIT ?
+	`
+
+// sqliteDeliveriesLimit is the limit ListDeliveriesForWebhook reads with.
+func sqliteDeliveriesLimit(limit int) int {
+	// Mirror Postgres clamp (alert ). Negative / zero falls
+	// back to a sane default; anything above the package ceiling is
+	// clamped so a future-bug caller can not drive an unbounded
+	// allocation -- and CodeQL sees a constant upper bound at the
+	// make() site in ListDeliveriesForWebhook.
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > WebhookDeliveryListLimitMax {
+		limit = WebhookDeliveryListLimitMax
+	}
+	return limit
 }
 
 // parseEnabledClasses converts the JSON TEXT column into a Go slice.

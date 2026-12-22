@@ -103,6 +103,7 @@ func TestPairedTagsMatchAsTheirPattern(t *testing.T) {
 // ordinary text of the same length: 512 KB of "[INST]" took 9 seconds,
 // against about 2 for ordinary text (seventh pass).
 func TestPairedTagsCostLittleOnRepeatedTags(t *testing.T) {
+	skipStopwatchUnderRace(t)
 	timeIt := func(unit string, n int) time.Duration {
 		text := strings.Repeat(unit, n/len(unit)+1)[:n]
 		return fastestOfThree(func() { DetectInjectionSpanPrecise(text, nil) })

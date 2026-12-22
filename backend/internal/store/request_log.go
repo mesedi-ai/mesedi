@@ -89,8 +89,34 @@ func (s *SQLiteStore) CreateRequestLog(ctx context.Context, r *RequestLog) error
 func (s *SQLiteStore) ListRequestLog(
 	ctx context.Context, filter RequestLogFilter,
 ) ([]*RequestLog, error) {
+	query, args, err := sqliteRequestLogQuery(filter)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list request log: %w", err)
+	}
+	defer rows.Close()
+	return scanRequestLogRows(rows)
+}
+
+// RequestLogSize: see TextListReadStore.
+func (s *SQLiteStore) RequestLogSize(ctx context.Context, filter RequestLogFilter) (ListSize, error) {
+	query, args, err := sqliteRequestLogQuery(filter)
+	if err != nil {
+		return ListSize{}, err
+	}
+	return sqliteListSize(ctx, s.db, query, args, requestLogTextColumns...)
+}
+
+// requestLogTextColumns are the request log's text columns.
+var requestLogTextColumns = []string{"project_id", "api_key_id", "ip_address", "method", "path"}
+
+// sqliteRequestLogQuery is ListRequestLog's query, shared with its size.
+func sqliteRequestLogQuery(filter RequestLogFilter) (string, []any, error) { // any: query arguments of mixed types
 	if filter.APIKeyID == "" {
-		return nil, errors.New("ListRequestLog: api_key_id required")
+		return "", nil, errors.New("ListRequestLog: api_key_id required")
 	}
 	if filter.Limit <= 0 {
 		filter.Limit = 1000
@@ -106,24 +132,16 @@ func (s *SQLiteStore) ListRequestLog(
 		args = append(args, filter.T2.UTC())
 	}
 	args = append(args, filter.Limit)
-	// G202: clauses are built above from allowlisted literal strings
-	// ("project_id = ?", "api_key_id = ?", etc.). All user-supplied
-	// values flow through args... as parameterized placeholders, never
-	// into the concatenated SQL fragment.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	// clauses are the literal strings above; every value is a
+	// parameter in args, never part of the SQL text.
+	return `
 		SELECT log_id, project_id, api_key_id, ip_address,
 		       method, path, status_code, received_at
 		FROM request_log
-		WHERE `+strings.Join(clauses, " AND ")+`
+		WHERE ` + strings.Join(clauses, " AND ") + `
 		ORDER BY received_at DESC
 		LIMIT ?
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list request log: %w", err)
-	}
-	defer rows.Close()
-	return scanRequestLogRows(rows)
+	`, args, nil
 }
 
 // DeleteRequestLogOlderThan purges request_log rows older than the
@@ -199,8 +217,31 @@ func (s *PostgresStore) CreateRequestLog(ctx context.Context, r *RequestLog) err
 func (s *PostgresStore) ListRequestLog(
 	ctx context.Context, filter RequestLogFilter,
 ) ([]*RequestLog, error) {
+	query, args, err := postgresRequestLogQuery(filter)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list request log (postgres): %w", err)
+	}
+	defer rows.Close()
+	return scanRequestLogRows(rows)
+}
+
+// RequestLogSize: see TextListReadStore.
+func (s *PostgresStore) RequestLogSize(ctx context.Context, filter RequestLogFilter) (ListSize, error) {
+	query, args, err := postgresRequestLogQuery(filter)
+	if err != nil {
+		return ListSize{}, err
+	}
+	return pgListSize(ctx, s.db, query, args, requestLogTextColumns...)
+}
+
+// postgresRequestLogQuery is ListRequestLog's query, shared with its size.
+func postgresRequestLogQuery(filter RequestLogFilter) (string, []any, error) { // any: query arguments of mixed types
 	if filter.APIKeyID == "" {
-		return nil, errors.New("ListRequestLog: api_key_id required")
+		return "", nil, errors.New("ListRequestLog: api_key_id required")
 	}
 	if filter.Limit <= 0 {
 		filter.Limit = 1000
@@ -218,24 +259,15 @@ func (s *PostgresStore) ListRequestLog(
 		args = append(args, filter.T2.UTC())
 	}
 	args = append(args, filter.Limit)
-	limitPlaceholder := fmt.Sprintf("$%d", len(args))
-	// G202: clauses are built above from allowlisted fragments built
-	// via fmt.Sprintf format strings under this function's control.
-	// All user-supplied values flow through args... as parameterized
-	// placeholders, never into the concatenated SQL fragment.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	// clauses are built here from format strings this function owns;
+	// every value is a parameter in args, never part of the SQL text.
+	return `
 		SELECT log_id, project_id, api_key_id, ip_address,
 		       method, path, status_code, received_at
 		FROM request_log
-		WHERE `+strings.Join(clauses, " AND ")+`
+		WHERE ` + strings.Join(clauses, " AND ") + `
 		ORDER BY received_at DESC
-		LIMIT `+limitPlaceholder, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list request log (postgres): %w", err)
-	}
-	defer rows.Close()
-	return scanRequestLogRows(rows)
+		LIMIT ` + fmt.Sprintf("$%d", len(args)), args, nil
 }
 
 // DeleteRequestLogOlderThan is the Postgres twin of the SQLite method.

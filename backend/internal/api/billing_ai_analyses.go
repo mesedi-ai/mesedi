@@ -54,9 +54,10 @@ func (h *Handlers) HandleGetAIAnalysesUsage(w http.ResponseWriter, r *http.Reque
 		Tier: tier,
 	}
 
-	if tier == TierProduction || tier == TierEnterprise {
+	if tier == TierProduction || tier == TierEnterprise || !h.planLimitsApply() {
 		// Hand-sold tiers: counter not applicable, no per-analysis
-		// billing (allocation is contract-negotiated).
+		// billing (allocation is contract-negotiated). A server that
+		// takes no payments counts against no limit either.
 		// Dashboard interprets Applicable=false to hide the card.
 		writeJSON(w, http.StatusOK, resp)
 		return

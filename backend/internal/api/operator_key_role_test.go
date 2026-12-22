@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"mesedi/backend/internal/store"
 )
 
 func operatorMint(t *testing.T, h *Handlers, body string) *httptest.ResponseRecorder {
@@ -19,8 +22,9 @@ func operatorMint(t *testing.T, h *Handlers, body string) *httptest.ResponseReco
 }
 
 // A customer key the operator makes carries the role chosen for it;
-// left out, it keeps the old behaviour (no role). A role on an
-// operator-scope key, or an unknown one, is refused.
+// left out or blank, the key is send-only. An operator-scope key has no
+// role, as before. A role on an operator-scope key, or an unknown one,
+// is refused.
 func TestTheOperatorGivesACustomerKeyItsRole(t *testing.T) {
 	h := newWeakenHandlers(t)
 	for _, c := range []struct {
@@ -28,7 +32,8 @@ func TestTheOperatorGivesACustomerKeyItsRole(t *testing.T) {
 	}{
 		{`{"name":"agent","scope":"customer","project_id":"proj_roles","role":"ingest"}`, apiKeyRoleIngest},
 		{`{"name":"viewer","scope":"customer","project_id":"proj_roles","role":"READ"}`, apiKeyRoleRead},
-		{`{"name":"old","scope":"customer","project_id":"proj_roles"}`, ""},
+		{`{"name":"agent2","scope":"customer","project_id":"proj_roles"}`, apiKeyRoleIngest},
+		{`{"name":"agent3","project_id":"proj_roles","role":" "}`, apiKeyRoleIngest},
 	} {
 		rec := operatorMint(t, h, c.body)
 		if rec.Code != http.StatusCreated {
@@ -55,6 +60,23 @@ func TestTheOperatorGivesACustomerKeyItsRole(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s: key %s not saved", c.body, got.KeyID)
+		}
+	}
+	if err := h.Store.CreateProject(context.Background(), &store.Project{ProjectID: store.APIKeyAdminProjectID,
+		Name: "operator", OwnerEmail: "operator@example.test", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	rec := operatorMint(t, h, `{"name":"op","scope":"admin","confirm_admin_scope":true}`)
+	if rec.Code != http.StatusCreated || strings.Contains(rec.Body.String(), `"role"`) {
+		t.Fatalf("operator key: %d %s", rec.Code, rec.Body.String())
+	}
+	all, err := h.Store.ListAllAPIKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range all {
+		if k.Scope == store.APIKeyScopeAdmin && k.Role != "" {
+			t.Errorf("operator key %s has role %q, want none", k.KeyID, k.Role)
 		}
 	}
 	for _, body := range []string{

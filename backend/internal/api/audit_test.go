@@ -268,7 +268,7 @@ func Test_HandleListAuditEvents_HappyPath_ReturnsRows(t *testing.T) {
 // called on the Hobby path, the tier gate short-circuits before it.
 func Test_HandleListAuditEvents_Hobby_Refused402(t *testing.T) {
 	s := &stubAuditStore{projectTier: TierHobby}
-	h := &Handlers{Store: s, Logger: quietLogger()}
+	h := &Handlers{Store: s, Logger: quietLogger(), Stripe: takesPayments}
 
 	r := httptest.NewRequest(http.MethodGet, "/audit-log", nil)
 	r = r.WithContext(withProjectID(r.Context(), "proj-hobby"))
@@ -300,7 +300,7 @@ func Test_HandleListAuditEvents_Hobby_Refused402(t *testing.T) {
 // tier check as above.
 func Test_HandleListAuditEvents_EmptyTier_TreatedAsHobby(t *testing.T) {
 	s := &stubAuditStore{projectTier: ""}
-	h := &Handlers{Store: s, Logger: quietLogger()}
+	h := &Handlers{Store: s, Logger: quietLogger(), Stripe: takesPayments}
 
 	r := httptest.NewRequest(http.MethodGet, "/audit-log", nil)
 	r = r.WithContext(withProjectID(r.Context(), "proj-unlabeled"))

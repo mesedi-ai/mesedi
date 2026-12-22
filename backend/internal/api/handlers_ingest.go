@@ -119,9 +119,10 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	// the meter is exactly at the cap will be accepted; the *next*
 	// request after the increment is the one that gets blocked. That's
 	// the desired behavior: the customer never pays past the cap,
-	// modulo a single-execution slop on the boundary.
+	// modulo a single-execution slop on the boundary. A server that
+	// takes no payments applies no cap (plan_limits.go).
 	if proj, err := h.Store.GetProject(r.Context(), authProjectID); err == nil && proj != nil {
-		if blocked, capUSD, costUSD := capExceeded(proj); blocked {
+		if blocked, capUSD, costUSD := capExceeded(proj); blocked && h.planLimitsApply() {
 			h.Logger.Info("ingest blocked: billing cap reached",
 				"project_id", authProjectID,
 				"tier", proj.Tier,
@@ -248,17 +249,9 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// sent (ingest_resends.go).
 	counted := &countingBody{ReadCloser: r.Body}
 	r.Body = counted
-	// Checking the events takes memory beyond the body, held from the
-	// server's upload memory budget as one amount before any is used,
-	// so uploads arriving together cannot each hold part and all fail.
-	checking := uploadCheckCharge(r.ContentLength)
-	if !reserveUploadMemory(checking) {
-		h.Logger.Warn("upload answered busy: checking its events would pass the server's upload memory budget",
-			"project_id", authProjectID, "body_bytes", r.ContentLength)
-		writeUploadMemoryBusy(w)
-		return
-	}
-	defer releaseUploadMemory(checking)
+	// Checking the events takes memory beyond the body; the size limit
+	// middleware holds it from the server's memory budget as one amount
+	// before the handler runs (bodyCheckCharge).
 	batch, fps, err := decodeUpload(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -330,6 +323,19 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refused = append(refused, foreign...)
+	// An event that would take its run past the run size limit, when
+	// one is set, is refused for that event alone (run_size_limit.go).
+	accepted, oversized, releaseRuns, err := h.refuseOverRunSize(r.Context(), authProjectID, accepted)
+	defer releaseRuns()
+	if err != nil {
+		if h.senderLeftDuringSave(w, r, authProjectID, err, bodyDone) {
+			return
+		}
+		h.Logger.Error("sort upload failed", "project_id", authProjectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read the size of this project's runs: "+err.Error())
+		return
+	}
+	refused = append(refused, oversized...)
 	if len(accepted) == 0 {
 		writeIngestReply(w, resends.alreadySaved, refused)
 		return

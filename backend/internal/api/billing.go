@@ -365,6 +365,13 @@ func (h *Handlers) HandleGetBilling(w http.ResponseWriter, r *http.Request) {
 		// agrees with whatever Stripe says.
 		HasPaymentMethod: stripeCustomerHasPaymentMethod(h, p.StripeCustomerID),
 		EffectiveCapUSD:  effectiveCapUSD(p),
+		PlanLimits:       h.planLimitsApply(),
+	}
+	if !resp.PlanLimits {
+		resp.IncludedExecutions = 0
+		resp.OveragePricePerExecution = 0
+		resp.OverageCostThisPeriodUSD = 0
+		resp.EffectiveCapUSD = 0
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -887,7 +894,7 @@ func (h *Handlers) HandleCloseAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError,
-			"delete project: "+err.Error())
+			"could not delete the project: "+err.Error())
 		return
 	}
 
@@ -953,7 +960,7 @@ func (h *Handlers) HandleUpdateBillingCap(w http.ResponseWriter, r *http.Request
 			return
 		}
 		writeError(w, http.StatusInternalServerError,
-			"update billing cap: "+err.Error())
+			"could not change the billing cap: "+err.Error())
 		return
 	}
 	// audit log: capturing both new value and the project ID

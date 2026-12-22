@@ -122,20 +122,10 @@ func (s *PostgresStore) ListSealedExecutionIDs(
 	projectID string,
 	from, to time.Time,
 ) ([]string, error) {
-	if projectID == "" {
-		return nil, fmt.Errorf("list sealed execution ids: empty project_id")
+	if err := sealedIDsRange(projectID, from, to); err != nil {
+		return nil, err
 	}
-	if !to.After(from) {
-		return nil, fmt.Errorf("list sealed execution ids: to (%s) must be after from (%s)",
-			to.UTC(), from.UTC())
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT execution_id
-		  FROM executions
-		 WHERE project_id = $1
-		   AND sealed_at >= $2 AND sealed_at < $3
-		 ORDER BY sealed_at, execution_id
-	`, projectID, from.UTC(), to.UTC())
+	rows, err := s.db.QueryContext(ctx, pgSealedIDsQuery, projectID, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("list sealed execution ids: %w", err)
 	}
@@ -160,3 +150,13 @@ func (s *PostgresStore) ListSealedExecutionIDs(
 	}
 	return out, rows.Err()
 }
+
+// pgSealedIDsQuery is ListSealedExecutionIDs's query (project id, from,
+// to), shared with SealedExecutionIDsSize.
+const pgSealedIDsQuery = `
+		SELECT execution_id
+		  FROM executions
+		 WHERE project_id = $1
+		   AND sealed_at >= $2 AND sealed_at < $3
+		 ORDER BY sealed_at, execution_id
+	`

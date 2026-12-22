@@ -64,7 +64,29 @@ import (
 // 311 since 2026-12-20: EventIDsUsedElsewhere removed, because run and
 // event ids are now unique within a project (migration 073) and no id
 // is refused for being used by another project, deliberate.
-const StoreMethodCount = 311
+// 313 since 2026-12-21: CreateSessionHandoffCode and
+// UseSessionHandoffCode, so the API sets the session cookie for its own
+// address alone after a one-time code (migration 074), deliberate.
+// 317 the same day: RunReadStore (RunEventSize, LargestEventPayloadBytes,
+// ListEventIDsForExecution, ListEventsForExecutionPage), so a read of a
+// whole run is charged to the memory budget before it is made and a
+// run's export is written piece by piece, deliberate.
+// 324 the same day: RunListReadStore (ListExecutionsSize,
+// ListExecutionsByFailureGroupSize, ListExecutionsByAPIKeySize,
+// ExecutionTopologySize, CostByTenantSize, DeliveriesForWebhookSize,
+// ListActiveExecutionIDs), so a read of many run records is charged to
+// the memory budget at its measured size before it is made, and the
+// budget halt finds runs without loading their text, deliberate.
+// 333 the same day: TextListReadStore (APIKeysForProjectSize,
+// ProjectWebhooksSize, EnabledProjectWebhooksSize,
+// OrganizationInvitesSize, ToolContractPinsSize, AuditEventsByProjectSize,
+// FailureGroupsSize, ExecutionDigestsSize, SealedExecutionIDsSize), so
+// the other lists of client text with no length limit are charged to
+// the memory budget at their measured size before they are read,
+// deliberate.
+// 334 the same day: RequestLogSize in TextListReadStore, so the request
+// log in a compromised key's report is charged the same way, deliberate.
+const StoreMethodCount = 334
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()
@@ -99,6 +121,9 @@ func TestStoreEmbedsEverySubInterface(t *testing.T) {
 		{"CheckpointStore", reflect.TypeOf((*CheckpointStore)(nil)).Elem()},
 		{"ExecutionDigestStore", reflect.TypeOf((*ExecutionDigestStore)(nil)).Elem()},
 		{"CheckpointTimestampStore", reflect.TypeOf((*CheckpointTimestampStore)(nil)).Elem()},
+		{"RunReadStore", reflect.TypeOf((*RunReadStore)(nil)).Elem()},
+		{"RunListReadStore", reflect.TypeOf((*RunListReadStore)(nil)).Elem()},
+		{"TextListReadStore", reflect.TypeOf((*TextListReadStore)(nil)).Elem()},
 	}
 
 	var total int

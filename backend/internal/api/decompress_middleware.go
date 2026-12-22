@@ -41,6 +41,7 @@ package api
 
 import (
 	"compress/gzip"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -88,11 +89,14 @@ func decompressMiddleware() Middleware {
 				// window a stream may declare is capped, so streams that
 				// declare a huge window and then wait cannot take memory
 				// the budget never sees (upload_memory_limits.go).
-				if !reserveUploadMemory(zstdDecoderReserve) {
+				acct, w, withAcct, done := memAccountFor(w, r)
+				r = withAcct
+				defer done()
+				if !acct.takeWait(r.Context(), zstdDecoderReserve, memoryWait) {
 					writeUploadMemoryBusy(w)
 					return
 				}
-				defer releaseUploadMemory(zstdDecoderReserve)
+				defer acct.give(zstdDecoderReserve)
 				zr, err := zstd.NewReader(r.Body, zstdDecoderOptions()...)
 				if err != nil {
 					if slow := floorReaderFrom(r.Context()); slow != nil && slow.tooSlow {
@@ -184,8 +188,17 @@ func (z *zstdRequestBody) Read(p []byte) (int, error) {
 	if err == io.EOF {
 		z.ended = true
 	}
+	if errors.Is(err, zstd.ErrWindowSizeExceeded) {
+		err = errZstdWindow
+	}
 	return n, err
 }
+
+// errZstdWindow is a zstd stream that declares a window larger than this
+// server accepts (zstdDecoderOptions). The size limit middleware answers
+// it with 413 and this message rather than as invalid JSON.
+var errZstdWindow = errors.New("the zstd window this body declares is larger than this server allows; " +
+	"compress it with a smaller window (both SDKs do), or send it in smaller pieces")
 
 // Close is safe to call more than once: the middleware closes the body
 // when the handler returns, and the handler may have closed it too.

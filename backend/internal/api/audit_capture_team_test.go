@@ -241,6 +241,7 @@ func Test_HandleCreateInvite_HobbyTier_Returns402(t *testing.T) {
 	// the tier to empty which would fail-open through the gate.
 	s.project.Tier = TierHobby
 	h := newCaptureHandlers(s)
+	h.Stripe = takesPayments
 
 	r := newJSONRequest(t, http.MethodPost, "/me/team/invites", projectID, actor, map[string]any{
 		"email": "newbie@example.com",

@@ -109,6 +109,17 @@ func (f *fakeChainStore) ListDigestEventsForExecution(ctx context.Context, execu
 	return f.ListEventsForExecution(ctx, executionID, projectID)
 }
 
+// The run's size, for the memory charge before the read.
+func (f *fakeChainStore) RunEventSize(ctx context.Context, executionID, projectID string, _ bool) (store.RunSize, error) {
+	evts, err := f.ListEventsForExecution(ctx, executionID, projectID)
+	var size store.RunSize
+	for _, e := range evts {
+		size.Events++
+		size.PayloadBytes += int64(len(e.Payload))
+	}
+	return size, err
+}
+
 // InsertCheckpointWithDigests records the digests the scheduler stored
 // with each checkpoint, so tests can check them.
 func (f *fakeChainStore) InsertCheckpointWithDigests(

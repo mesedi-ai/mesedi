@@ -73,19 +73,23 @@ func (s *PostgresStore) TouchAPIKey(ctx context.Context, keyID string) error {
 func (s *PostgresStore) ListAPIKeysForProject(ctx context.Context, projectID string) ([]*APIKey, error) {
 	// Filter session-grade keys (sso_login, magic_link) out of the
 	// customer-facing listing. See sqlite.go counterpart.
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key_id, project_id, key_prefix, name, created_at, last_used_at, scope, expires_at, source, role
-		FROM api_keys
-		WHERE project_id = $1
-		  AND source NOT IN ('sso_login', 'magic_link')
-		ORDER BY created_at DESC
-	`, projectID)
+	rows, err := s.db.QueryContext(ctx, pgAPIKeysForProjectQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("query api_keys: %w", err)
 	}
 	defer rows.Close()
 	return scanPostgresAPIKeyList(rows)
 }
+
+// pgAPIKeysForProjectQuery is ListAPIKeysForProject's query
+// ($1 project id), shared with APIKeysForProjectSize.
+const pgAPIKeysForProjectQuery = `
+		SELECT key_id, project_id, key_prefix, name, created_at, last_used_at, scope, expires_at, source, role
+		FROM api_keys
+		WHERE project_id = $1
+		  AND source NOT IN ('sso_login', 'magic_link')
+		ORDER BY created_at DESC
+	`
 
 // ListAllAPIKeys returns every API key in the system, NEWEST first.
 // Admin-only. See sqlite.go counterpart for full docs (session-grade

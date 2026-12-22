@@ -38,6 +38,13 @@ func postBody(h http.Handler, body io.Reader, contentLength int64) *httptest.Res
 	return rec
 }
 
+// withProjectContext serves h as a signed-in request of projectID.
+func withProjectContext(projectID string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(withProjectID(r.Context(), projectID)))
+	})
+}
+
 func TestRequestBodyLimitPassesABodyAtTheLimit(t *testing.T) {
 	h := RequestBodyLimit(1024, quietLogger())(echoBody())
 	rec := postBody(h, bytes.NewReader(make([]byte, 1024)), 1024)
@@ -68,7 +75,9 @@ func TestRequestBodyLimitRefusesADeclaredOversizeBodyWithoutReadingIt(t *testing
 }
 
 func TestRequestBodyLimitOfZeroPassesEverything(t *testing.T) {
-	h := RequestBodyLimit(0, quietLogger())(echoBody())
+	// A limit of 0 is a signed-in project's setting; signed-out requests
+	// only reach the sign-up routes, which keep their 1 MB limit.
+	h := withProjectContext("proj_limit_off", RequestBodyLimit(0, quietLogger())(echoBody()))
 	rec := postBody(h, bytes.NewReader(make([]byte, 3<<20)), -1)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"read":3145728`) {
 		t.Fatalf("limit switched off: got %d %s", rec.Code, rec.Body.String())

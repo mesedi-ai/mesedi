@@ -74,6 +74,7 @@ func TestTheFormsFromTheThirdAttackPassAreFound(t *testing.T) {
 // the machine rather than the text: on a loaded machine one fragment
 // took 3.05 seconds while scanning no slower than plain letters.
 func TestTheInjectionScanIsLinearOnHostileText(t *testing.T) {
+	skipStopwatchUnderRace(t)
 	fragments := []string{"&", "&amp;amp;amp;amp;", "&#x25;25", "%25252525", `\u005cu005cu005cu005c`, "<!--", "<!x ",
 		"<a b='", "&a", `\u{`, "%E2%80", "\u200b", "\u3164", "ig<b>no</b>re ", "x"}
 	timeIt := func(unit string, size int) time.Duration {

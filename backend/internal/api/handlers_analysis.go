@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -129,7 +130,9 @@ func (h *Handlers) HandleAnalyzeFailureGroup(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	tier := normalizeTier(proj.Tier)
-	if tier == TierHobby {
+	// A server that takes no payments applies neither the Hobby gate
+	// nor the monthly counts (plan_limits.go).
+	if tier == TierHobby && h.planLimitsApply() {
 		if !proj.CardOnFile {
 			writeError(w, http.StatusPaymentRequired,
 				fmt.Sprintf("AI root-cause analysis on Cloud Hobby is pay-per-use at $%.2f per analysis. Add a payment method on /app/billing to enable it, or upgrade to Cloud Team for %d analyses included.",
@@ -162,7 +165,7 @@ func (h *Handlers) HandleAnalyzeFailureGroup(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	if tier == TierTeam {
+	if tier == TierTeam && h.planLimitsApply() {
 		// Use current_period_start as the rate-limit window. If it
 		// is nil (race window between Stripe checkout and webhook),
 		// fall back to a conservative 30-day rolling window so a
@@ -237,7 +240,16 @@ func (h *Handlers) HandleAnalyzeFailureGroup(w http.ResponseWriter, r *http.Requ
 
 	// Pull a small, recent sample of affected executions to give
 	// the model concrete context. We cap deliberately small
-	// (3 executions) so the LLM-side input bill stays bounded.
+	// (3 executions) so the LLM-side input bill stays bounded. Their
+	// crash signatures go into the prompt whole and have no length
+	// limit, so they are charged before they are read, at the
+	// prompt's measured cost (run_list_memory.go); nothing is sent to
+	// the AI service or billed when the memory is busy.
+	if !h.holdListRead(w, r, "analysis sample runs", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsByFailureGroupSize(ctx, groupID, 3, 0)
+	}, listReadFactor) {
+		return
+	}
 	sampleExecs, err := h.Store.ListExecutionsByFailureGroup(r.Context(), groupID, 3, 0)
 	if err != nil {
 		h.Logger.Warn("analyze: sample executions failed",
@@ -259,7 +271,18 @@ func (h *Handlers) HandleAnalyzeFailureGroup(w http.ResponseWriter, r *http.Requ
 	// it just falls back to the metadata-only (-level) output.
 	var sampleEvents []*events.Event
 	if len(sampleExecs) > 0 && sampleExecs[0] != nil {
-		evs, eerr := h.Store.ListEventsForExecution(r.Context(), sampleExecs[0].ExecutionID, sampleExecs[0].ProjectID)
+		// Charged to the request first (run_read_memory.go); when the
+		// memory is busy the analysis runs without events, as on a
+		// failed read.
+		var evs []*events.Event
+		_, ok, eerr := takeRunRead(r.Context(), h.Store, requestMemAccount(r.Context()),
+			sampleExecs[0].ExecutionID, sampleExecs[0].ProjectID, false, runDetailReadFactor, memoryWait)
+		if eerr == nil && !ok {
+			eerr = errUploadMemory
+		}
+		if eerr == nil {
+			evs, eerr = h.Store.ListEventsForExecution(r.Context(), sampleExecs[0].ExecutionID, sampleExecs[0].ProjectID)
+		}
 		if eerr != nil {
 			h.Logger.Warn("analyze: sample events fetch failed",
 				"group_id", groupID,

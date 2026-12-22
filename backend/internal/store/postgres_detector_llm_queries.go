@@ -308,19 +308,7 @@ func (s *PostgresStore) executionTopologyRows(
 	if maxDepth <= 0 {
 		maxDepth = 8
 	}
-	query := pgTopologyQuery
-	// $4 is the depth floor for the ancestors CTE (negative); $8 is
-	// the depth ceiling for the descendants CTE (positive). We
-	// precompute the negation in Go so Postgres can resolve the
-	// parameter type without needing a unary-minus operator (which
-	// triggers "operator is not unique: - unknown" against an
-	// unparameterized integer).
-	rows, err := s.db.QueryContext(ctx, query,
-		executionID, projectID,
-		projectID, -maxDepth,
-		executionID, projectID,
-		projectID, maxDepth,
-	)
+	rows, err := s.db.QueryContext(ctx, pgTopologyQuery, pgTopologyArgs(projectID, executionID, maxDepth)...)
 	if err != nil {
 		return nil, fmt.Errorf("get execution topology: %w", err)
 	}
@@ -529,3 +517,25 @@ const pgTopologyQuery = `
 		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM descendants
 		ORDER BY depth ASC, started_at ASC
 	`
+
+// pgTopologyArgs are pgTopologyQuery's parameters, shared by
+// GetExecutionTopology and ExecutionTopologySize. maxDepth 0 or below
+// means 8.
+//
+// $4 is the depth floor for the ancestors CTE (negative); $8 is
+// the depth ceiling for the descendants CTE (positive). We
+// precompute the negation in Go so Postgres can resolve the
+// parameter type without needing a unary-minus operator (which
+// triggers "operator is not unique: - unknown" against an
+// unparameterized integer).
+func pgTopologyArgs(projectID, executionID string, maxDepth int) []any { // any: query arguments of mixed types
+	if maxDepth <= 0 {
+		maxDepth = 8
+	}
+	return []any{ // any: query arguments of mixed types
+		executionID, projectID,
+		projectID, -maxDepth,
+		executionID, projectID,
+		projectID, maxDepth,
+	}
+}

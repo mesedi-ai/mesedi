@@ -97,7 +97,7 @@ func (h *Handlers) HandleSetProjectName(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		writeError(w, http.StatusInternalServerError,
-			"update project name: "+err.Error())
+			"could not rename the project: "+err.Error())
 		return
 	}
 	h.Logger.Info("project renamed",

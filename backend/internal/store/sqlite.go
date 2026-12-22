@@ -29,6 +29,7 @@ import (
 type SQLiteStore struct {
 	db     *sql.DB
 	logger *slog.Logger
+	opts   OpenOptions
 }
 
 // OpenSQLite opens (or creates) a SQLite database at the given DSN and
@@ -37,6 +38,12 @@ type SQLiteStore struct {
 //
 //	file:./mesedi-dev.db?_pragma=journal_mode(WAL)&_pragma=foreign_keys(on)
 func OpenSQLite(dsn string, logger *slog.Logger) (*SQLiteStore, error) {
+	return OpenSQLiteWith(dsn, logger, OpenOptions{})
+}
+
+// OpenSQLiteWith is OpenSQLite for a server that says what it is; see
+// OpenOptions.
+func OpenSQLiteWith(dsn string, logger *slog.Logger, opts OpenOptions) (*SQLiteStore, error) {
 	db, err := sql.Open("sqlite", withSQLiteTimeFormat(dsn))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -58,7 +65,7 @@ func OpenSQLite(dsn string, logger *slog.Logger) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("enable foreign_keys pragma: %w", err)
 	}
 
-	s := &SQLiteStore{db: db, logger: logger}
+	s := &SQLiteStore{db: db, logger: logger, opts: opts}
 	if err := s.applyMigrations(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
@@ -103,6 +110,10 @@ func (s *SQLiteStore) applyMigrations(ctx context.Context) error {
 	`); err != nil {
 		return fmt.Errorf("bootstrap schema_migrations: %w", err)
 	}
+	// A database the self-hosted edition made numbered its own 022.
+	if err := upgradeSelfHostEdition022(ctx, s.db, false, s.logger); err != nil {
+		return err
+	}
 
 	// Enumerate embedded migrations and sort lexically.
 	entries, err := fs.ReadDir(migrationsFS, "migrations")
@@ -135,6 +146,15 @@ func (s *SQLiteStore) applyMigrations(ctx context.Context) error {
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("check migration %d: %w", version, err)
+		}
+
+		if skipsPlanRetentionCut(s.opts, version, name, s.logger) {
+			if _, err := s.db.ExecContext(ctx,
+				"INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+				version); err != nil {
+				return fmt.Errorf("record migration %d: %w", version, err)
+			}
+			continue
 		}
 
 		// Read + apply. Split on semicolons so each statement runs

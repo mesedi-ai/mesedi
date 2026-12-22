@@ -9,13 +9,37 @@ package api
 // scoping and not-found answer as GET /executions/{id}.
 
 import (
+	"bufio"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/mesedi-ai/mesedi/backend/attest"
 	"mesedi/backend/internal/store"
+)
+
+// The file is written piece by piece, runExportPage events at a time, so
+// the server holds one page of the run's reports rather than all of them
+// (owner decision of 21 December 2026, "Count, stream, one at a
+// time"). The bytes are the same as encoding the whole
+// attest.RunExport at once, with the reports in sequence order and
+// reports that share a sequence in event id order, the same on both
+// databases; TestTheStreamedRunExportMatchesTheWholeFile holds that.
+// The file order does not change what it proves: the run's digest puts
+// the reports in its own canonical order (attest/digest.go).
+//
+// Memory charged before the first byte is sent: the run's n largest
+// payloads, n a page, times runExportPageFactor, plus runExportPerEvent
+// for each report (its id and chain record, held for the whole file).
+// Measured on 21 December 2026: a run of 600 signed reports of 30 KB
+// (pages of 0.98 MB) peaked at 10.1 MB, where reading it whole had taken
+// 136 MB; a run of 20,000 signed reports of 7 bytes, 2,852 bytes each.
+const (
+	runExportPage       = 32
+	runExportPageFactor = 12
+	runExportPerEvent   = 4096
 )
 
 func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
@@ -36,22 +60,44 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all, err := h.Store.ListEventsForExecution(r.Context(), executionID, projectID)
+	if budgetOn() {
+		size, serr := h.Store.RunEventSize(r.Context(), executionID, projectID, false)
+		page, perr := h.Store.LargestEventPayloadBytes(r.Context(), executionID, projectID, runExportPage)
+		if serr != nil || perr != nil {
+			h.Logger.Error("run export: run size read failed", "execution_id", executionID)
+			writeError(w, http.StatusInternalServerError, "could not read the run's reports")
+			return
+		}
+		if !holdRequestMemory(w, r, page*runExportPageFactor+size.Events*runExportPerEvent) {
+			h.Logger.Warn("run export answered busy: the server's memory budget is in use",
+				"execution_id", executionID)
+			return
+		}
+	}
+
+	// The reports as of now: their ids, then the ids the anchored
+	// digest covers. A report saved after this is not in the file, as
+	// it was not when the whole run was read at once.
+	ids, err := h.Store.ListEventIDsForExecution(r.Context(), executionID, projectID, false)
 	if err != nil {
 		h.Logger.Error("run export: list events failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run's reports")
 		return
 	}
-	covered, err := h.Store.ListDigestEventsForExecution(r.Context(), executionID, projectID)
+	covered, err := h.Store.ListEventIDsForExecution(r.Context(), executionID, projectID, true)
 	if err != nil {
 		h.Logger.Error("run export: list anchored events failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run's reports")
 		return
 	}
-	// Request-scoped maps: max one entry per report of this one run.
+	// Request-scoped sets: max one entry per report of this one run.
+	stored := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		stored[id] = true
+	}
 	anchored := make(map[string]bool, len(covered))
-	for _, e := range covered {
-		anchored[e.EventID] = true
+	for _, id := range covered {
+		anchored[id] = true
 	}
 	rows, err := h.Store.ListReportChainRows(r.Context(), executionID, projectID)
 	if err != nil {
@@ -66,29 +112,12 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := attest.RunExport{
+	head := attest.RunExport{
 		Format:      attest.RunExportFormatV1,
 		ProjectID:   projectID,
 		ExecutionID: executionID,
 		GeneratedAt: time.Now().UTC(),
-		Events:      make([]attest.RunExportEvent, 0, len(all)),
 		ReportChain: make([]attest.RunExportLink, 0, len(rows)),
-	}
-	stored := make(map[string]bool, len(all))
-	for _, e := range all {
-		if e == nil {
-			continue
-		}
-		stored[e.EventID] = true
-		out.Events = append(out.Events, attest.RunExportEvent{
-			EventID:        e.EventID,
-			EventType:      string(e.EventType),
-			Sequence:       e.Sequence,
-			Timestamp:      e.Timestamp,
-			DurationMs:     e.DurationMs,
-			PayloadB64:     base64.StdEncoding.EncodeToString(e.Payload),
-			AfterAnchoring: !anchored[e.EventID],
-		})
 	}
 	for _, row := range rows {
 		// A row whose batch was then refused is not part of the record;
@@ -96,21 +125,92 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		if !stored[row.EventID] {
 			continue
 		}
-		out.ReportChain = append(out.ReportChain, attest.RunExportLink{
+		head.ReportChain = append(head.ReportChain, attest.RunExportLink{
 			EventID: row.EventID, Prev: row.PrevHash, Hash: row.Hash,
 			PayloadSHA256: row.PayloadSHA256, KeyID: row.KeyID, Signature: row.Signature,
 		})
 	}
 	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID, projectID); err == nil {
-		out.ReportChainStatus, out.ReportChainDetail = row.Status, row.Detail
+		head.ReportChainStatus, head.ReportChainDetail = row.Status, row.Detail
 		if row.EndHash != "" {
-			out.ReportChainEnd = &attest.RunExportEnd{Hash: row.EndHash, KeyID: row.EndKeyID, Signature: row.EndSignature}
+			head.ReportChainEnd = &attest.RunExportEnd{Hash: row.EndHash, KeyID: row.EndKeyID, Signature: row.EndSignature}
 		}
 	}
 	for _, k := range keys {
-		out.SigningKeys = append(out.SigningKeys, attest.RunExportKey{
+		head.SigningKeys = append(head.SigningKeys, attest.RunExportKey{
 			KeyID: k.KeyID, PublicKey: k.PublicKey, RevokedAt: k.RevokedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, out)
+	// The file's fields before and after the reports, encoded exactly as
+	// encoding the whole RunExport would (field order and omitempty).
+	opening, err := json.Marshal(struct {
+		Format      string    `json:"format"`
+		ProjectID   string    `json:"project_id"`
+		ExecutionID string    `json:"execution_id"`
+		GeneratedAt time.Time `json:"generated_at"`
+	}{head.Format, head.ProjectID, head.ExecutionID, head.GeneratedAt})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "response encode failed: "+err.Error())
+		return
+	}
+	closing, err := json.Marshal(struct {
+		ReportChain       []attest.RunExportLink `json:"report_chain"`
+		ReportChainStatus string                 `json:"report_chain_status,omitempty"`
+		ReportChainDetail string                 `json:"report_chain_detail,omitempty"`
+		ReportChainEnd    *attest.RunExportEnd   `json:"report_chain_end,omitempty"`
+		SigningKeys       []attest.RunExportKey  `json:"signing_keys,omitempty"`
+	}{head.ReportChain, head.ReportChainStatus, head.ReportChainDetail, head.ReportChainEnd, head.SigningKeys})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "response encode failed: "+err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	bw := bufio.NewWriterSize(w, 64<<10)
+	_, _ = bw.Write(opening[:len(opening)-1])
+	_, _ = bw.WriteString(`,"events":[`)
+	first := true
+	var after store.EventPageCursor
+	for {
+		page, err := h.Store.ListEventsForExecutionPage(r.Context(), executionID, projectID, after, runExportPage)
+		if err != nil {
+			// The status is already sent: end the response unfinished,
+			// so the reader sees a broken file rather than a short one.
+			h.Logger.Error("run export: read a page of reports failed", "execution_id", executionID, "error", err.Error())
+			panic(http.ErrAbortHandler)
+		}
+		for _, e := range page {
+			after = store.CursorAfter(e)
+			if !stored[e.EventID] {
+				continue
+			}
+			b, err := json.Marshal(attest.RunExportEvent{
+				EventID:        e.EventID,
+				EventType:      string(e.EventType),
+				Sequence:       e.Sequence,
+				Timestamp:      e.Timestamp,
+				DurationMs:     e.DurationMs,
+				PayloadB64:     base64.StdEncoding.EncodeToString(e.Payload),
+				AfterAnchoring: !anchored[e.EventID],
+			})
+			if err != nil {
+				h.Logger.Error("run export: encode a report failed", "execution_id", executionID, "error", err.Error())
+				panic(http.ErrAbortHandler)
+			}
+			if !first {
+				_ = bw.WriteByte(',')
+			}
+			first = false
+			_, _ = bw.Write(b)
+		}
+		if len(page) < runExportPage {
+			break
+		}
+	}
+	_ = bw.WriteByte(']')
+	_ = bw.WriteByte(',')
+	_, _ = bw.Write(closing[1:])
+	_ = bw.WriteByte('\n')
+	_ = bw.Flush()
 }

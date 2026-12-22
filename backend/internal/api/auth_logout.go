@@ -15,14 +15,18 @@ package api
 import (
 	"context"
 	"net/http"
-	"time"
 )
 
 // HandleAuthLogout is the POST /auth/logout handler.
 func (h *Handlers) HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	// Read the cookie; missing or empty is a no-op success.
-	cookie, err := r.Cookie(SessionCookieName)
-	if err == nil && cookie.Value != "" {
+	// Read every session cookie; none is a no-op success. A browser
+	// can hold two during the move to the API-only cookie: the one the
+	// API set for its own address and an older one set for all of
+	// mesedi.ai. Both sessions end.
+	for _, cookie := range r.CookiesNamed(SessionCookieName) {
+		if cookie.Value == "" {
+			continue
+		}
 		tokenHash := HashSessionToken(cookie.Value)
 		// Fire-and-forget: a slow DB write should not delay the
 		// logout response. The expired Set-Cookie below takes
@@ -32,19 +36,12 @@ func (h *Handlers) HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		}(tokenHash)
 	}
 
-	// Clear the cookie on the browser regardless. Matching attrs
-	// must equal the original Set-Cookie or the browser keeps the
-	// old cookie alive alongside the cleared one.
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    "",
-		Path:     "/",
-		Expires:  time.Unix(0, 0),
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	// Clear the cookies on the browser regardless. A browser removes
+	// a cookie only when the clearing Set-Cookie has the same name,
+	// Domain and Path as the one that set it (the other attributes do
+	// not matter), so the API's own cookie is cleared with no Domain
+	// and the older one with Domain=mesedi.ai (session_handoff.go).
+	clearSessionCookies(w, r)
 
 	w.WriteHeader(http.StatusNoContent)
 }

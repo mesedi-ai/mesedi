@@ -247,6 +247,7 @@ func TestApplyTierChangeCascade(t *testing.T) {
 				Store:  s,
 				Mailer: mailer,
 				Logger: quietLogger(),
+				Stripe: takesPayments,
 			}
 
 			if err := h.applyTierChangeCascade(
@@ -314,7 +315,7 @@ func TestApplyTierChangeCascade(t *testing.T) {
 func TestApplyTierChangeCascade_EmptyProjectID(t *testing.T) {
 	t.Parallel()
 	s := &stubCascadeStore{}
-	h := &Handlers{Store: s, Logger: quietLogger()}
+	h := &Handlers{Store: s, Logger: quietLogger(), Stripe: takesPayments}
 	if err := h.applyTierChangeCascade(
 		context.Background(), "", "owner@example.com",
 		TierTeam, TierHobby,
@@ -341,7 +342,7 @@ func TestApplyTierChangeCascade_ClampWriteErrorPropagates(t *testing.T) {
 		},
 		setErr: writeErr,
 	}
-	h := &Handlers{Store: s, Mailer: &stubClampMailer{}, Logger: quietLogger()}
+	h := &Handlers{Store: s, Mailer: &stubClampMailer{}, Logger: quietLogger(), Stripe: takesPayments}
 	err := h.applyTierChangeCascade(
 		context.Background(), projectID, "owner@example.com",
 		TierTeam, TierHobby,
@@ -369,7 +370,7 @@ func TestApplyTierChangeCascade_AuditFailureDoesNotBlockClamp(t *testing.T) {
 		auditErr: errors.New("audit table read-only"),
 	}
 	mailer := &stubClampMailer{}
-	h := &Handlers{Store: s, Mailer: mailer, Logger: quietLogger()}
+	h := &Handlers{Store: s, Mailer: mailer, Logger: quietLogger(), Stripe: takesPayments}
 	if err := h.applyTierChangeCascade(
 		context.Background(), projectID, "owner@example.com",
 		TierTeam, TierHobby,

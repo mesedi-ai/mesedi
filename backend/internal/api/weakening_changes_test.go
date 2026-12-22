@@ -530,3 +530,197 @@ func TestAProjectCanLockRevokingSendingKeysToSignedInPeople(t *testing.T) {
 		t.Errorf("an admin key could not revoke a write key with the lock off again: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// keyCall makes a key on the project's own key route.
+func keyCall(body string) weakenCall {
+	return weakenCall{"POST", "/api-keys", body, nil,
+		func(h *Handlers) http.HandlerFunc { return h.HandleCreateAPIKey }}
+}
+
+// inviteCall invites a member.
+func inviteCall(body string) weakenCall {
+	return weakenCall{"POST", "/me/organization/invites", body, nil,
+		func(h *Handlers) http.HandlerFunc { return h.HandleCreateInvite }}
+}
+
+// memberRoleCall changes a member's role.
+func memberRoleCall(user, role string) weakenCall {
+	return weakenCall{"PATCH", "/me/organization/members/" + user, `{"role":"` + role + `"}`,
+		map[string]string{"user": user}, func(h *Handlers) http.HandlerFunc { return h.HandleUpdateMemberRole }}
+}
+
+// grantCases hand out power over monitoring: each would let a key get
+// round requireMayWeaken if a key alone could do it.
+func grantCases() []weakenCase {
+	return []weakenCase{
+		{name: "make an admin key", ok: 200, call: keyCall(`{"name":"k","role":"admin"}`)},
+		{name: "make a write key", ok: 200, call: keyCall(`{"name":"k","role":"WRITE"}`)},
+		{name: "invite a reader", ok: 200, call: inviteCall(`{"email":"new-reader@example.test","role":"read"}`)},
+		{name: "invite an admin", ok: 200, call: inviteCall(`{"email":"new-admin@example.test","role":"admin"}`)},
+		{name: "invite with no role named", ok: 200, call: inviteCall(`{"email":"new-default@example.test"}`)},
+		{name: "raise a member's role", ok: 200, call: memberRoleCall("reader@example.test", "admin")},
+		{name: "lower a member's role", ok: 200, call: memberRoleCall("writer@example.test", "read")},
+	}
+}
+
+// newGrantHandlers returns handlers over a roles store on the Team plan,
+// where invites are open.
+func newGrantHandlers(t *testing.T) *Handlers {
+	t.Helper()
+	h := newHandlersOwned(t, "owner@example.test")
+	if err := h.Store.UpdateProjectTier(context.Background(), "proj_roles", TierTeam, nil); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func refusedAsGrant(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), "so an API key cannot do it on its own") &&
+		strings.Contains(rec.Body.String(), "Sign in to the dashboard")
+}
+
+// grantState is what the grant cases change: the keys, the pending
+// invites and the members' roles.
+func grantState(t *testing.T, h *Handlers) string {
+	t.Helper()
+	ctx := context.Background()
+	keys, err := h.Store.ListAPIKeysForProject(ctx, "proj_roles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invites, err := h.Store.ListOrganizationInvites(ctx, "org_roles", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := h.Store.ListOrganizationMembers(ctx, "org_roles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := ""
+	for _, m := range members {
+		out += m.UserID + "=" + m.Role + " "
+	}
+	b, _ := json.Marshal(map[string]any{"keys": len(keys), "invites": len(invites), "members": out})
+	return string(b)
+}
+
+// An admin key alone cannot make an admin or write key, invite anyone
+// or change a member's role, and a refused request changes nothing.
+func TestGrantingPowerRefusesAPIKeysByDefault(t *testing.T) {
+	h := newGrantHandlers(t)
+	before := grantState(t, h)
+	for _, c := range grantCases() {
+		if rec := c.call.send(h, adminKey); !refusedAsGrant(rec) {
+			t.Errorf("%s by an admin key: %d %s", c.name, rec.Code, rec.Body.String())
+		}
+	}
+	if after := grantState(t, h); after != before {
+		t.Errorf("refused requests changed something: before %s, after %s", before, after)
+	}
+}
+
+// acceptGrants sends every grant case as who over fresh handlers, after
+// prepare, and checks each went through.
+func acceptGrants(t *testing.T, who caller, what string, prepare func(h *Handlers)) {
+	t.Helper()
+	h := newGrantHandlers(t)
+	prepare(h)
+	for _, c := range grantCases() {
+		if rec := c.call.send(h, who); rec.Code != c.ok {
+			t.Errorf("%s %s: %d %s, want %d", c.name, what, rec.Code, rec.Body.String(), c.ok)
+		}
+	}
+}
+
+// The same actions go through for an admin signed in to the dashboard.
+func TestGrantingPowerAcceptsASignedInAdmin(t *testing.T) {
+	acceptGrants(t, signedInAdmin, "signed in", func(*Handlers) {})
+}
+
+// When the project allows API keys to make changes that weaken
+// monitoring, or the operator made that the default, an admin key may
+// do them too.
+func TestGrantingPowerAcceptsAPIKeysWhenAllowed(t *testing.T) {
+	acceptGrants(t, adminKey, "by an admin key, project allows", func(h *Handlers) {
+		setProjectThreshold(t, h, apiKeysSettingGroup, apiKeysMayWeakenKey, "true")
+	})
+	SetServerAPIKeysMayWeaken(true)
+	t.Cleanup(func() { SetServerAPIKeysMayWeaken(false) })
+	acceptGrants(t, adminKey, "by an admin key, operator allows", func(*Handlers) {})
+}
+
+// Making a read or send-only key, removing a member and revoking an
+// invite hand no one power over monitoring, so an admin key still does
+// them alone.
+func TestActionsThatGiveOutNoPowerStayOpenToAdminKeys(t *testing.T) {
+	h := newGrantHandlers(t)
+	for _, role := range []string{apiKeyRoleRead, apiKeyRoleIngest} {
+		if rec := keyCall(`{"name":"k","role":"`+role+`"}`).send(h, adminKey); rec.Code != http.StatusOK {
+			t.Errorf("making a key of role %s by an admin key: %d %s", role, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := inviteCall(`{"email":"pending@example.test","role":"read"}`).send(h, signedInAdmin); rec.Code != http.StatusOK {
+		t.Fatalf("a signed-in admin could not invite: %d %s", rec.Code, rec.Body.String())
+	}
+	invites, err := h.Store.ListOrganizationInvites(context.Background(), "org_roles", true)
+	if err != nil || len(invites) != 1 {
+		t.Fatalf("invites: %v %v", invites, err)
+	}
+	inviteID := invites[0].InviteID
+	revoke := weakenCall{"DELETE", "/me/organization/invites/" + inviteID, "", map[string]string{"invite": inviteID},
+		func(h *Handlers) http.HandlerFunc { return h.HandleRevokeInvite }}
+	if rec := revoke.send(h, adminKey); rec.Code != http.StatusOK {
+		t.Errorf("revoking an invite by an admin key: %d %s", rec.Code, rec.Body.String())
+	}
+	remove := weakenCall{"DELETE", "/me/organization/members/reader@example.test", "",
+		map[string]string{"user": "reader@example.test"}, func(h *Handlers) http.HandlerFunc { return h.HandleRemoveMember }}
+	if rec := remove.send(h, adminKey); rec.Code != http.StatusOK {
+		t.Errorf("removing a member by an admin key: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// storedKeyRole returns the role saved for the key a create call made.
+func storedKeyRole(t *testing.T, h *Handlers, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var got struct {
+		KeyID string `json:"key_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.KeyID == "" {
+		t.Fatalf("no key id in %s (%v)", rec.Body.String(), err)
+	}
+	keys, err := h.Store.ListAPIKeysForProject(context.Background(), "proj_roles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if k.KeyID == got.KeyID {
+			return k.Role
+		}
+	}
+	t.Fatalf("key %s not saved", got.KeyID)
+	return ""
+}
+
+// A key made on POST /api-keys without naming a role is send-only, for
+// a signed-in admin and for an admin key alike, with no body at all
+// and with a blank role.
+func TestAKeyMadeWithoutARoleIsSendOnly(t *testing.T) {
+	h := newGrantHandlers(t)
+	for _, c := range []struct {
+		body string
+		who  caller
+	}{
+		{`{"name":"agent"}`, signedInAdmin},
+		{``, signedInAdmin},
+		{`{"name":"agent","role":"  "}`, adminKey},
+		{`{"name":"agent"}`, adminKey},
+	} {
+		rec := keyCall(c.body).send(h, c.who)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"role":"ingest"`) {
+			t.Fatalf("%q: %d %s", c.body, rec.Code, rec.Body.String())
+		}
+		if role := storedKeyRole(t, h, rec); role != apiKeyRoleIngest {
+			t.Errorf("%q: stored role %q, want ingest", c.body, role)
+		}
+	}
+}

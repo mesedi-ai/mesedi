@@ -164,20 +164,10 @@ func (s *SQLiteStore) ListSealedExecutionIDs(
 	projectID string,
 	from, to time.Time,
 ) ([]string, error) {
-	if projectID == "" {
-		return nil, fmt.Errorf("list sealed execution ids: empty project_id")
+	if err := sealedIDsRange(projectID, from, to); err != nil {
+		return nil, err
 	}
-	if !to.After(from) {
-		return nil, fmt.Errorf("list sealed execution ids: to (%s) must be after from (%s)",
-			to.UTC(), from.UTC())
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT execution_id
-		  FROM executions
-		 WHERE project_id = ?
-		   AND sealed_at >= ? AND sealed_at < ?
-		 ORDER BY sealed_at, execution_id
-	`, projectID, from.UTC(), to.UTC())
+	rows, err := s.db.QueryContext(ctx, sqliteSealedIDsQuery, projectID, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("list sealed execution ids: %w", err)
 	}
@@ -201,4 +191,27 @@ func (s *SQLiteStore) ListSealedExecutionIDs(
 		}
 	}
 	return out, rows.Err()
+}
+
+// sqliteSealedIDsQuery is ListSealedExecutionIDs's query (project id, from,
+// to), shared with SealedExecutionIDsSize.
+const sqliteSealedIDsQuery = `
+		SELECT execution_id
+		  FROM executions
+		 WHERE project_id = ?
+		   AND sealed_at >= ? AND sealed_at < ?
+		 ORDER BY sealed_at, execution_id
+	`
+
+// sealedIDsRange refuses what ListSealedExecutionIDs and
+// SealedExecutionIDsSize refuse: no project, or an empty range.
+func sealedIDsRange(projectID string, from, to time.Time) error {
+	if projectID == "" {
+		return fmt.Errorf("list sealed execution ids: empty project_id")
+	}
+	if !to.After(from) {
+		return fmt.Errorf("list sealed execution ids: to (%s) must be after from (%s)",
+			to.UTC(), from.UTC())
+	}
+	return nil
 }

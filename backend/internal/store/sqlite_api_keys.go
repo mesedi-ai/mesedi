@@ -90,19 +90,23 @@ func (s *SQLiteStore) ListAPIKeysForProject(
 	// consciously created them; surfacing them in /admin/api-keys
 	// would clutter the list and the "revoke" affordance would
 	// silently log the customer out.
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key_id, project_id, key_prefix, name, created_at, last_used_at, scope, expires_at, source, role
-		FROM api_keys
-		WHERE project_id = ?
-		  AND source NOT IN ('sso_login', 'magic_link')
-		ORDER BY created_at DESC
-	`, projectID)
+	rows, err := s.db.QueryContext(ctx, sqliteAPIKeysForProjectQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("query api_keys: %w", err)
 	}
 	defer rows.Close()
 	return scanAPIKeyList(rows)
 }
+
+// sqliteAPIKeysForProjectQuery is ListAPIKeysForProject's query
+// (project id), shared with APIKeysForProjectSize.
+const sqliteAPIKeysForProjectQuery = `
+		SELECT key_id, project_id, key_prefix, name, created_at, last_used_at, scope, expires_at, source, role
+		FROM api_keys
+		WHERE project_id = ?
+		  AND source NOT IN ('sso_login', 'magic_link')
+		ORDER BY created_at DESC
+	`
 
 // ListAllAPIKeys returns every API key in the system, NEWEST first.
 // Admin-only: used by the /admin/api-keys page to surface keys across

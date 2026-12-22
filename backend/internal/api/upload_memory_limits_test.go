@@ -92,13 +92,15 @@ func withUploadQueue(t *testing.T, n int) {
 	t.Cleanup(func() { serverUploadQueue.Store(prev) })
 }
 
-// A project's event uploads in progress are capped at its lanes plus
-// the queue, counted before the body is read: one more gets 429 with
-// Retry-After and its body is never read. Another project, and other
-// routes, are not affected; "off" removes the cap.
+// A project's requests with a body in progress are capped at its lanes
+// plus the queue, counted before the body is read: one more, an event
+// upload or a run start alike, waits for a place and then gets 429 with
+// Retry-After, its body never read. Another project, and requests
+// without a body, are not affected; "off" removes the cap.
 func TestUploadsBeyondTheQueueAreAnsweredBusyBeforeTheBodyIsRead(t *testing.T) {
 	st, projectID := openLimitStore(t)
 	withUploadQueue(t, 2) // one lane by default, so 3 at once
+	withMemoryWaits(t, 50*time.Millisecond)
 	release := make(chan struct{})
 	var entered sync.WaitGroup
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +110,11 @@ func TestUploadsBeyondTheQueueAreAnsweredBusyBeforeTheBodyIsRead(t *testing.T) {
 	})
 	h := projectUploadQueue(st, quietLogger())(inner)
 	send := func(project, method, path string, body *trackedBody) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, body)
+		var b io.Reader = http.NoBody
+		if body != nil {
+			b = body
+		}
+		req := httptest.NewRequest(method, path, b)
 		req = req.WithContext(withProjectID(req.Context(), project))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -133,18 +139,26 @@ func TestUploadsBeyondTheQueueAreAnsweredBusyBeforeTheBodyIsRead(t *testing.T) {
 	if fourth.read {
 		t.Error("the refused upload's body was read")
 	}
+	start := &trackedBody{}
+	if rec := send(projectID, http.MethodPost, "/executions", start); rec.Code != http.StatusTooManyRequests || start.read {
+		t.Errorf("run start while the line is full: %d, body read %v; want 429 with the body unread", rec.Code, start.read)
+	}
 
-	// Other projects and other routes go through while the project is full.
+	// Other projects, and requests without a body, go through while the
+	// project is full.
 	entered.Add(2)
 	var others sync.WaitGroup
-	for _, c := range []struct{ project, method, path string }{
-		{"proj_other", http.MethodPost, "/events"},
-		{projectID, http.MethodPost, "/executions"},
+	for _, c := range []struct {
+		project, method, path string
+		body                  *trackedBody
+	}{
+		{"proj_other", http.MethodPost, "/events", &trackedBody{}},
+		{projectID, http.MethodGet, "/executions/x/export", nil},
 	} {
 		others.Add(1)
 		go func() {
 			defer others.Done()
-			if rec := send(c.project, c.method, c.path, &trackedBody{}); rec.Code != http.StatusOK {
+			if rec := send(c.project, c.method, c.path, c.body); rec.Code != http.StatusOK {
 				t.Errorf("%s %s for %s: %d, want 200", c.method, c.path, c.project, rec.Code)
 			}
 		}()
@@ -180,17 +194,39 @@ func (b *trackedBody) Read(p []byte) (int, error) {
 // withUploadMemory sets the server-wide budget for one test.
 func withUploadMemory(t *testing.T, mb int) {
 	t.Helper()
-	prev := uploadMemory.budget.Load()
+	uploadMemory.mu.Lock()
+	prev := uploadMemory.budget
+	uploadMemory.mu.Unlock()
 	SetUploadMemoryMB(mb)
-	t.Cleanup(func() { uploadMemory.budget.Store(prev) })
+	t.Cleanup(func() {
+		uploadMemory.mu.Lock()
+		uploadMemory.budget = prev
+		uploadMemory.mu.Unlock()
+	})
 }
 
-// The server-wide budget counts bodies held across all requests: while
-// one body holds most of it, another that would pass it gets 429 with
-// Retry-After, a small one still goes through, and the budget is given
-// back when each request is answered. 0 removes the budget.
+// withMemoryWaits shortens how long a request waits for memory, for its
+// turn alone, and for a place in its project's line.
+func withMemoryWaits(t *testing.T, d time.Duration) {
+	t.Helper()
+	pm, pa, pl := memoryWait, aloneWait, lineWait
+	memoryWait, aloneWait, lineWait = d, d, d
+	t.Cleanup(func() {
+		memoryWait, aloneWait, lineWait = pm, pa, pl
+		uploadMemory.mu.Lock()
+		uploadMemory.nextAlone = time.Time{}
+		uploadMemory.mu.Unlock()
+	})
+}
+
+// The server-wide budget counts bodies, and the checking of them at
+// their measured cost, across all requests: while one holds part of it,
+// another that would pass it waits and then gets 429 with Retry-After, a
+// small one still goes through, and the budget is given back when each
+// request is answered. 0 removes the budget.
 func TestTheMemoryBudgetRefusesABodyThatWouldPassIt(t *testing.T) {
-	withUploadMemory(t, 1)
+	withUploadMemory(t, 64)
+	withMemoryWaits(t, 50*time.Millisecond)
 	start := uploadMemoryHeld(context.Background())
 	hold := make(chan struct{})
 	holding := make(chan struct{})
@@ -203,15 +239,19 @@ func TestTheMemoryBudgetRefusesABodyThatWouldPassIt(t *testing.T) {
 	plain := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	post := func(h http.Handler, n int) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(bytes.Repeat([]byte("a"), n)))
+		req = req.WithContext(withProjectID(req.Context(), "proj_budget"))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
 	}
 	var wg sync.WaitGroup
 	wg.Add(1)
-	go func() { defer wg.Done(); post(holder, 700<<10) }()
+	go func() { defer wg.Done(); post(holder, 2<<20) }() // 2 MB plus 24 MB to check it
 	<-holding
-	if rec := post(plain, 400<<10); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "10" {
+	if got := uploadMemoryHeld(context.Background()) - start; got != 2<<20*(1+uploadCheckFactor) {
+		t.Errorf("held while the first is checked: %d, want its body and its checking, %d", got, 2<<20*(1+uploadCheckFactor))
+	}
+	if rec := post(plain, 3<<20); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "10" {
 		t.Errorf("body past the budget: %d, Retry-After %q; want 429 with Retry-After 10", rec.Code, rec.Header().Get("Retry-After"))
 	}
 	if rec := post(plain, 100<<10); rec.Code != http.StatusOK {
@@ -226,7 +266,7 @@ func TestTheMemoryBudgetRefusesABodyThatWouldPassIt(t *testing.T) {
 	if got := uploadMemoryHeld(context.Background()); got != start {
 		t.Errorf("budget not given back: %d held, want %d", got, start)
 	}
-	if rec := post(plain, 900<<10); rec.Code != http.StatusOK {
+	if rec := post(plain, 4<<20); rec.Code != http.StatusOK {
 		t.Errorf("body within the budget once the other was answered: %d, want 200", rec.Code)
 	}
 	withUploadMemory(t, 0)
@@ -264,14 +304,16 @@ func TestAnOversizedEventIsRefusedWhileUnpacking(t *testing.T) {
 }
 
 // Checking an upload's events is charged to the server-wide budget as
-// one amount, uploadCheckFactor times its size, before any is decoded:
-// an upload whose checking would pass the budget is answered 429 with
-// Retry-After, a smaller one is accepted, and the charge is given back
-// when each is answered.
+// one amount, uploadCheckFactor times its size, before the handler runs.
+// An upload whose checking needs more than the whole budget is checked
+// alone: while another request holds memory it waits and then gets 429
+// with Retry-After; with nothing else held it is accepted. The charge is
+// given back when each is answered.
 func TestCheckingAnUploadIsChargedToTheBudget(t *testing.T) {
 	c := newChainHarness(t)
 	ctx := context.WithValue(context.Background(), ctxKeyProjectID, c.project)
 	withUploadMemory(t, 1)
+	withMemoryWaits(t, 100*time.Millisecond)
 	start := uploadMemoryHeld(ctx)
 	body := func(n int) []byte {
 		var batch []events.Event
@@ -280,20 +322,44 @@ func TestCheckingAnUploadIsChargedToTheBudget(t *testing.T) {
 		}
 		return encodeUpload(t, batch...)
 	}
+	h := bodyLimitMiddleware(func(*http.Request) int64 { return 0 }, quietLogger())(http.HandlerFunc(c.h.HandleIngestEvents))
 	upload := func(b []byte) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		c.h.HandleIngestEvents(rec, httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(b)).WithContext(ctx))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(b)).WithContext(ctx))
 		return rec
 	}
 	big := body(600)
 	if int64(len(big))*uploadCheckFactor <= 1<<20 {
 		t.Fatalf("test upload of %d bytes is too small to pass a 1 MB budget", len(big))
 	}
+	other := newMemAccount("proj_other")
+	if !other.take(1000) {
+		t.Fatal("could not hold memory for another request")
+	}
 	if rec := upload(big); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "10" {
-		t.Errorf("upload whose checking passes the budget: %d, Retry-After %q; want 429 with Retry-After 10", rec.Code, rec.Header().Get("Retry-After"))
+		t.Errorf("upload needing more than the budget while another holds memory: %d, Retry-After %q; want 429 with Retry-After 10", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if got := uploadMemoryHeld(ctx); got != start+1000 {
+		t.Errorf("budget not given back after the refusal: %d held, want %d", got, start+1000)
+	}
+	other.close()
+	// Every turn alone, one that timed out included, is followed by a
+	// pause of at least 2 s before the next.
+	if rec := upload(big); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("upload needing more than the budget during the pause after a turn: %d, want 429", rec.Code)
+	}
+	uploadMemory.mu.Lock()
+	pauseEnds := uploadMemory.nextAlone
+	uploadMemory.mu.Unlock()
+	if d := time.Until(pauseEnds); d < time.Second {
+		t.Errorf("the pause after a turn ends in %v, want about 2 s", d)
+	}
+	time.Sleep(time.Until(pauseEnds) + 10*time.Millisecond)
+	if rec := upload(big); rec.Code != http.StatusOK {
+		t.Errorf("upload needing more than the budget, checked alone: %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
 	if got := uploadMemoryHeld(ctx); got != start {
-		t.Errorf("budget not given back after the refusal: %d held, want %d", got, start)
+		t.Errorf("budget not given back after the upload checked alone: %d held, want %d", got, start)
 	}
 	if rec := upload(body(10)); rec.Code != http.StatusOK {
 		t.Errorf("small upload: %d, want 200 (%s)", rec.Code, rec.Body.String())
@@ -354,8 +420,23 @@ func TestAZstdStreamHoldsItsDecoderFromTheBudget(t *testing.T) {
 	hdr := uint32(block << 3)
 	huge = append(huge, byte(hdr), byte(hdr>>8), byte(hdr>>16))
 	huge = append(huge, bytes.Repeat([]byte("a"), block)...)
-	if rec := post(huge); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "window size exceeded") {
-		t.Errorf("stream declaring a 512 MB window: %d %q, want 400 naming the window size", rec.Code, rec.Body.String())
+	// Through the size limit middleware, as in the server, the stream is
+	// answered 413 naming the window, not as invalid JSON.
+	withLimit := decompressMiddleware()(bodyLimitMiddleware(func(*http.Request) int64 { return 8 << 20 }, quietLogger())(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := io.ReadAll(r.Body); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})))
+	req := httptest.NewRequest(http.MethodPost, "/events", bytes.NewReader(huge))
+	req.Header.Set("Content-Encoding", "zstd")
+	rec := httptest.NewRecorder()
+	withLimit.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "zstd window this body declares is larger") ||
+		strings.Contains(rec.Body.String(), "invalid JSON") {
+		t.Errorf("stream declaring a 512 MB window: %d %q, want 413 naming the zstd window", rec.Code, rec.Body.String())
 	}
 
 	withUploadMemory(t, 2)

@@ -49,6 +49,13 @@ func (h *Handlers) HandleReportCostByTenant(w http.ResponseWriter, r *http.Reque
 	}
 	limit := parseIntQuery(r, "limit", 25, 1, 200)
 
+	// Tenant ids have no length limit; charged before they are read
+	// (run_list_memory.go).
+	if !h.holdListRead(w, r, "cost by tenant", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.CostByTenantSize(ctx, authProjectID, since, until, limit)
+	}, listReadFactor) {
+		return
+	}
 	rows, err := h.Store.GetCostByTenant(r.Context(), authProjectID, since, until, limit)
 	if err != nil {
 		h.Logger.Error("get cost by tenant failed",
@@ -105,10 +112,13 @@ func (h *Handlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Warn("count completed failed", "error", err.Error())
 	}
 
-	groups, err := h.Store.ListFailureGroups(ctx, authProjectID, store.ListFailureGroupsOpts{
-		Limit:           1000,
-		IncludeResolved: true,
-	})
+	groupOpts := store.ListFailureGroupsOpts{Limit: 1000, IncludeResolved: true}
+	// Counted from the groups themselves, whose signatures have no
+	// length limit; charged before they are read (text_list_memory.go).
+	if !h.holdListRead(w, r, "failure groups", h.failureGroupsSizer(authProjectID, groupOpts), textListFactor) {
+		return
+	}
+	groups, err := h.Store.ListFailureGroups(ctx, authProjectID, groupOpts)
 	if err != nil {
 		h.Logger.Warn("list failure_groups for stats failed", "error", err.Error())
 	}

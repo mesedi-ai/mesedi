@@ -65,6 +65,27 @@ func (s *PostgresStore) GetFailureGroupSeverityHint(
 }
 
 func (s *PostgresStore) ListFailureGroups(ctx context.Context, projectID string, opts ListFailureGroupsOpts) ([]*FailureGroup, error) {
+	query, args := pgFailureGroupsQuery(projectID, opts)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query failure_groups: %w", err)
+	}
+	defer rows.Close()
+
+	var out []*FailureGroup
+	for rows.Next() {
+		g, err := scanFailureGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// pgFailureGroupsQuery is ListFailureGroups's query, shared with
+// FailureGroupsSize.
+func pgFailureGroupsQuery(projectID string, opts ListFailureGroupsOpts) (string, []any) { // any: query arguments of mixed types
 	// Search + resolved-visibility filters (list-search-paginate
 	// + failure-group-resolve waves). When Q is non-empty: ILIKE
 	// substring on signature + failure_class. When IncludeResolved
@@ -90,8 +111,7 @@ func (s *PostgresStore) ListFailureGroups(ctx context.Context, projectID string,
 	// and offsetPlaceholder are server-controlled $N tokens, never user
 	// input. All user-supplied values flow through args... as
 	// parameterized placeholders.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT
 			fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 			fg.first_seen, fg.last_seen,
@@ -106,7 +126,7 @@ func (s *PostgresStore) ListFailureGroups(ctx context.Context, projectID string,
 			fg.resolved_at, fg.resolved_by
 		FROM failure_groups fg
 		LEFT JOIN executions e ON e.failure_group_id = fg.group_id
-		WHERE `+whereClause+`
+		WHERE ` + whereClause + `
 		GROUP BY fg.group_id, fg.project_id, fg.failure_class, fg.signature,
 		         fg.first_seen, fg.last_seen, fg.event_count,
 		         fg.affected_executions, fg.sample_execution_id,
@@ -114,22 +134,8 @@ func (s *PostgresStore) ListFailureGroups(ctx context.Context, projectID string,
 		         fg.analysis_playbook_signature,
 		         fg.severity_hint, fg.resolved_at, fg.resolved_by
 		ORDER BY fg.last_seen DESC
-		LIMIT `+limitPlaceholder+` OFFSET `+offsetPlaceholder+`
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query failure_groups: %w", err)
-	}
-	defer rows.Close()
-
-	var out []*FailureGroup
-	for rows.Next() {
-		g, err := scanFailureGroup(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
+		LIMIT ` + limitPlaceholder + ` OFFSET ` + offsetPlaceholder + `
+	`, args
 }
 
 // ResolveFailureGroup, Postgres twin of SQLiteStore.ResolveFailureGroup.

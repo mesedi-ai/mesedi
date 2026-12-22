@@ -67,6 +67,9 @@ type BillingStatusResponse struct {
 	// renders this in the "Cap" row so the customer sees the same
 	// number ingest applies.
 	EffectiveCapUSD float64 `json:"effective_cap_usd"`
+	// PlanLimits is false on a server that takes no payments: it
+	// applies no plan limits, and the quota fields above are zero.
+	PlanLimits bool `json:"plan_limits"`
 }
 
 type CheckoutResponse struct {

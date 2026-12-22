@@ -174,7 +174,7 @@ func rateLimitMiddleware(logger *slog.Logger, detector *AbuseDetector) Middlewar
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 				logger.Warn("rate limit exceeded",
 					"project_id", projectID,
-					"method", r.Method,
+					"method", logMethod(r.Method),
 					"path", cleanPath(r.URL.Path),
 					"retry_after_sec", retryAfter,
 				)

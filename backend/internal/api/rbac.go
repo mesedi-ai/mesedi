@@ -29,7 +29,11 @@ package api
 // no user_id (= empty in context), and keys minted before migration
 // 056 have no role. The role resolver treats a key with neither as
 // admin, exactly as before, so existing customer integrations keep
-// working; a new role is never given to an existing key.
+// working; a new role is never given to an existing key. A stored key
+// with no role but a user_id acts with that member's role. A key made
+// now on POST /api-keys or POST /admin/api-keys without naming a role
+// is send-only; sign-in and accepting an invite still make keys with
+// no role of their own, which act with their member's role.
 
 import (
 	"context"

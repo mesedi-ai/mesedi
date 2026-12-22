@@ -34,6 +34,7 @@ package api
 // audit trail.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -148,6 +149,13 @@ func (h *Handlers) HandleListToolContractPins(w http.ResponseWriter, r *http.Req
 	authProjectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "no project context")
+		return
+	}
+	// A tool's name has no length limit; the list is charged before it
+	// is read (text_list_memory.go).
+	if !h.holdListRead(w, r, "tool pins", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ToolContractPinsSize(ctx, authProjectID)
+	}, textListFactor) {
 		return
 	}
 	pins, err := h.Store.ListToolContractPins(r.Context(), authProjectID)

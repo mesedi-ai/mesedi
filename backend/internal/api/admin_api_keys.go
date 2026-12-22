@@ -41,8 +41,8 @@ type adminCreateKeyRequest struct {
 	// UTC). Empty == never expires. Past timestamps are rejected.
 	ExpiresAt string `json:"expires_at,omitempty"`
 	// Role is the customer-scope key's role: ingest (send only), read,
-	// write or admin. Omitted keeps the old behaviour, a key with no
-	// role, which acts as admin. Refused for admin scope.
+	// write or admin. Omitted, a customer-scope key is send only.
+	// Refused for admin scope: an operator key has no role.
 	Role string `json:"role,omitempty"`
 }
 
@@ -84,8 +84,12 @@ func (h *Handlers) HandleAdminCreateAPIKey(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "role applies to customer-scope keys only")
 		return
 	case role != "" && role != apiKeyRoleIngest && role != apiKeyRoleRead && role != apiKeyRoleWrite && role != apiKeyRoleAdmin:
-		writeError(w, http.StatusBadRequest, "role must be one of: ingest (send only), read, write, admin")
+		writeError(w, http.StatusBadRequest, "role must be one of: ingest (send only), read, write, admin (or omit for send only)")
 		return
+	case role == "" && scope == store.APIKeyScopeCustomer:
+		// A customer key made without naming a role can only send, as
+		// on the project's own key route.
+		role = apiKeyRoleIngest
 	}
 
 	// Resolve project_id by scope.
@@ -155,6 +159,9 @@ func (h *Handlers) HandleAdminCreateAPIKey(w http.ResponseWriter, r *http.Reques
 		"secret":     rawKey,
 		"warning":    "Store this secret now. It will never be shown again.",
 		"created_at": now.Format(time.RFC3339Nano),
+	}
+	if role != "" {
+		resp["role"] = role
 	}
 	if expiresAt != "" {
 		resp["expires_at"] = expiresAt

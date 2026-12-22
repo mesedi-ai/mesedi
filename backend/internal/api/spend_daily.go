@@ -61,7 +61,7 @@ func (h *Handlers) HandleSpendDaily(w http.ResponseWriter, r *http.Request) {
 	if p, err := h.Store.GetProject(r.Context(), projectID); err == nil && p != nil {
 		tier = p.Tier
 	}
-	overrides := LoadProjectDetectorThresholds(r.Context(), h.Store, h.Logger, projectID, tier, nil).Pricing.CustomModelPricing
+	overrides := LoadProjectDetectorThresholds(r.Context(), h.Store, h.Logger, projectID, h.planTier(tier), nil).Pricing.CustomModelPricing
 
 	calls, err := h.Store.ListLLMCallCostsInRange(r.Context(), projectID, from, to.AddDate(0, 0, 1))
 	if err != nil {

@@ -23,6 +23,18 @@ func (s *SQLiteStore) ListExecutions(
 	q string,
 	limit, offset int,
 ) ([]*events.Execution, error) {
+	query, args := sqliteListExecutionsQuery(projectID, q, limit, offset)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query executions: %w", err)
+	}
+	defer rows.Close()
+	return scanExecutionRows(rows)
+}
+
+// sqliteListExecutionsQuery is ListExecutions's query, shared with
+// ListExecutionsSize so the size measured is the read made.
+func sqliteListExecutionsQuery(projectID, q string, limit, offset int) (string, []any) { // any: query arguments of mixed types
 	// Search filter (list-search-paginate wave): when q is non-empty,
 	// restrict to rows whose execution_id OR crash_signature contains
 	// q, case-insensitively. Parameterized query, safe against
@@ -37,23 +49,17 @@ func (s *SQLiteStore) ListExecutions(
 		args = append(args, q, q)
 	}
 	args = append(args, limit, offset)
-
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT
 			execution_id, project_id, status,
 			started_at, ended_at,
 			duration_ms, total_tokens_in, total_tokens_out,
 			estimated_cost_usd, sdk_language, sdk_version, crash_signature
 		FROM executions
-		WHERE `+whereClause+`
+		WHERE ` + whereClause + `
 		ORDER BY started_at DESC
 		LIMIT ? OFFSET ?
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query executions: %w", err)
-	}
-	defer rows.Close()
-	return scanExecutionRows(rows)
+	`, args
 }
 
 // ListActiveExecutionsByProject returns executions that are still
@@ -98,7 +104,17 @@ func (s *SQLiteStore) ListExecutionsByFailureGroup(
 	groupID string,
 	limit, offset int,
 ) ([]*events.Execution, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, sqliteExecutionsByFailureGroupQuery, groupID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query executions by failure_group: %w", err)
+	}
+	defer rows.Close()
+	return scanExecutionRows(rows)
+}
+
+// sqliteExecutionsByFailureGroupQuery is ListExecutionsByFailureGroup's
+// query (group id, limit, offset), shared with its size.
+const sqliteExecutionsByFailureGroupQuery = `
 		SELECT
 			e.execution_id, e.project_id, e.status,
 			e.started_at, e.ended_at,
@@ -110,13 +126,7 @@ func (s *SQLiteStore) ListExecutionsByFailureGroup(
 		WHERE efg.group_id = ?
 		ORDER BY e.started_at DESC
 		LIMIT ? OFFSET ?
-	`, groupID, limit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("query executions by failure_group: %w", err)
-	}
-	defer rows.Close()
-	return scanExecutionRows(rows)
-}
+	`
 
 // scanExecutionRows is the shared row-iteration helper for both the
 // project-scoped and failure-group-scoped execution list queries. Both
@@ -299,6 +309,36 @@ func (s *SQLiteStore) GetCostByTenant(
 	until time.Time,
 	limit int,
 ) ([]TenantCostRow, error) {
+	query, args := sqliteCostByTenantQuery(projectID, since, until, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get cost by tenant: %w", err)
+	}
+	defer rows.Close()
+
+	out := []TenantCostRow{}
+	for rows.Next() {
+		var r TenantCostRow
+		if err := rows.Scan(
+			&r.TenantID,
+			&r.TotalCostUSD,
+			&r.ExecutionCount,
+			&r.TotalTokensIn,
+			&r.TotalTokensOut,
+		); err != nil {
+			return nil, fmt.Errorf("scan tenant cost row: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tenant cost rows: %w", err)
+	}
+	return out, nil
+}
+
+// sqliteCostByTenantQuery is GetCostByTenant's query, shared with
+// CostByTenantSize.
+func sqliteCostByTenantQuery(projectID string, since, until time.Time, limit int) (string, []any) { // any: query arguments of mixed types
 	query := `
 		SELECT
 			COALESCE(tenant_id, '') AS tenant_id,
@@ -326,29 +366,5 @@ func (s *SQLiteStore) GetCostByTenant(
 		query += " LIMIT ?"
 		args = append(args, limit)
 	}
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get cost by tenant: %w", err)
-	}
-	defer rows.Close()
-
-	out := []TenantCostRow{}
-	for rows.Next() {
-		var r TenantCostRow
-		if err := rows.Scan(
-			&r.TenantID,
-			&r.TotalCostUSD,
-			&r.ExecutionCount,
-			&r.TotalTokensIn,
-			&r.TotalTokensOut,
-		); err != nil {
-			return nil, fmt.Errorf("scan tenant cost row: %w", err)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate tenant cost rows: %w", err)
-	}
-	return out, nil
+	return query, args
 }

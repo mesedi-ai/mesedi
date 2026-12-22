@@ -82,6 +82,10 @@ func Test_DetectorThresholds_RegistryHasExpectedDetectors(t *testing.T) {
 		// 2026).
 		"requests:min_upload_kb_per_s",
 		"requests:scan_lanes",
+		// The optional summary limit and run size limit, both off by
+		// default (owner decisions of 21 December 2026).
+		"requests:summary_limit_kb",
+		"requests:run_size_limit_mb",
 	}
 	for _, key := range want {
 		if _, ok := detectorThresholdRegistry[key]; !ok {

@@ -116,7 +116,7 @@ func callHandler(t *testing.T, h *Handlers, projectID string) (*httptest.Respons
 }
 
 func TestHandleGetAIAnalysesUsage_NoProjectContext(t *testing.T) {
-	h := &Handlers{Store: &stubAIUsageStore{}}
+	h := &Handlers{Store: &stubAIUsageStore{}, Stripe: takesPayments}
 	rec, _ := callHandler(t, h, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status: got %d, want %d", rec.Code, http.StatusUnauthorized)
@@ -137,7 +137,7 @@ func TestHandleGetAIAnalysesUsage_Hobby_PayPerUse(t *testing.T) {
 		tenantCount:  999,
 		projectCount: 12,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_h")
 	if rec.Code != http.StatusOK {
@@ -183,7 +183,7 @@ func TestHandleGetAIAnalysesUsage_Hobby_ZeroCountStillSurfacesPrice(t *testing.T
 		project:      &store.Project{ProjectID: "proj_h_fresh", Tier: TierHobby},
 		projectCount: 0,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_h_fresh")
 	if rec.Code != http.StatusOK {
@@ -212,7 +212,7 @@ func TestHandleGetAIAnalysesUsage_Team_WithinIncluded_OverageSpendIsZero(t *test
 		tenantID:    &tenant,
 		tenantCount: 47, // well under 200
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_t_under")
 	if rec.Code != http.StatusOK {
@@ -244,7 +244,7 @@ func TestHandleGetAIAnalysesUsage_Team_AboveIncluded_OverageSpendIsAccurate(t *t
 		tenantID:    &tenant,
 		tenantCount: 250, // 50 over included
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_t_over")
 	if rec.Code != http.StatusOK {
@@ -268,7 +268,7 @@ func TestHandleGetAIAnalysesUsage_Enterprise_NotApplicable(t *testing.T) {
 	st := &stubAIUsageStore{
 		project: &store.Project{ProjectID: "proj_e", Tier: TierEnterprise},
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_e")
 	if rec.Code != http.StatusOK {
@@ -295,7 +295,7 @@ func TestHandleGetAIAnalysesUsage_Team_WithTenant_UsesTenantQuery(t *testing.T) 
 		// if the handler picks the wrong branch the assertion fails.
 		projectCount: 999,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_t")
 	if rec.Code != http.StatusOK {
@@ -325,7 +325,7 @@ func TestHandleGetAIAnalysesUsage_Team_NoTenant_FallsBackToProjectQuery(t *testi
 		tenantCount:  999, // should NOT be returned
 		projectCount: 12,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_t2")
 	if rec.Code != http.StatusOK {
@@ -354,7 +354,7 @@ func TestHandleGetAIAnalysesUsage_Team_EmptyTenantString_FallsBackToProjectQuery
 		tenantCount:  999,
 		projectCount: 7,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_t3")
 	if rec.Code != http.StatusOK {
@@ -383,7 +383,7 @@ func TestHandleGetAIAnalysesUsage_Team_WithStripePeriod_PinsSinceToPeriodStart(t
 		tenantID:    &tenant,
 		tenantCount: 5,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	rec, body := callHandler(t, h, "proj_p")
 	if rec.Code != http.StatusOK {
@@ -417,7 +417,7 @@ func TestHandleGetAIAnalysesUsage_Team_NoStripePeriod_Uses30DayFallback(t *testi
 		tenantID:    &tenant,
 		tenantCount: 3,
 	}
-	h := &Handlers{Store: st}
+	h := &Handlers{Store: st, Stripe: takesPayments}
 
 	before := time.Now().UTC().AddDate(0, -1, 0)
 	rec, body := callHandler(t, h, "proj_new")

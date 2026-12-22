@@ -149,6 +149,21 @@ func (h *Handlers) runFailureGroupDispatch(
 		"recurrence", isRecurrence,
 	)
 
+	// The notification runs after the answer, holding the signature,
+	// which has no length limit, and writing it once for each webhook;
+	// it is charged to its own account until it ends
+	// (text_list_memory.go).
+	acct := newMemAccount(projectID)
+	defer acct.close()
+	if ok, err := h.takeDispatchMemory(ctx, acct, projectID, signature); err != nil {
+		logger.Warn("webhook dispatch: the size of the webhooks could not be read; notifying without charging its memory",
+			"error", err.Error())
+	} else if !ok {
+		logger.Error("webhook dispatch: notification not sent: the server's memory budget stayed in use",
+			"signature_bytes", len(signature))
+		return
+	}
+
 	// Fetch the failure_group row so we have the canonical
 	// sample_execution_id for the payload. If lookup fails we still
 	// dispatch with empty sample, the receiver gets less context but

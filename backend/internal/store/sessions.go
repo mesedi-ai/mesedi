@@ -191,11 +191,25 @@ func (s *SQLiteStore) DeleteSession(ctx context.Context, tokenHash string) error
 
 // DeleteSessionsByUserID removes every session for one user.
 func (s *SQLiteStore) DeleteSessionsByUserID(ctx context.Context, userID string) (int, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+	// A sign-in still on its way to the API holds a handoff code rather
+	// than a session; it goes too, so it cannot create a session after
+	// this. Not counted: it was never a session.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin delete sessions tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_handoff_codes WHERE user_id = ?`, userID); err != nil {
+		return 0, fmt.Errorf("delete session handoff codes by user_id: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
 	if err != nil {
 		return 0, fmt.Errorf("delete sessions by user_id: %w", err)
 	}
 	n, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete sessions: %w", err)
+	}
 	return int(n), nil
 }
 
@@ -354,11 +368,22 @@ func (s *PostgresStore) DeleteSession(ctx context.Context, tokenHash string) err
 
 // DeleteSessionsByUserID is the Postgres twin.
 func (s *PostgresStore) DeleteSessionsByUserID(ctx context.Context, userID string) (int, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin delete sessions tx (postgres): %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM session_handoff_codes WHERE user_id = $1`, userID); err != nil {
+		return 0, fmt.Errorf("delete session handoff codes by user_id (postgres): %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
 	if err != nil {
 		return 0, fmt.Errorf("delete sessions by user_id (postgres): %w", err)
 	}
 	n, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete sessions (postgres): %w", err)
+	}
 	return int(n), nil
 }
 

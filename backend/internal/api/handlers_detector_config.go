@@ -189,7 +189,7 @@ func (h *Handlers) HandleGetTimeBudgetConfig(w http.ResponseWriter, r *http.Requ
 		"project_id":      authProjectID,
 		"threshold_ms":    n,
 		"tier":            tier,
-		"max_ms_for_tier": TierCapTimeBudgetMs(tier),
+		"max_ms_for_tier": TierCapTimeBudgetMs(h.planTier(tier)),
 	})
 }
 
@@ -236,7 +236,7 @@ func (h *Handlers) HandleSetTimeBudgetConfig(w http.ResponseWriter, r *http.Requ
 	//, better to refuse a save and let the customer ask support than
 	// to silently allow Enterprise budgets on a Hobby plan.
 	projectTier := h.lookupProjectTier(r.Context(), authProjectID)
-	tierCap := TierCapTimeBudgetMs(projectTier)
+	tierCap := TierCapTimeBudgetMs(h.planTier(projectTier))
 	if body.ThresholdMs > tierCap {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf(
 			"threshold_ms %d exceeds your tier cap of %d ms (%s tier)",
@@ -571,7 +571,7 @@ func (h *Handlers) HandleGetToolReturnValueConfig(w http.ResponseWriter, r *http
 		"project_id":         authProjectID,
 		"max_bytes":          n,
 		"tier":               tier,
-		"max_bytes_for_tier": TierCapToolReturnValueBytes(tier),
+		"max_bytes_for_tier": TierCapToolReturnValueBytes(h.planTier(tier)),
 	})
 }
 
@@ -612,7 +612,7 @@ func (h *Handlers) HandleSetToolReturnValueConfig(w http.ResponseWriter, r *http
 	// 32KB, Enterprise 1MB. Helper falls back to Hobby on unknown
 	// tier, same safe default as time_budget.
 	projectTier := h.lookupProjectTier(r.Context(), authProjectID)
-	tierCap := TierCapToolReturnValueBytes(projectTier)
+	tierCap := TierCapToolReturnValueBytes(h.planTier(projectTier))
 	if body.MaxBytes > tierCap {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf(
 			"max_bytes %d exceeds your tier cap of %d bytes (%s tier)",

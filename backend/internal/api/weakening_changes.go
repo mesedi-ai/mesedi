@@ -15,6 +15,12 @@ package api
 // allowlist, turning a scan on, a stricter threshold, adding a
 // webhook or a pin) stays as it was.
 //
+// The same rule covers handing out the power to make those changes,
+// which would otherwise get round it (owner decision of 21 December
+// 2026): making an admin or write key, inviting a member (any role)
+// and changing a member's role. Removing a member and revoking an
+// invite take power away and stay as they were.
+//
 // A person signed in is a request with a session and no API key
 // (UserIDFromContext set, APIKeyIDFromContext empty), the same test
 // requireSignedInAdmin uses. The existing role checks still apply
@@ -116,12 +122,37 @@ func weakeningRefused(change string) string {
 		"to make this change (the API keys page, signed in)."
 }
 
+// grantRefused is the refusal for handing out power over monitoring:
+// making an admin or write key, inviting a member, changing a member's
+// role. what says what the action gives out ("Making an admin key
+// gives out the power to weaken monitoring").
+func grantRefused(what string) string {
+	return what + ", so an API key cannot do it on its own: an agent may hold the key. " +
+		"Sign in to the dashboard and do it there, or ask an admin to allow API keys " +
+		"to make changes that weaken monitoring (the API keys page, signed in)."
+}
+
 // requireMayWeaken admits a change that weakens monitoring only from a
 // person signed in to the dashboard, or from an API key when the
 // project or the server allows it. It writes the refusal and returns
 // false otherwise. Call it after the handler's own role check; change
 // names the change in the refusal ("Deleting a webhook").
 func (h *Handlers) requireMayWeaken(w http.ResponseWriter, r *http.Request, change string) bool {
+	return h.requireSignedInUnlessKeysMayWeaken(w, r, weakeningRefused(change))
+}
+
+// requireMayGrant is requireMayWeaken for an action that hands out
+// power over monitoring instead of weakening it directly: an API key
+// that could make a new admin key, or bring in a person who signs in,
+// would get round requireMayWeaken. The same rule applies, with a
+// refusal that says what the action gives out (see grantRefused).
+func (h *Handlers) requireMayGrant(w http.ResponseWriter, r *http.Request, what string) bool {
+	return h.requireSignedInUnlessKeysMayWeaken(w, r, grantRefused(what))
+}
+
+// requireSignedInUnlessKeysMayWeaken is the rule behind requireMayWeaken
+// and requireMayGrant; refusal is the 403 message.
+func (h *Handlers) requireSignedInUnlessKeysMayWeaken(w http.ResponseWriter, r *http.Request, refusal string) bool {
 	if signedInPerson(r.Context()) {
 		return true
 	}
@@ -137,7 +168,7 @@ func (h *Handlers) requireMayWeaken(w http.ResponseWriter, r *http.Request, chan
 		return false
 	}
 	if !allowed {
-		writeError(w, http.StatusForbidden, weakeningRefused(change))
+		writeError(w, http.StatusForbidden, refusal)
 		return false
 	}
 	return true
@@ -304,6 +335,10 @@ func (h *Handlers) HandleSetAPIKeyPolicy(w http.ResponseWriter, r *http.Request)
 //     stricter; switching it off (0) or raising it weakens.
 //   - prompt_injection.scan_tool_output: turning the scan on is
 //     stricter; turning it off weakens.
+//   - requests.summary_limit_kb and requests.run_size_limit_mb: turning
+//     either on or lowering it weakens, since text or events that would
+//     have been kept are then cut or refused; raising it or switching
+//     it off (0) does not.
 //   - the other requests.* settings (scan lanes, the upload speed
 //     floor) govern how uploads are received, not what is watched,
 //     and stay as they were.
@@ -315,6 +350,14 @@ func (h *Handlers) thresholdChangeWeakens(ctx context.Context, projectID string,
 			return true
 		}
 		return bodyLimitLooser(projectBodyLimitBytes(ctx, h.Store, h.Logger, projectID), int64(mb)*1024*1024)
+	case spec.Detector == requestBodyLimitGroup &&
+		(spec.ThresholdKey == summaryLimitKey || spec.ThresholdKey == runSizeLimitKey):
+		n, isInt := next.(int)
+		if !isInt {
+			return true
+		}
+		current := projectIntSetting(ctx, h.Store, h.Logger, projectID, spec.ThresholdKey, 0)
+		return n > 0 && (current <= 0 || n < current)
 	case spec.Detector == requestBodyLimitGroup:
 		return false
 	case spec.Detector == "prompt_injection" && spec.ThresholdKey == "scan_tool_output":

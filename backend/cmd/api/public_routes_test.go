@@ -88,6 +88,12 @@ var publicRoutes = map[string]string{
 	"POST /auth/logout": "Clears the session. Must work even when the session is already " +
 		"invalid, which is precisely when auth would reject it.",
 
+	"GET /auth/session-handoff": "Redeems the one-time code that /signin or /auth/2fa-verify " +
+		"issued after a finished sign-in, sets the session cookie for the API's own address and " +
+		"redirects to the dashboard. The person is by definition not yet signed in; the single-use, " +
+		"60-second code in the URL IS the credential, and the redirect target is checked against " +
+		"the configured dashboard address.",
+
 	"POST /auth/2fa-verify": "Second factor, submitted mid-login. The user is by definition " +
 		"not yet fully authenticated at this point.",
 

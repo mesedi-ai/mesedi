@@ -78,6 +78,13 @@ type adminMarkKeyCompromisedResponse struct {
 	Executions     []reportExecution `json:"executions"`
 	RequestLog     []reportRequest   `json:"request_log"`
 	GeneratedAt    string            `json:"generated_at"`
+	// ExecutionsOmitted says why the runs are missing from the report:
+	// the key is already revoked and its project suspended, but the
+	// server's memory was in use for longer than the report waits.
+	ExecutionsOmitted string `json:"executions_omitted,omitempty"`
+	// RequestLogOmitted says why the key's requests are missing, for
+	// the same reason.
+	RequestLogOmitted string `json:"request_log_omitted,omitempty"`
 }
 
 type reportExecution struct {
@@ -102,6 +109,10 @@ type reportRequest struct {
 // the request_log retention window so the report covers every row
 // the table still has.
 const recentUseWindow = 90 * 24 * time.Hour
+
+// reportMemoryWait is how long the recent-use report waits for memory
+// for the key's runs.
+var reportMemoryWait = 30 * time.Second
 
 // HandleAdminMarkKeyCompromised wires the four-step workflow.
 func (h *Handlers) HandleAdminMarkKeyCompromised(w http.ResponseWriter, r *http.Request) {
@@ -189,28 +200,55 @@ func (h *Handlers) HandleAdminMarkKeyCompromised(w http.ResponseWriter, r *http.
 
 	// Step 5: build the recent-use report. Errors here do not roll
 	// back steps 2/3/4 because the customer is already protected;
-	// log and return what we have.
-	execs, err := h.Store.ListExecutionsByAPIKey(r.Context(), keyID, windowStart, now, 1000)
-	if err != nil {
-		h.Logger.Warn("mark_key_compromised: list executions failed",
-			"key_id", keyID, "error", err.Error())
-		execs = nil
+	// log and return what we have. The runs are charged to the
+	// server's memory budget before they are read (run_list_memory.go);
+	// the protection above never waits for memory, and when memory
+	// stays in use the report says the runs are missing.
+	var execs []*events.Execution
+	omitted := ""
+	acct, w, r, doneMem := memAccountFor(w, r)
+	defer doneMem()
+	_, memOK, mErr := takeListRead(r.Context(), acct, func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.ListExecutionsByAPIKeySize(ctx, keyID, windowStart, now, 1000)
+	}, listReadFactor, reportMemoryWait)
+	if mErr == nil && !memOK {
+		h.Logger.Warn("mark_key_compromised: runs left out of the report; the server's memory budget stayed in use",
+			"key_id", keyID)
+		omitted = "the server's memory was in use; the key is revoked and the project suspended, and its runs can be read from the project export"
+	} else {
+		execs, err = h.Store.ListExecutionsByAPIKey(r.Context(), keyID, windowStart, now, 1000)
+		if err != nil {
+			h.Logger.Warn("mark_key_compromised: list executions failed",
+				"key_id", keyID, "error", err.Error())
+			execs = nil
+		}
 	}
-	reqLog, err := h.Store.ListRequestLog(r.Context(), store.RequestLogFilter{
-		APIKeyID: keyID,
-		T1:       windowStart,
-		T2:       now,
-		Limit:    5000,
-	})
-	if err != nil {
-		h.Logger.Warn("mark_key_compromised: list request log failed",
-			"key_id", keyID, "error", err.Error())
-		reqLog = nil
+	// The key's requests are charged the same way: a request's path
+	// has no length limit beyond the server's header limit.
+	var reqLog []*store.RequestLog
+	logOmitted := ""
+	logFilter := store.RequestLogFilter{APIKeyID: keyID, T1: windowStart, T2: now, Limit: 5000}
+	_, logOK, lErr := takeListReadAt(r.Context(), acct, func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.RequestLogSize(ctx, logFilter)
+	}, textListFactor, listReadPerRow, reportMemoryWait)
+	if lErr == nil && !logOK {
+		h.Logger.Warn("mark_key_compromised: requests left out of the report; the server's memory budget stayed in use",
+			"key_id", keyID)
+		logOmitted = "the server's memory was in use; the key is revoked and the project suspended, and its requests can be read from the request log"
+	} else {
+		reqLog, err = h.Store.ListRequestLog(r.Context(), logFilter)
+		if err != nil {
+			h.Logger.Warn("mark_key_compromised: list request log failed",
+				"key_id", keyID, "error", err.Error())
+			reqLog = nil
+		}
 	}
 
 	resp := buildRecentUseReport(
 		key, signalID, now, windowStart, execs, reqLog,
 	)
+	resp.ExecutionsOmitted = omitted
+	resp.RequestLogOmitted = logOmitted
 	writeJSON(w, http.StatusOK, resp)
 
 	h.Logger.Info("mark_key_compromised: completed",

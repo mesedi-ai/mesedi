@@ -356,50 +356,7 @@ func (s *SQLiteStore) executionTopologyRows(
 	if maxDepth <= 0 {
 		maxDepth = 8 // safe default for visualization-friendly trees
 	}
-	// One query that unions ancestor traversal + descendant
-	// traversal, dedupes on execution_id, and sorts by depth then
-	// started_at. Depth is computed relative to the seed: negative
-	// values for ancestors, zero for the seed, positive for
-	// descendants. The dashboard normalizes depths to the smallest
-	// observed value so the root renders at depth 0 visually.
-	query := `
-		WITH RECURSIVE
-		ancestors(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
-			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
-			FROM executions
-			WHERE execution_id = ? AND project_id = ?
-			UNION ALL
-			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, a.depth - 1
-			FROM executions e
-			JOIN ancestors a ON e.execution_id = a.parent_execution_id
-			WHERE e.project_id = ? AND a.depth > ?
-		),
-		descendants(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
-			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
-			FROM executions
-			WHERE execution_id = ? AND project_id = ?
-			UNION ALL
-			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, d.depth + 1
-			FROM executions e
-			JOIN descendants d ON e.parent_execution_id = d.execution_id
-			WHERE e.project_id = ? AND d.depth < ? AND e.execution_id <> ?
-		)
-		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM ancestors
-		UNION
-		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM descendants
-		ORDER BY depth ASC, started_at ASC
-	`
-	// Parameter 4 is the depth FLOOR for the ancestors CTE (a
-	// negative value); parameter 8 is the depth CEILING for the
-	// descendants CTE (positive). Negation happens in Go so the
-	// query stays portable between SQLite and Postgres (Postgres
-	// can't infer the type of a unary-minus on a placeholder).
-	rows, err := s.db.QueryContext(ctx, query,
-		executionID, projectID,
-		projectID, -maxDepth,
-		executionID, projectID,
-		projectID, maxDepth, executionID,
-	)
+	rows, err := s.db.QueryContext(ctx, sqliteTopologyQuery, sqliteTopologyArgs(projectID, executionID, maxDepth)...)
 	if err != nil {
 		return nil, fmt.Errorf("get execution topology: %w", err)
 	}
@@ -444,6 +401,63 @@ func (s *SQLiteStore) executionTopologyRows(
 		return nil, err
 	}
 	return out, nil
+}
+
+// sqliteTopologyQuery is the walk GetExecutionTopology and
+// ExecutionTopologySize both run, with sqliteTopologyArgs.
+//
+// One query that unions ancestor traversal + descendant
+// traversal, dedupes on execution_id, and sorts by depth then
+// started_at. Depth is computed relative to the seed: negative
+// values for ancestors, zero for the seed, positive for
+// descendants. The dashboard normalizes depths to the smallest
+// observed value so the root renders at depth 0 visually.
+const sqliteTopologyQuery = `
+		WITH RECURSIVE
+		ancestors(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
+			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
+			FROM executions
+			WHERE execution_id = ? AND project_id = ?
+			UNION ALL
+			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, a.depth - 1
+			FROM executions e
+			JOIN ancestors a ON e.execution_id = a.parent_execution_id
+			WHERE e.project_id = ? AND a.depth > ?
+		),
+		descendants(execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth) AS (
+			SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, 0
+			FROM executions
+			WHERE execution_id = ? AND project_id = ?
+			UNION ALL
+			SELECT e.execution_id, e.parent_execution_id, e.status, e.started_at, e.ended_at, e.duration_ms, e.sdk_language, e.failure_group_id, d.depth + 1
+			FROM executions e
+			JOIN descendants d ON e.parent_execution_id = d.execution_id
+			WHERE e.project_id = ? AND d.depth < ? AND e.execution_id <> ?
+		)
+		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM ancestors
+		UNION
+		SELECT execution_id, parent_execution_id, status, started_at, ended_at, duration_ms, sdk_language, failure_group_id, depth FROM descendants
+		ORDER BY depth ASC, started_at ASC
+	`
+
+// sqliteTopologyArgs are sqliteTopologyQuery's parameters. maxDepth 0
+// or below means 8, a size that suits a picture of the tree.
+//
+// Parameter 4 is the depth FLOOR for the ancestors CTE (a
+// negative value); parameter 8 is the depth CEILING for the
+// descendants CTE (positive). Negation happens in Go so the
+// query stays portable between SQLite and Postgres (Postgres
+// can't infer the type of a unary-minus on a placeholder).
+func sqliteTopologyArgs(projectID, executionID string, maxDepth int) []any { // any: query arguments of mixed types
+	if maxDepth <= 0 {
+		maxDepth = 8
+	}
+	return []any{ // any: query arguments of mixed types
+		executionID, projectID,
+		projectID, -maxDepth,
+		executionID, projectID,
+		projectID, maxDepth, executionID,
+	}
 }
 
 // ListModelsForExecution returns the distinct set of model names from

@@ -145,9 +145,15 @@ func recoverMiddleware(logger *slog.Logger) Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if rec := recover(); rec != nil {
+					// A handler that has already sent part of its answer
+					// ends it this way on purpose (the streamed run
+					// export); the server closes the connection.
+					if rec == http.ErrAbortHandler {
+						panic(rec)
+					}
 					logger.Error("panic recovered",
 						"panic", rec,
-						"method", r.Method,
+						"method", logMethod(r.Method),
 						"path", cleanPath(r.URL.Path),
 						"stack", string(debug.Stack()),
 					)
@@ -184,7 +190,7 @@ func requestLogMiddleware(logger *slog.Logger) Middleware {
 
 			durationMS := time.Since(start).Milliseconds()
 			attrs := []any{
-				"method", r.Method,
+				"method", logMethod(r.Method),
 				"path", cleanPath(r.URL.Path),
 				"status", rec.status,
 				"duration_ms", durationMS,

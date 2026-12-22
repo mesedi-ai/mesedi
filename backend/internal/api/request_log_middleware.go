@@ -19,7 +19,9 @@ package api
 //     bespoke retention/forensic arrangement contractually and does
 //     not need this table. The tier lookup hits GetProject once per
 //     authenticated request; for production-typical request volumes
-//     the marginal cost is in the low single-digit milliseconds.
+//     the marginal cost is in the low single-digit milliseconds. A
+//     server that takes no payments applies no plan limits and logs
+//     every project (NoPlanLimits).
 //
 // Write path:
 //
@@ -60,6 +62,11 @@ type RequestLogger struct {
 	// insert is on the hot path so this guards against rare Neon
 	// stalls turning into request-tail latency spikes.
 	WriteTimeout time.Duration
+
+	// NoPlanLimits is set on a server that takes no payments, which
+	// applies no plan limits (plan_limits.go): every project's
+	// requests are recorded, not only Team's.
+	NoPlanLimits bool
 }
 
 // Middleware returns a handler that wraps next. Apply after AuthAPIKey
@@ -101,7 +108,7 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 				"project_id", projectID, "error", err.Error())
 			return
 		}
-		if normalizeTier(project.Tier) != TierTeam {
+		if !rl.NoPlanLimits && normalizeTier(project.Tier) != TierTeam {
 			return
 		}
 
@@ -109,7 +116,7 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 			ProjectID:  projectID,
 			APIKeyID:   keyID,
 			IPAddress:  clientIP(r),
-			Method:     r.Method,
+			Method:     logMethod(r.Method),
 			Path:       cleanPath(r.URL.Path),
 			StatusCode: crw.status,
 			ReceivedAt: time.Now().UTC(),
@@ -118,7 +125,7 @@ func (rl *RequestLogger) Middleware(next http.Handler) http.Handler {
 			rl.Logger.Warn("request_log: insert failed",
 				"project_id", projectID,
 				"api_key_id", keyID,
-				"method", r.Method,
+				"method", logMethod(r.Method),
 				"path", cleanPath(r.URL.Path),
 				"error", err.Error())
 			return
@@ -197,6 +204,19 @@ var pathScanner = sync.OnceValue(func() *dlp.Scanner {
 // An address such as "ghp_...@example.com" passes the email check and
 // was logged as sent (batch 12 attack review).
 func cleanLogText(t string) string { return cleanPath(t) }
+
+// logMethod is the request's method as logged or recorded: one of the
+// nine standard methods, or OTHER. A client may send any token as its
+// method, so logging it as sent would let a request write text of its
+// choosing into the logs and the request record.
+func logMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return m
+	}
+	return "OTHER"
+}
 
 // cleanPath returns the path with any secret replaced by its mark and
 // any NUL or byte that is not UTF-8 replaced by U+FFFD, so a log line,

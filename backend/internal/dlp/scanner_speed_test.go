@@ -164,6 +164,7 @@ func TestOnlyATrueTailRunTakesTheFastSearch(t *testing.T) {
 // skipped, is scanned in time that grows with its length, not with its
 // square (batch 12 timing check: 64 KB of "sk-" took 34 seconds).
 func TestHostileTextIsScannedInLinearTime(t *testing.T) {
+	skipStopwatchUnderRace(t)
 	s, err := NewScanner(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -202,6 +203,7 @@ func TestHostileTextIsScannedInLinearTime(t *testing.T) {
 // separator: a separator that can split such a run more than one way takes
 // square time in a backtracking search (batch 12 attack review, tenth pass).
 func TestALongRunAfterAPrivateKeyBeginLineIsScannedInLinearTime(t *testing.T) {
+	skipStopwatchUnderRace(t)
 	s, err := NewScanner(nil)
 	if err != nil {
 		t.Fatal(err)

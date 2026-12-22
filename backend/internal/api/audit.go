@@ -346,7 +346,8 @@ func (h *Handlers) HandleListAuditEvents(w http.ResponseWriter, r *http.Request)
 	// falls to the strictest cap (refuse), matching the doctrine
 	// applied in tier_caps.go. Empty tier is a legitimate legacy
 	// state (pre-tier-labeling projects) and MUST NOT accidentally
-	// bypass the paywall.
+	// bypass the paywall. A server that takes no payments applies no
+	// plan limits and serves the log on every tier (plan_limits.go).
 	proj, err := h.Store.GetProject(r.Context(), projectID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError,
@@ -354,9 +355,16 @@ func (h *Handlers) HandleListAuditEvents(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	tier := normalizeTier(proj.Tier)
-	if tier != TierTeam && tier != TierProduction && tier != TierEnterprise {
+	if h.planLimitsApply() && tier != TierTeam && tier != TierProduction && tier != TierEnterprise {
 		writeError(w, http.StatusPaymentRequired,
 			"Audit logs are a Cloud Team feature. On a single-admin Hobby project every event is 'you did it', so the log has no accountability value. Upgrade to Cloud Team at /app/billing to enable multi-admin audit trail.")
+		return
+	}
+	// An event's details, target and key name have no length limit; the
+	// log is charged before it is read (text_list_memory.go).
+	if !h.holdListRead(w, r, "audit log", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.AuditEventsByProjectSize(ctx, projectID, 100)
+	}, textListFactor) {
 		return
 	}
 	events, err := h.Store.ListAuditEventsByProject(r.Context(), projectID, 100)

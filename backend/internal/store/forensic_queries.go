@@ -57,6 +57,18 @@ func (s *SQLiteStore) ListExecutionsByAPIKey(
 	if keyID == "" {
 		return nil, errors.New("ListExecutionsByAPIKey: empty key id")
 	}
+	query, args := sqliteExecutionsByAPIKeyQuery(keyID, t1, t2, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list executions by api_key: %w", err)
+	}
+	defer rows.Close()
+	return scanForensicExecutionRows(rows)
+}
+
+// sqliteExecutionsByAPIKeyQuery is ListExecutionsByAPIKey's query,
+// shared with ListExecutionsByAPIKeySize.
+func sqliteExecutionsByAPIKeyQuery(keyID string, t1, t2 time.Time, limit int) (string, []any) { // any: query arguments of mixed types
 	if limit <= 0 {
 		limit = 1000
 	}
@@ -75,23 +87,17 @@ func (s *SQLiteStore) ListExecutionsByAPIKey(
 	// ("project_id = ?", "started_at >= ?", etc.). All user-supplied
 	// values flow through args... as parameterized placeholders, never
 	// into the concatenated SQL fragment.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT execution_id, project_id, parent_execution_id, status,
 		       started_at, ended_at, duration_ms,
 		       total_tokens_in, total_tokens_out, estimated_cost_usd,
 		       input_summary, output_summary, crash_signature,
 		       sdk_version, sdk_language
 		FROM executions
-		WHERE `+joinSQLClauses(clauses)+`
+		WHERE ` + joinSQLClauses(clauses) + `
 		ORDER BY started_at DESC
 		LIMIT ?
-	`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list executions by api_key: %w", err)
-	}
-	defer rows.Close()
-	return scanForensicExecutionRows(rows)
+	`, args
 }
 
 // --- Postgres impls ------------------------------------------------
@@ -124,6 +130,18 @@ func (s *PostgresStore) ListExecutionsByAPIKey(
 	if keyID == "" {
 		return nil, errors.New("ListExecutionsByAPIKey: empty key id")
 	}
+	query, args := pgExecutionsByAPIKeyQuery(keyID, t1, t2, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list executions by api_key (postgres): %w", err)
+	}
+	defer rows.Close()
+	return scanForensicExecutionRows(rows)
+}
+
+// pgExecutionsByAPIKeyQuery is ListExecutionsByAPIKey's query, shared
+// with ListExecutionsByAPIKeySize.
+func pgExecutionsByAPIKeyQuery(keyID string, t1, t2 time.Time, limit int) (string, []any) { // any: query arguments of mixed types
 	if limit <= 0 {
 		limit = 1000
 	}
@@ -146,22 +164,16 @@ func (s *PostgresStore) ListExecutionsByAPIKey(
 	// control. All user-supplied values flow through args... as
 	// parameterized placeholders, never into the concatenated SQL
 	// fragment.
-	//nolint:gosec // G202: false positive, see comment above.
-	rows, err := s.db.QueryContext(ctx, `
+	return `
 		SELECT execution_id, project_id, parent_execution_id, status,
 		       started_at, ended_at, duration_ms,
 		       total_tokens_in, total_tokens_out, estimated_cost_usd,
 		       input_summary, output_summary, crash_signature,
 		       sdk_version, sdk_language
 		FROM executions
-		WHERE `+joinSQLClauses(clauses)+`
+		WHERE ` + joinSQLClauses(clauses) + `
 		ORDER BY started_at DESC
-		LIMIT `+limitPlaceholder, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list executions by api_key (postgres): %w", err)
-	}
-	defer rows.Close()
-	return scanForensicExecutionRows(rows)
+		LIMIT ` + limitPlaceholder, args
 }
 
 // --- shared scanners ----------------------------------------------

@@ -71,14 +71,7 @@ func (s *PostgresStore) CreateProjectWebhook(ctx context.Context, wh *ProjectWeb
 }
 
 func (s *PostgresStore) ListProjectWebhooksForProject(ctx context.Context, projectID string) ([]*ProjectWebhook, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT webhook_id, project_id, name, url,
-		       enabled_classes, enabled, created_at, severity_filter,
-		       recurrence_mode, recurrence_window_seconds
-		FROM project_webhooks
-		WHERE project_id = $1
-		ORDER BY created_at DESC
-	`, projectID)
+	rows, err := s.db.QueryContext(ctx, pgProjectWebhooksQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list project_webhooks: %w", err)
 	}
@@ -105,15 +98,19 @@ func (s *PostgresStore) ListProjectWebhooksForProject(ctx context.Context, proje
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) ListEnabledProjectWebhooks(ctx context.Context, projectID string) ([]*ProjectWebhook, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT webhook_id, project_id, name, url, secret, auth_token,
+// pgProjectWebhooksQuery is ListProjectWebhooksForProject's query
+// ($1 project id), shared with ProjectWebhooksSize.
+const pgProjectWebhooksQuery = `
+		SELECT webhook_id, project_id, name, url,
 		       enabled_classes, enabled, created_at, severity_filter,
 		       recurrence_mode, recurrence_window_seconds
 		FROM project_webhooks
-		WHERE project_id = $1 AND enabled = TRUE
-		ORDER BY created_at ASC
-	`, projectID)
+		WHERE project_id = $1
+		ORDER BY created_at DESC
+	`
+
+func (s *PostgresStore) ListEnabledProjectWebhooks(ctx context.Context, projectID string) ([]*ProjectWebhook, error) {
+	rows, err := s.db.QueryContext(ctx, pgEnabledWebhooksQuery, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list enabled project_webhooks: %w", err)
 	}
@@ -143,6 +140,17 @@ func (s *PostgresStore) ListEnabledProjectWebhooks(ctx context.Context, projectI
 	}
 	return out, rows.Err()
 }
+
+// pgEnabledWebhooksQuery is ListEnabledProjectWebhooks's query
+// ($1 project id), shared with EnabledProjectWebhooksSize.
+const pgEnabledWebhooksQuery = `
+		SELECT webhook_id, project_id, name, url, secret, auth_token,
+		       enabled_classes, enabled, created_at, severity_filter,
+		       recurrence_mode, recurrence_window_seconds
+		FROM project_webhooks
+		WHERE project_id = $1 AND enabled = TRUE
+		ORDER BY created_at ASC
+	`
 
 func (s *PostgresStore) DeleteProjectWebhook(ctx context.Context, webhookID, projectID string) error {
 	res, err := s.db.ExecContext(ctx, `
@@ -291,26 +299,8 @@ func (s *PostgresStore) RecordWebhookDelivery(ctx context.Context, d *WebhookDel
 }
 
 func (s *PostgresStore) ListDeliveriesForWebhook(ctx context.Context, webhookID string, limit int) ([]*WebhookDelivery, error) {
-	// Clamp limit to the package ceiling (alert ). Caller is
-	// trusted to pass a sane value but a defensive cap here keeps a
-	// future-bug caller from driving an unbounded allocation -- and
-	// lets CodeQL see the upper bound at the make() site below.
-	if limit <= 0 || limit > WebhookDeliveryListLimitMax {
-		limit = WebhookDeliveryListLimitMax
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT delivery_id, webhook_id, project_id,
-		       failure_class, signature, group_id,
-		       attempt, status, http_status, error, response_body,
-		       duration_ms, created_at
-		FROM webhook_deliveries
-		WHERE webhook_id = $1
-		ORDER BY created_at DESC
-		LIMIT $2
-	`, webhookID, limit)
+	limit = pgDeliveriesLimit(limit)
+	rows, err := s.db.QueryContext(ctx, pgDeliveriesQuery, webhookID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list webhook_deliveries: %w", err)
 	}
@@ -354,4 +344,33 @@ func (s *PostgresStore) ListDeliveriesForWebhook(ctx context.Context, webhookID 
 		out = append(out, &d)
 	}
 	return out, rows.Err()
+}
+
+// pgDeliveriesQuery is ListDeliveriesForWebhook's query ($1 webhook
+// id, $2 limit), shared with DeliveriesForWebhookSize.
+const pgDeliveriesQuery = `
+		SELECT delivery_id, webhook_id, project_id,
+		       failure_class, signature, group_id,
+		       attempt, status, http_status, error, response_body,
+		       duration_ms, created_at
+		FROM webhook_deliveries
+		WHERE webhook_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2
+	`
+
+// pgDeliveriesLimit is the limit ListDeliveriesForWebhook reads with.
+func pgDeliveriesLimit(limit int) int {
+	// Clamp limit to the package ceiling (alert ). Caller is
+	// trusted to pass a sane value but a defensive cap here keeps a
+	// future-bug caller from driving an unbounded allocation -- and
+	// lets CodeQL see the upper bound at the make() site in
+	// ListDeliveriesForWebhook.
+	if limit <= 0 || limit > WebhookDeliveryListLimitMax {
+		limit = WebhookDeliveryListLimitMax
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	return limit
 }

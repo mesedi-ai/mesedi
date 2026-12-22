@@ -246,6 +246,13 @@ func (h *Handlers) HandleGetOrganization(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "could not load organization")
 		return
 	}
+	// An invite's email has no length limit; the invites are charged
+	// before they are read (text_list_memory.go).
+	if !h.holdListRead(w, r, "invites", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.OrganizationInvitesSize(ctx, orgID, true)
+	}, textListFactor) {
+		return
+	}
 	members, _ := h.Store.ListOrganizationMembers(r.Context(), orgID)
 	pendingInvites, _ := h.Store.ListOrganizationInvites(r.Context(), orgID, true)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -273,7 +280,9 @@ func (h *Handlers) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleUpdateMemberRole flips a member's role. Admin-only.
+// HandleUpdateMemberRole flips a member's role. Admin-only, and an
+// API key alone may not unless the project allows API keys to make
+// changes that weaken monitoring (requireMayGrant).
 func (h *Handlers) HandleUpdateMemberRole(w http.ResponseWriter, r *http.Request) {
 	orgID, callerUserID, ok := h.resolveAdminContext(w, r)
 	if !ok {
@@ -300,6 +309,9 @@ func (h *Handlers) HandleUpdateMemberRole(w http.ResponseWriter, r *http.Request
 	}
 	if !validRoles[body.Role] {
 		writeError(w, http.StatusBadRequest, "role must be admin, write, or read")
+		return
+	}
+	if !h.requireMayGrant(w, r, "Changing a member's role changes who can weaken monitoring") {
 		return
 	}
 	if err := h.Store.UpdateOrganizationMemberRole(r.Context(), orgID, targetUserID, body.Role); err != nil {
@@ -437,6 +449,11 @@ func (h *Handlers) HandleListInvites(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.holdListRead(w, r, "invites", func(ctx context.Context) (store.ListSize, error) {
+		return h.Store.OrganizationInvitesSize(ctx, orgID, true)
+	}, textListFactor) {
+		return
+	}
 	invites, err := h.Store.ListOrganizationInvites(r.Context(), orgID, true)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not list invites")
@@ -449,7 +466,9 @@ func (h *Handlers) HandleListInvites(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleCreateInvite generates a token, persists the invite, and
-// ships the email via the Mailer.
+// ships the email via the Mailer. Admin-only, and an API key alone may
+// not unless the project allows API keys to make changes that weaken
+// monitoring (requireMayGrant).
 func (h *Handlers) HandleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	orgID, callerUserID, ok := h.resolveAdminContext(w, r)
 	if !ok {
@@ -460,10 +479,11 @@ func (h *Handlers) HandleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	// tier and refuse invite creation if it is Hobby. A failed
 	// GetProject is treated as fail-open (rather than block the
 	// invite incorrectly) since the caller already passed admin
-	// auth and the project clearly exists.
+	// auth and the project clearly exists. A server that takes no
+	// payments applies no plan limits and allows invites on every tier.
 	if authProjectID, hasProject := ProjectIDFromContext(r.Context()); hasProject {
 		if p, err := h.Store.GetProject(r.Context(), authProjectID); err == nil && p != nil {
-			if normalizeTier(p.Tier) == TierHobby {
+			if normalizeTier(p.Tier) == TierHobby && h.planLimitsApply() {
 				writeError(w, http.StatusPaymentRequired,
 					"team invites are a Cloud Team feature; Hobby is 1 project, 1 person. Upgrade at /app/billing to invite teammates.")
 				return
@@ -489,6 +509,11 @@ func (h *Handlers) HandleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validRoles[body.Role] {
 		writeError(w, http.StatusBadRequest, "role must be admin, write, or read")
+		return
+	}
+	// Any invite brings in a person who signs in, and a signed-in
+	// person passes requireMayWeaken, so an API key alone may not.
+	if !h.requireMayGrant(w, r, "Inviting a member gives a new person access to this project") {
 		return
 	}
 

@@ -135,7 +135,7 @@ func TestHandleAnalyze_Hobby_NoCard_Returns402(t *testing.T) {
 		project:      newAnalyzeStubProject(TierHobby, false),
 		failureGroup: newAnalyzeStubGroup(),
 	}
-	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger()}
+	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger(), Stripe: takesPayments}
 
 	rec := callAnalyzeHandler(t, h, "proj_test", "fg_test")
 
@@ -166,7 +166,7 @@ func TestHandleAnalyze_Hobby_WithCard_PassesNoCardGate(t *testing.T) {
 		failureGroup:    newAnalyzeStubGroup(),
 		aiAnalysesCount: 0, // under 50 cap
 	}
-	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger()}
+	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger(), Stripe: takesPayments}
 
 	rec := callAnalyzeHandler(t, h, "proj_test", "fg_test")
 
@@ -193,7 +193,7 @@ func TestHandleAnalyze_Team_NoCard_PastIncluded_Returns402(t *testing.T) {
 		failureGroup:    newAnalyzeStubGroup(),
 		aiAnalysesCount: TeamAIAnalysisLimit, // exactly at included
 	}
-	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger()}
+	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger(), Stripe: takesPayments}
 
 	rec := callAnalyzeHandler(t, h, "proj_test", "fg_test")
 
@@ -221,7 +221,7 @@ func TestHandleAnalyze_Team_NoCard_WithinIncluded_PassesNoCardGate(t *testing.T)
 		failureGroup:    newAnalyzeStubGroup(),
 		aiAnalysesCount: 50, // well under 200
 	}
-	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger()}
+	h := &Handlers{Store: st, Anthropic: fakeAnthropicClient(), Logger: quietLogger(), Stripe: takesPayments}
 
 	rec := callAnalyzeHandler(t, h, "proj_test", "fg_test")
 

@@ -216,11 +216,7 @@ func (r digestRepo) executionDigestAlgorithm(ctx context.Context, executionID, p
 }
 
 func (r digestRepo) listExecutionDigests(ctx context.Context, projectID string, seq uint64) ([]ExecutionDigest, error) {
-	rows, err := r.db.QueryContext(ctx, r.q(`
-		SELECT execution_id, project_id, checkpoint_seq, position, root, leaf_count, algorithm
-		  FROM execution_digests
-		 WHERE project_id = ? AND checkpoint_seq = ?
-		 ORDER BY position`), projectID, int64(seq))
+	rows, err := r.db.QueryContext(ctx, r.q(executionDigestsQuery), projectID, int64(seq))
 	if err != nil {
 		return nil, fmt.Errorf("list execution digests: %w", err)
 	}
@@ -237,6 +233,14 @@ func (r digestRepo) listExecutionDigests(ctx context.Context, projectID string, 
 	}
 	return out, rows.Err()
 }
+
+// executionDigestsQuery is listExecutionDigests's query (project id,
+// checkpoint seq), shared with ExecutionDigestsSize.
+const executionDigestsQuery = `
+		SELECT execution_id, project_id, checkpoint_seq, position, root, leaf_count, algorithm
+		  FROM execution_digests
+		 WHERE project_id = ? AND checkpoint_seq = ?
+		 ORDER BY position`
 
 // scanStoredTime accepts the two shapes the drivers return: time.Time
 // (Postgres) or text (SQLite).

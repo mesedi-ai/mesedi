@@ -191,7 +191,7 @@ func (h *Handlers) HandleGetRetention(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load retention")
 		return
 	}
-	maxDays, allowIndefinite := tierRetentionCap(p.Tier)
+	maxDays, allowIndefinite := h.retentionCap(p.Tier)
 	resp := map[string]any{
 		"ok":               true,
 		"retention_days":   days,
@@ -250,7 +250,7 @@ func (h *Handlers) HandleSetRetention(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load project")
 		return
 	}
-	maxDays, allowIndefinite := tierRetentionCap(p.Tier)
+	maxDays, allowIndefinite := h.retentionCap(p.Tier)
 
 	// Tier guard: indefinite only on Enterprise.
 	if body.IsIndefinite && !allowIndefinite {

@@ -77,10 +77,13 @@ var executionTextExempt = map[string]string{
 
 // cleanExecutionText cleans every text field of a run record in place,
 // except those in executionTextExempt, and returns the names of the
-// fields a secret was found in, sorted, and the hits.
+// fields a secret was found in, sorted, and the hits. A field longer
+// than the project's summary limit, when it has one, is cut to it after
+// it is checked (summary_limit.go).
 func (h *Handlers) cleanExecutionText(ctx context.Context, exec *events.Execution) ([]string, []dlp.Hit) {
 	var fields []string
 	var all []dlp.Hit
+	limit := projectSummaryLimitBytes(ctx, h.Store, h.Logger, exec.ProjectID)
 	v := reflect.ValueOf(exec).Elem()
 	t := v.Type()
 	for i := 0; i < t.NumField(); i++ {
@@ -101,7 +104,15 @@ func (h *Handlers) cleanExecutionText(ctx context.Context, exec *events.Executio
 		default:
 			continue
 		}
+		// Checked whole first, so a secret the cut would split is still
+		// found; checked again after a cut, since the cut end can make a
+		// shape a secret check matches.
 		cleaned, hits := h.cleanRecordText(ctx, exec.ProjectID, target.String())
+		if cut, wasCut := cutToSummaryLimit(cleaned, limit); wasCut {
+			recut, more := h.cleanRecordText(ctx, exec.ProjectID, cut)
+			cleaned, hits = recut, append(hits, more...)
+			target.SetString(cleaned)
+		}
 		if len(hits) > 0 {
 			target.SetString(cleaned)
 			fields = append(fields, name)

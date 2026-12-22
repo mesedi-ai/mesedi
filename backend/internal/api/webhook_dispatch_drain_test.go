@@ -40,6 +40,13 @@ func (s *blockingDispatchStore) ListEnabledProjectWebhooks(
 	return nil, nil
 }
 
+// The dispatch measures its webhooks before it reads anything.
+func (s *blockingDispatchStore) EnabledProjectWebhooksSize(
+	_ context.Context, _ string,
+) (store.ListSize, error) {
+	return store.ListSize{}, nil
+}
+
 func TestDrainDispatchesWaitsForInflightDispatch(t *testing.T) {
 	st := &blockingDispatchStore{
 		entered: make(chan struct{}),

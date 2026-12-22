@@ -374,11 +374,11 @@ func (h *Handlers) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Store.DeleteUserTOTP(r.Context(), userID); err != nil {
-		writeError(w, http.StatusInternalServerError, "delete totp: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "could not remove the authenticator: "+err.Error())
 		return
 	}
 	if err := h.Store.DeleteBackupCodesForUser(r.Context(), userID); err != nil {
-		writeError(w, http.StatusInternalServerError, "delete backup codes: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "could not remove the backup codes: "+err.Error())
 		return
 	}
 	h.Logger.Info("2fa disabled", "user_id", userID)
@@ -447,7 +447,7 @@ func (h *Handlers) HandleTOTPRegenerateBackupCodes(w http.ResponseWriter, r *htt
 		return
 	}
 	if err := h.Store.DeleteBackupCodesForUser(r.Context(), userID); err != nil {
-		writeError(w, http.StatusInternalServerError, "delete old backup codes: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "could not remove the old backup codes: "+err.Error())
 		return
 	}
 	now := time.Now().UTC()
@@ -474,20 +474,22 @@ func (h *Handlers) HandleTOTPRegenerateBackupCodes(w http.ResponseWriter, r *htt
 // TwoFactorVerifyRequest is the body the dashboard Worker POSTs
 // after the customer enters their code on the prompt page. It
 // carries the pending token minted by HandleSignin plus the
-// customer-entered code.
+// customer-entered code. The session's browser and address are
+// recorded when the browser redeems the handoff code, so the Worker
+// no longer sends them.
 type TwoFactorVerifyRequest struct {
 	PendingToken string `json:"pending_token"`
 	Code         string `json:"code"`
-	UserAgent    string `json:"user_agent,omitempty"`
-	IPAddress    string `json:"ip_address,omitempty"`
 }
 
-// HandleTwoFactorVerify completes a paused signin by minting the
-// real session AFTER successfully verifying the customer's TOTP or
-// backup code. Wire contract mirrors HandleSignin: shared secret in
+// HandleTwoFactorVerify completes a paused signin AFTER successfully
+// verifying the customer's TOTP or backup code, by issuing the
+// one-time handoff code the browser redeems at GET
+// /auth/session-handoff; the session created there has passed the
+// second step. Wire contract mirrors HandleSignin: shared secret in
 // the X-Mesedi-Signin-Secret header, response shape mirrors
-// SigninResponse so the dashboard Worker can reuse the same cookie-
-// write code path it already runs.
+// SigninResponse so the dashboard Worker can reuse the same redirect
+// code path it already runs.
 func (h *Handlers) HandleTwoFactorVerify(w http.ResponseWriter, r *http.Request) {
 	if h.SigninSecret == "" {
 		writeError(w, http.StatusServiceUnavailable,
@@ -563,33 +565,17 @@ func (h *Handlers) HandleTwoFactorVerify(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "resolve project for user: "+perr.Error())
 		return
 	}
-	// Mint the session token. Mirrors HandleSignin's -Batch-2
-	// path but PassedTwoFactor is true from the start.
-	rawSess, sessHash, mintErr := MintSessionToken()
-	if mintErr != nil {
-		writeError(w, http.StatusInternalServerError, "mint session token: "+mintErr.Error())
-		return
-	}
-	sessionExpiresAt := now.Add(SessionTTL)
-	sess := &store.Session{
-		TokenHash:       sessHash,
-		UserID:          pending.UserID,
-		ProjectID:       project.ProjectID,
-		CreatedAt:       now,
-		ExpiresAt:       sessionExpiresAt,
-		LastUsedAt:      now,
-		UserAgent:       h.sessionUserAgent(r.Context(), req.UserAgent),
-		IPAddress:       req.IPAddress,
-		PassedTwoFactor: true,
-	}
-	if perr := h.Store.CreateSession(r.Context(), sess); perr != nil {
-		writeError(w, http.StatusInternalServerError, "persist session: "+perr.Error())
+	// Issue the handoff code. Mirrors HandleSignin, but the session
+	// it starts has passed the second step from the start.
+	handoffCode, handoffExpiresAt, herr := h.issueSessionHandoffCode(r, pending.UserID, project.ProjectID, true, now)
+	if herr != nil {
+		writeError(w, http.StatusInternalServerError, "issue session handoff code: "+herr.Error())
 		return
 	}
 	// Touch user_totp.last_used_at so the admin "share recent use"
 	// view shows the verified-recently signal.
 	_ = h.Store.TouchUserTOTP(r.Context(), pending.UserID, now)
-	h.Logger.Info("2fa verified, session minted",
+	h.Logger.Info("2fa verified, session handoff code issued",
 		"user_id", pending.UserID,
 		"project_id", project.ProjectID,
 	)
@@ -597,8 +583,8 @@ func (h *Handlers) HandleTwoFactorVerify(w http.ResponseWriter, r *http.Request)
 		OK:               true,
 		ProjectID:        project.ProjectID,
 		ProjectName:      project.Name,
-		SessionToken:     rawSess,
-		SessionExpiresAt: sessionExpiresAt.UTC().Format(time.RFC3339Nano),
+		HandoffCode:      handoffCode,
+		HandoffExpiresAt: handoffExpiresAt.UTC().Format(time.RFC3339Nano),
 	})
 }
 

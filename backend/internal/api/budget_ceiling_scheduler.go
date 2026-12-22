@@ -302,14 +302,16 @@ func (s *BudgetCeilingScheduler) haltAllTenantExecutions(
 
 	haltedTotal := 0
 	for _, p := range projects {
-		execs, err := s.Store.ListActiveExecutionsByProject(ctx, p.ProjectID)
+		// Ids alone: a run's other text has no length limit, and the
+		// halt needs only the id.
+		ids, err := s.Store.ListActiveExecutionIDs(ctx, p.ProjectID)
 		if err != nil {
 			s.Logger.Warn("budget_ceiling_scheduler: list active executions failed",
 				"project_id", p.ProjectID, "error", err.Error())
 			continue
 		}
-		for _, e := range execs {
-			s.HaltSubs.TriggerHalt(p.ProjectID, e.ExecutionID, "tenant_budget_ceiling_breached")
+		for _, id := range ids {
+			s.HaltSubs.TriggerHalt(p.ProjectID, id, "tenant_budget_ceiling_breached")
 			haltedTotal++
 		}
 	}

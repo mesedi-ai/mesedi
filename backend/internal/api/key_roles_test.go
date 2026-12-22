@@ -223,6 +223,12 @@ func TestAnAdminsReadKeyCannotManageTheTeam(t *testing.T) {
 			t.Errorf("an admin's %s key changed a member's role: %d %s", role, rec.Code, rec.Body.String())
 		}
 	}
+	// A key alone changes a role only where the project lets API keys
+	// make changes that weaken monitoring.
+	if err := st.SetProjectDetectorThreshold(context.Background(), "proj_roles",
+		apiKeysSettingGroup, apiKeysMayWeakenKey, "true"); err != nil {
+		t.Fatal(err)
+	}
 	r := httptest.NewRequest("PATCH", "/me/organization/members/reader@example.test", strings.NewReader(`{"role":"write"}`))
 	r.SetPathValue("user", "reader@example.test")
 	ctx := context.WithValue(r.Context(), ctxKeyProjectID, "proj_roles")
