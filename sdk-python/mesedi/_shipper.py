@@ -44,7 +44,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import httpx
 
@@ -52,7 +52,7 @@ from mesedi._compress import maybe_compress
 from mesedi._chain import ReportChainer, ReportSigner
 from mesedi._redact import redact_payload
 from mesedi._truncate import DEFAULT_MAX_PAYLOAD_BYTES, maybe_truncate
-from mesedi.events import Event, Execution
+from mesedi.events import Event, Execution, is_run_end
 
 
 # The longest a 429's Retry-After is honoured, per attempt.
@@ -80,6 +80,14 @@ UPLOAD_WAIT_SECONDS_PER_MB = 8.0
 # The header that tells the server how many seconds a send waits for
 # its answer (see the server's scan_lane_wait.go).
 WAIT_HEADER = "X-Mesedi-Wait-Seconds"
+
+# The server answers a run end after its checks of the run finish. A
+# run end sent with this header is answered as soon as the run is
+# saved, and the checks finish on the server afterwards. Sent only
+# when the client was configured with wait_for_checks=False, and only
+# on a run end. A server from before the header ignores it and answers
+# after its checks, as it always did.
+RUN_END_NO_WAIT_HEADERS = {"Prefer": "respond-async"}
 
 
 def upload_wait_seconds(n_bytes: int) -> float:
@@ -122,6 +130,43 @@ def _refusals(r: Any) -> list:
         return []
     refused = body.get("refused") if isinstance(body, dict) else None
     return [x for x in refused if isinstance(x, dict)] if isinstance(refused, list) else []
+
+
+# What log lines call the request that updates a run. The run's id
+# follows it.
+_UPDATE_EXECUTION = "update_execution"
+
+
+def update_execution_description(execution_id: str) -> str:
+    """The words a log line uses for the update of one run: the
+    request's name, then the run's id. The background send and the
+    synchronous call both take them from here, so their log lines
+    read alike."""
+    return f"{_UPDATE_EXECUTION} {execution_id}"
+
+
+def note_checks_not_finished(r: Any, description: str) -> None:
+    """Say, once and at info level, that the run a waited run end
+    saved has not been checked to the end yet.
+
+    Called with the server's answer to a run end the SDK waited for.
+    Logs only when that answer says ``"checks_finished": false``: the
+    server's checks had not finished when it answered, and it goes on
+    with them afterwards. Nothing is logged for ``true``, for an answer
+    without the key (a server from before it) or for one that is not
+    JSON."""
+    try:
+        body = r.json()
+    except Exception:
+        return
+    if isinstance(body, dict) and body.get("checks_finished") is False:
+        logger.info(
+            "mesedi: %s: the run was saved, and the server's checks of it had not "
+            "finished when the server answered. The server goes on with them "
+            "afterwards; until they finish, the run's detail shows its checks as "
+            "not finished.",
+            description,
+        )
 
 
 def _retry_after_seconds(r: Any) -> float:
@@ -206,8 +251,12 @@ class EventShipper:
         max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
         report_signer: Optional[ReportSigner] = None,
         upload_wait_by_size: bool = False,
+        wait_for_checks: bool = True,
     ):
         self._http = http
+        # False when the caller asked not to wait for the server's
+        # checks at the end of a run (see RUN_END_NO_WAIT_HEADERS).
+        self._wait_for_checks = wait_for_checks
         # True when the caller kept the default timeout: then an upload
         # waits for its answer by its size (upload_wait_seconds). A
         # timeout the caller chose is used exactly as given.
@@ -482,11 +531,16 @@ class EventShipper:
 
     def _send_update_execution(self, execution: Execution) -> None:
         self._inflight = 1
+        run_end = is_run_end(execution.status)
         self._send_with_retry(
             method="PATCH",
             url=f"/executions/{execution.execution_id}",
             json_body=execution.end_payload(),
-            description=f"update_execution {execution.execution_id}",
+            description=update_execution_description(execution.execution_id),
+            run_end=run_end,
+            more_headers=(
+                RUN_END_NO_WAIT_HEADERS if run_end and not self._wait_for_checks else None
+            ),
         )
         self._inflight = 0
 
@@ -515,6 +569,8 @@ class EventShipper:
         json_body: Any,
         description: str,
         serialized: Optional[bytes] = None,
+        run_end: bool = False,
+        more_headers: Optional[Dict[str, str]] = None,
     ) -> None:
         """Issue one HTTP call with up-to-3 retries on transient failure.
 
@@ -528,6 +584,16 @@ class EventShipper:
 
         Returns silently on success or on permanent failure (4xx); logs
         a warning on permanent failure or exhausted retries.
+
+        ``run_end`` marks the message that ends a run. When every
+        attempt at one was sent and then went unanswered for the whole
+        wait, the warning says that, and not that the send failed: the
+        server answers a run end only after its checks of the run, so
+        on a very long run it may have saved the run and still be
+        checking it. And when a run end the SDK waited for is answered
+        with ``"checks_finished": false``, one info line says so
+        (note_checks_not_finished). ``more_headers`` are added to the
+        request.
         """
         # JSON-serialize once, outside the retry loop, so retries do not
         # repeat the compression cost.
@@ -535,7 +601,7 @@ class EventShipper:
         if serialized is None:
             serialized = json.dumps(json_body, separators=(",", ":")).encode("utf-8")
         body, extra_headers = maybe_compress(serialized)
-        headers = {"Content-Type": "application/json", **extra_headers}
+        headers = {"Content-Type": "application/json", **extra_headers, **(more_headers or {})}
 
         # With the default timeout, wait for the answer as long as the
         # server may take to check this upload. A timeout the caller
@@ -557,15 +623,20 @@ class EventShipper:
         # checked after this send has given up. No timeout, no header.
         if wait:
             headers[WAIT_HEADER] = f"{wait:g}"
+        answer_wait = wait
 
         backoffs = [0.1, 0.5, 2.0]
         last_err: Any = None
+        # Attempts that were sent and then got no answer within the wait.
+        unanswered = 0
         for attempt in range(self._max_retries + 1):
             try:
                 r = self._http.request(method, url, content=body, headers=headers, timeout=timeout)
                 if r.status_code < 400:
                     self._delivered_count += 1
                     self._note_refused_reports(r, description)
+                    if run_end and self._wait_for_checks:
+                        note_checks_not_finished(r, description)
                     return  # success
                 if r.status_code == 429:
                     # Rate limited: temporary, not a rejection. Until
@@ -597,6 +668,10 @@ class EventShipper:
                     return
                 # 5xx, transient, retry.
                 last_err = f"HTTP {r.status_code}"
+            except httpx.ReadTimeout as exc:
+                # The request went out and no answer came within the wait.
+                unanswered += 1
+                last_err = exc
             except Exception as exc:
                 last_err = exc
 
@@ -604,9 +679,31 @@ class EventShipper:
                 time.sleep(backoffs[attempt])
 
         self._exhausted_count += 1
+        attempts = self._max_retries + 1
+        if run_end and unanswered == attempts:
+            # Not a failed send. Until 0.15.0 this case was reported as
+            # "failed after 4 attempts: timed out" even when the server
+            # had saved the run and answered each attempt, too late to
+            # be heard.
+            logger.warning(
+                "mesedi: %s: the run end was sent, and the server had not answered "
+                "within the wait (%d attempts of %gs each). The run may already be "
+                "saved and still being checked. %s",
+                description,
+                attempts,
+                answer_wait or 0.0,
+                (
+                    "To not wait for the checks, pass wait_for_checks=False to "
+                    "mesedi.configure()."
+                    if self._wait_for_checks
+                    else "wait_for_checks is already off; a server from before that "
+                    "option answers only after its checks."
+                ),
+            )
+            return
         logger.warning(
             "mesedi: %s failed after %d attempts: %s",
             description,
-            self._max_retries + 1,
+            attempts,
             last_err,
         )

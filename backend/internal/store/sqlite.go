@@ -27,7 +27,7 @@ import (
 // concurrent use; the underlying *sql.DB handles connection pooling
 // (SQLite has a single-writer lock but readers concurrent under WAL).
 type SQLiteStore struct {
-	db     *sql.DB
+	db     savingDB
 	logger *slog.Logger
 	opts   OpenOptions
 }
@@ -65,7 +65,7 @@ func OpenSQLiteWith(dsn string, logger *slog.Logger, opts OpenOptions) (*SQLiteS
 		return nil, fmt.Errorf("enable foreign_keys pragma: %w", err)
 	}
 
-	s := &SQLiteStore{db: db, logger: logger, opts: opts}
+	s := &SQLiteStore{db: savingDB{db}, logger: logger, opts: opts}
 	if err := s.applyMigrations(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply migrations: %w", err)
@@ -75,7 +75,7 @@ func OpenSQLiteWith(dsn string, logger *slog.Logger, opts OpenOptions) (*SQLiteS
 
 // Close releases the underlying connection pool. Idempotent.
 func (s *SQLiteStore) Close() error {
-	if s.db == nil {
+	if s.db.DB == nil {
 		return nil
 	}
 	// The handle is kept, not cleared: a write still running when the
@@ -111,7 +111,7 @@ func (s *SQLiteStore) applyMigrations(ctx context.Context) error {
 		return fmt.Errorf("bootstrap schema_migrations: %w", err)
 	}
 	// A database the self-hosted edition made numbered its own 022.
-	if err := upgradeSelfHostEdition022(ctx, s.db, false, s.logger); err != nil {
+	if err := upgradeSelfHostEdition022(ctx, s.db.DB, false, s.logger); err != nil {
 		return err
 	}
 

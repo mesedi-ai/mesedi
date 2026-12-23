@@ -41,7 +41,7 @@ var ErrPostgresNotYetPorted = errors.New(
 // PostgresStore is the Postgres-backed Store implementation. Safe for
 // concurrent use; the underlying *sql.DB handles connection pooling.
 type PostgresStore struct {
-	db     *sql.DB
+	db     savingDB
 	logger *slog.Logger
 	opts   OpenOptions
 }
@@ -71,7 +71,7 @@ func OpenPostgresWith(dsn string, logger *slog.Logger, opts OpenOptions) (*Postg
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	s := &PostgresStore{db: db, logger: logger, opts: opts}
+	s := &PostgresStore{db: savingDB{db}, logger: logger, opts: opts}
 	if err := s.applyMigrations(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply postgres migrations: %w", err)
@@ -82,7 +82,7 @@ func OpenPostgresWith(dsn string, logger *slog.Logger, opts OpenOptions) (*Postg
 
 // Close releases the underlying connection pool. Idempotent.
 func (s *PostgresStore) Close() error {
-	if s.db == nil {
+	if s.db.DB == nil {
 		return nil
 	}
 	// The handle is kept, not cleared: a write still running when the
@@ -117,7 +117,7 @@ func (s *PostgresStore) applyMigrations(ctx context.Context) error {
 		return fmt.Errorf("bootstrap schema_migrations: %w", err)
 	}
 	// A database the self-hosted edition made numbered its own 022.
-	if err := upgradeSelfHostEdition022(ctx, s.db, true, s.logger); err != nil {
+	if err := upgradeSelfHostEdition022(ctx, s.db.DB, true, s.logger); err != nil {
 		return err
 	}
 

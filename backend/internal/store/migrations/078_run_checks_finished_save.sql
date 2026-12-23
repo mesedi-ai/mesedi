@@ -1,0 +1,24 @@
+-- Migration 078: record which save of a run's end its finished checks
+-- ran for.
+--
+-- When a run's checks finish, the finished mark clears checks_input
+-- (migration 075), so the row no longer says which save of the run's
+-- end those checks belonged to. A caller that sent a run end to one
+-- server process while another process was checking it waits on the
+-- row. If a run end with other content was saved and checked in
+-- between, that caller saw a finished run and was told its own checks
+-- had finished.
+--
+--   * checks_finished_save  the name of the save of the run's end
+--                           whose checks last ran to the end. Every
+--                           save has a name no other save has. Set by
+--                           the finished mark together with
+--                           checks_finished_at, cleared together with
+--                           it when the run's end is saved again.
+--
+-- No row needs a value now. A run marked as checked before this
+-- migration has none, which only means that a caller still waiting on
+-- it from another process at that moment is told its checks did not
+-- finish.
+
+ALTER TABLE executions ADD COLUMN checks_finished_save TEXT;

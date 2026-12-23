@@ -195,6 +195,7 @@ func (h *Handlers) runReportChainCheck(
 	end *events.ReportChainEnd,
 ) {
 	rows, err := h.Store.ListReportChainRows(r.Context(), executionID, projectID)
+	noteCheckError(r.Context(), err)
 	if err != nil {
 		h.Logger.Warn("list report chain failed", "execution_id", executionID, "error", err.Error())
 		return
@@ -257,7 +258,9 @@ func (h *Handlers) runReportChainCheck(
 			endUnsigned = "this signed run's declared end is unsigned"
 		default:
 			pub := ed25519.PublicKey(nil)
-			if rec, err := h.Store.GetReportSigningKey(r.Context(), projectID, row.EndKeyID); err == nil && rec.RevokedAt == "" {
+			rec, recErr := h.Store.GetReportSigningKey(r.Context(), projectID, row.EndKeyID)
+			noteCheckError(r.Context(), recErr)
+			if recErr == nil && rec.RevokedAt == "" {
 				if raw, err := base64.StdEncoding.DecodeString(rec.PublicKey); err == nil && len(raw) == ed25519.PublicKeySize {
 					pub = raw
 				}
@@ -273,7 +276,9 @@ func (h *Handlers) runReportChainCheck(
 	// was stored, and the run's declared end names a revoked key.
 	revokedDetail := ""
 	if len(links) == 0 && unchained == 0 && row.EndKeyID != "" {
-		if rec, err := h.Store.GetReportSigningKey(r.Context(), projectID, row.EndKeyID); err == nil && rec.RevokedAt != "" {
+		rec, recErr := h.Store.GetReportSigningKey(r.Context(), projectID, row.EndKeyID)
+		noteCheckError(r.Context(), recErr)
+		if recErr == nil && rec.RevokedAt != "" {
 			revokedDetail = fmt.Sprintf("signing key %q was revoked at %s, so every report of this run was refused", row.EndKeyID, rec.RevokedAt)
 		}
 	}
@@ -303,6 +308,7 @@ func (h *Handlers) runReportChainCheck(
 	}
 	row.Status, row.Detail = status, detail
 	if err := h.Store.SetReportChainStatus(r.Context(), row); err != nil {
+		noteCheckError(r.Context(), err)
 		h.Logger.Warn("set report chain status failed", "execution_id", executionID, "error", err.Error())
 	}
 	if sig == "" {

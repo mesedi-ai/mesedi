@@ -37,7 +37,7 @@ func openMinimalCostVelocityRateStore(t *testing.T) *SQLiteStore {
 		)`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 func seedRateProject(t *testing.T, st *SQLiteStore, projectID string) {

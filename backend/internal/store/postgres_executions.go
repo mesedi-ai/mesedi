@@ -140,11 +140,27 @@ func (s *PostgresStore) ResumeExecution(ctx context.Context, executionID, projec
 }
 
 func (s *PostgresStore) UpdateExecution(ctx context.Context, e *events.Execution) error {
+	_, err := s.updateExecution(ctx, e, nil)
+	return err
+}
+
+// updateExecution is UpdateExecution and, when end is set, SaveRunEnd:
+// the same statement also records what the run's checks need, marks
+// them as not finished, and takes the lease on them when it is open
+// (run_checks.go). It reports whether the lease is now the asking
+// process's; always false for a plain update.
+func (s *PostgresStore) updateExecution(ctx context.Context, e *events.Execution, end *runEndChecks) (bool, error) {
 	if unstorableRun(e) {
-		return ErrUnstorable
+		return false, ErrUnstorable
 	}
 	s.RepairRunText(e)
-	res, err := s.db.ExecContext(ctx, `
+	args := []any{ // any: the statement's values, of the column types below
+		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
+		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
+		e.OutputSummary, e.CrashSignature,
+		e.ExecutionID, e.ProjectID,
+	}
+	const fields = `
 		UPDATE executions SET
 			status              = COALESCE(NULLIF($1, ''), status),
 			ended_at            = COALESCE($2, ended_at),
@@ -153,22 +169,45 @@ func (s *PostgresStore) UpdateExecution(ctx context.Context, e *events.Execution
 			total_tokens_out    = COALESCE($5, total_tokens_out),
 			estimated_cost_usd  = COALESCE($6, estimated_cost_usd),
 			output_summary      = COALESCE(NULLIF($7, ''), output_summary),
-			crash_signature     = COALESCE(NULLIF($8, ''), crash_signature)
+			crash_signature     = COALESCE(NULLIF($8, ''), crash_signature)`
+	if end == nil {
+		res, err := s.db.ExecContext(ctx, fields+`
 		WHERE execution_id = $9 AND project_id = $10
-	`,
-		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
-		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
-		e.OutputSummary, e.CrashSignature,
-		e.ExecutionID, e.ProjectID,
-	)
-	if err != nil {
-		return fmt.Errorf("update execution: %w", err)
+	`, args...)
+		if err != nil {
+			return false, fmt.Errorf("update execution: %w", err)
+		}
+		rows, _ := res.RowsAffected()
+		if rows == 0 {
+			return false, ErrNotFound
+		}
+		return false, nil
 	}
-	rows, _ := res.RowsAffected()
-	if rows == 0 {
-		return ErrNotFound
+	// One statement: the status, what the checks need, and the lease.
+	// Every right-hand side reads the row as it was before the update.
+	// The lease is stamped with the database's clock and judged against
+	// it; the caller gives only its length (run_checks.go).
+	args = append(args, end.input, end.lease.Holder, leaseMicros(end.lease.Length))
+	must := ""
+	if end.lease.MustHold {
+		must = ` AND ` + leaseOpenPostgres
 	}
-	return nil
+	row := s.db.QueryRowContext(ctx, fields+`,
+			checks_finished_at  = NULL,
+			checks_finished_save = NULL,
+			checks_attempts     = 0,
+			checks_input        = $11,
+			checks_attempted_at = CASE WHEN `+leaseOpenPostgres+` THEN now() ELSE checks_attempted_at END,
+			checks_holder       = CASE WHEN `+leaseOpenPostgres+` THEN NULLIF($12, '') ELSE checks_holder END
+		WHERE execution_id = $9 AND project_id = $10`+must+`
+		RETURNING checks_holder
+	`, args...)
+	return runEndHeld(row, end.lease, func() (bool, error) {
+		var n int
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM executions WHERE execution_id = $1 AND project_id = $2`,
+			e.ExecutionID, e.ProjectID).Scan(&n)
+		return n > 0, err
+	})
 }
 
 func (s *PostgresStore) GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error) {

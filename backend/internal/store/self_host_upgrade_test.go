@@ -84,7 +84,7 @@ func upgradeDialects(t *testing.T) []upgradeDialect {
 			if err != nil {
 				return nil, nil, err
 			}
-			return st.db, st.Close, nil
+			return st.db.DB, st.Close, nil
 		},
 	}}
 
@@ -125,7 +125,7 @@ func upgradeDialects(t *testing.T) []upgradeDialect {
 			if err != nil {
 				return nil, nil, err
 			}
-			return st.db, st.Close, nil
+			return st.db.DB, st.Close, nil
 		},
 	})
 }

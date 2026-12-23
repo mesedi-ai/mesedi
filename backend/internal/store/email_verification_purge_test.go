@@ -68,7 +68,7 @@ func openMinimalEmailPurgeStore(t *testing.T) *SQLiteStore {
 			t.Fatalf("create schema: %v", err)
 		}
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 func seedEmailPurgeProject(t *testing.T, s *SQLiteStore, projectID, ownerEmail string) {

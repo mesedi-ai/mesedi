@@ -414,6 +414,19 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 			"the request ended while this upload was being checked; nothing was saved; send it again")
 		return
 	}
+	// The last point where a request checked alone may stop this
+	// upload: its checks are done and nothing of it is saved yet. An
+	// upload stopped before here is answered 429 and saves nothing.
+	// From here on it is not cut off, so a stop cannot land between the
+	// two saves below and leave the chain rows saved behind an answer
+	// that says to send the upload again (memAccount.passCut, as a
+	// run's end does in run_checks.go).
+	if !requestMemAccount(r.Context()).passCut() {
+		h.Logger.Warn("upload stopped for a request checked alone before anything of it was saved",
+			"project_id", authProjectID)
+		writeUploadMemoryBusy(w)
+		return
+	}
 	// Chain rows go first. A batch whose events then fail to save is
 	// retried by the SDK, and the rows are idempotent; the completion
 	// check counts only rows whose report was stored.

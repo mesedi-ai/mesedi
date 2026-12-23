@@ -58,7 +58,7 @@ func openMinimalToolReturnValueStatsStore(t *testing.T) *SQLiteStore {
 		t.Fatalf("schema: %v", err)
 	}
 	createToolEventsView(t, db)
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 // TestGetToolReturnValueStats_EmptyWindowReturnsZeroCounts reproduces

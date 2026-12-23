@@ -26,26 +26,29 @@ func TestEachListReadsChargeCoversTheMemoryItUses(t *testing.T) {
 	f := newListFixture(t, 512<<10)
 	ctx := context.Background()
 	st := f.st
-	check := func(name string, peak int64, size store.ListSize, extra int64, factor int64) {
+	check := func(name string, used heapMeasure, size store.ListSize, extra int64, factor int64) {
 		t.Helper()
+		peak := used.peak
 		charge := listReadCost(size, factor) + extra
-		t.Logf("%s: %d rows, %.1f MB of text; peak %.1f MB (%.1f times the text, %.0f bytes a row), charged %.1f MB",
+		// What the read allocated in all is printed and not judged: it
+		// is what the peak would be if no collection ran during the read.
+		t.Logf("%s: %d rows, %.1f MB of text; peak %.1f MB (%.1f times the text, %.0f bytes a row), charged %.1f MB; allocated %.1f MB in all",
 			name, size.Rows, float64(size.TextBytes)/1e6, float64(peak)/1e6, float64(peak)/float64(max(size.TextBytes, 1)),
-			float64(peak)/float64(max(size.Rows, 1)), float64(charge)/1e6)
+			float64(peak)/float64(max(size.Rows, 1)), float64(charge)/1e6, float64(used.allocated)/1e6)
 		if peak > charge {
 			t.Errorf("%s used %d bytes at its peak, more than the %d it is charged", name, peak, charge)
 		}
 	}
-	measure := func(rt listRoute) int64 {
+	measure := func(rt listRoute) heapMeasure {
 		var code int
-		peak := heapPeak(func() {
+		used := measureHeap(func() {
 			rec := f.serve(rt)
 			code = rec.Code
 		})
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d", rt.name, code)
 		}
-		return peak
+		return used
 	}
 	routes := map[string]listRoute{}
 	for _, rt := range f.routes() {
@@ -114,13 +117,13 @@ func TestEachListReadsChargeCoversTheMemoryItUses(t *testing.T) {
 	for _, rt := range m.routes() {
 		mroutes[rt.name] = rt
 	}
-	measureM := func(rt listRoute) int64 {
+	measureM := func(rt listRoute) heapMeasure {
 		var code int
-		peak := heapPeak(func() { code = m.serve(rt).Code })
+		used := measureHeap(func() { code = m.serve(rt).Code })
 		if code != http.StatusOK {
 			t.Fatalf("%s: %d", rt.name, code)
 		}
-		return peak
+		return used
 	}
 	check("run list, 200 short runs", measureM(mroutes["run list"]),
 		size(m.st.ListExecutionsSize(ctx, m.project, "", 200, 0)), 0, listReadFactor)

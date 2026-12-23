@@ -35,6 +35,7 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 	// surfaces all of them.
 	if isTerminalStatus(patchStatus) {
 		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list llm_call payloads for provider-incident detection failed",
 				"execution_id", executionID,
@@ -98,9 +99,11 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 			// indexed counts. The named helper keeps the intent
 			// legible at the call site.
 			countTenantsWith := func(provider, errClass string) (int, error) {
-				return h.Store.CountDistinctTenantsWithProviderError(
+				n, err := h.Store.CountDistinctTenantsWithProviderError(
 					r.Context(), authProjectID, provider, errClass, since,
 				)
+				noteCheckError(r.Context(), err)
+				return n, err
 			}
 			for pair := range seen {
 				provider, errClass := pair[0], pair[1]
@@ -141,6 +144,7 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 	// that subsumes per-run causes when present.
 	if isTerminalStatus(patchStatus) {
 		hiPayloads, err := h.Store.ListHumanInterventionPayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list human_intervention payloads for hitl_timeout detection failed",
 				"execution_id", executionID,
@@ -188,6 +192,7 @@ func (h *Handlers) runProviderIncidentAndHITLDetectors(r *http.Request, executio
 			windowMinutes := detectorThresholds.HITLRejectionSpike.EffectiveWindowMinutes()
 			since := time.Now().Add(-time.Duration(windowMinutes) * time.Minute)
 			counts, sErr := h.Store.CountHITLOutcomesInWindow(r.Context(), authProjectID, since)
+			noteCheckError(r.Context(), sErr)
 			if sErr != nil {
 				h.Logger.Warn("count hitl outcomes in window failed",
 					"execution_id", executionID,

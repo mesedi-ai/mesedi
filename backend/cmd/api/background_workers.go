@@ -120,6 +120,20 @@ func startBackgroundWorkers(
 	// handlers.HobbyBillingScheduler.
 	handlers.HobbyBillingScheduler = hobbyBillingScheduler
 
+	// End-of-run checks pass. Once a minute it finds ended runs whose
+	// checks did not finish (the server stopped, the database failed
+	// part way, the checks reached their time limit) and runs them
+	// again, a few runs a pass and one at a time. A pass cut short
+	// costs one counted attempt on one run, and the next pass after the
+	// lease takes the run up again, so an abrupt stop is recoverable
+	// (internal/api/run_checks_scheduler.go).
+	runChecksScheduler := &api.RunChecksScheduler{
+		Store:    st,
+		Handlers: handlers,
+		Logger:   logger,
+	}
+	runChecksScheduler.Start(ctx)
+
 	startCheckpointChain(ctx, st, logger)
 }
 

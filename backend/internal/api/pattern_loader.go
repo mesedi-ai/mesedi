@@ -29,6 +29,7 @@ func (h *Handlers) loadCustomPatternsForDetector(
 	projectID, detector string,
 ) (compiled []*detectors.CustomPattern, dropped int) {
 	rows, err := h.Store.ListProjectPatterns(ctx, projectID, detector, true)
+	noteCheckError(ctx, err)
 	if err != nil {
 		h.Logger.Warn("list project_patterns failed; falling back to built-ins only",
 			"project_id", projectID, "detector", detector,
@@ -75,6 +76,7 @@ func (h *Handlers) incrementCustomPatternMatch(
 		return
 	}
 	if err := h.Store.IncrementPatternMatchCount(ctx, projectID, patternID, 1); err != nil {
+		noteCheckError(ctx, err)
 		// ErrNotFound here means the customer deleted the pattern
 		// between the load and the increment, race window is
 		// narrow and benign; don't log noisily.

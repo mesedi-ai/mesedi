@@ -8,7 +8,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,15 +98,15 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		))
 		return
 	}
-	// A run's end reads the whole run for its checks. The memory is
-	// held before anything is saved, so a run end answered busy changes
-	// nothing and can be sent again (run_read_memory.go).
-	if patch.Status.IsTerminal() &&
-		!h.holdRunRead(w, r, executionID, authProjectID, false, runEndReadFactor) {
+	// A run's end: its status is saved, and then every check on the
+	// whole run runs to the end whether or not this caller stays
+	// (run_checks.go).
+	if patch.Status.IsTerminal() {
+		h.endRun(w, r, &patch, currentExec, secretFields, secretHits)
 		return
 	}
 
-	// Branch on the four meaningful transitions.
+	// Branch on the meaningful transitions that are not a run's end.
 	now := time.Now().UTC()
 	switch {
 	case priorStatus == events.StatusStarted && patch.Status == events.StatusAwaitingHuman:
@@ -144,56 +143,19 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		})
 		return
 
-	case priorStatus == events.StatusAwaitingHuman && patch.Status.IsTerminal():
-		// Terminal from paused. Flush accumulated paused time first
-		// by resuming (which writes total_paused_ms + clears
-		// paused_at), then fall through to the normal terminal
-		// update path. The resume here is a synthetic internal
-		// transition; from the customer's perspective the
-		// execution went paused -> terminal in one PATCH.
-		if err := h.Store.ResumeExecution(r.Context(), executionID, authProjectID, now); err != nil {
-			h.Logger.Error("flush paused time before terminal failed",
-				"execution_id", executionID,
-				"error", err.Error(),
-			)
-			writeError(w, http.StatusInternalServerError, "lifecycle flush failed: "+err.Error())
-			return
-		}
-		// Fall through to UpdateExecution below.
 	}
 
-	// Default to ended_at = now for the terminal path so legacy
-	// SDKs that don't supply it still get a sensible value.
-	// Non-terminal transitions return above before reaching here.
+	// What is left is an update that repeats the run's own status,
+	// started or awaiting_human. It is saved and passed through the same
+	// stages as before, on this request; the stages that check a whole
+	// run do nothing for a status that is not final.
 	if patch.EndedAt == nil {
 		patch.EndedAt = &now
 	}
-
-	//  compute the effective (working-time) duration by
-	// subtracting accumulated paused time from the wall-clock
-	// duration the SDK supplied. Detectors that gate on
-	// "the agent worked for too long" (currently only time_budget)
-	// must use effectiveDurationMs so a HITL wait does not falsely
-	// trip them.
-	//
-	// totalPausedMs reflects the FINAL accumulated paused time:
-	// every closed pause cycle plus, if we just flushed the
-	// terminal-from-paused branch above, the final cycle that the
-	// synthetic resume just wrote to the row. We do not re-read the
-	// execution from the store here; we reconstruct the same value
-	// the resume call would have produced.
 	totalPausedMs := currentExec.TotalPausedMs
-	if priorStatus == events.StatusAwaitingHuman && patch.Status.IsTerminal() && currentExec.PausedAt != nil {
-		flushMs := now.Sub(*currentExec.PausedAt).Milliseconds()
-		if flushMs > 0 {
-			totalPausedMs += flushMs
-		}
-	}
 	effectiveDurationMs := patch.DurationMs - totalPausedMs
 	if effectiveDurationMs < 0 {
 		// Defensive: SDK clock skew or pause arithmetic drift.
-		// Falling back to the raw wall-clock keeps the detector
-		// chain from getting confused by a negative duration.
 		effectiveDurationMs = patch.DurationMs
 	}
 
@@ -214,7 +176,24 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.alertOnExecutionText(r.Context(), &patch, secretFields, secretHits)
+	h.runEndChecks(r, executionID, authProjectID, &patch, currentExec, effectiveDurationMs, totalPausedMs, now)
 
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"execution_id": patch.ExecutionID,
+		"status":       patch.Status,
+	})
+}
+
+// runEndChecks is every check that runs once a run's status is saved,
+// in order. For a run's end it runs on the checks' own context, from
+// the request that ended the run or from the background pass
+// (run_checks.go): r then carries that context and nothing else of a
+// request, and every failed database call must be noted with
+// noteCheckError, so a run whose checks were interrupted is never
+// marked as checked (TestEveryRunEndCheckNotesItsStoreErrors).
+func (h *Handlers) runEndChecks(r *http.Request, executionID, authProjectID string, sent, currentExec *events.Execution, effectiveDurationMs, totalPausedMs int64, now time.Time) {
+	patch := *sent
 	// Phase 7 v0.0.1: model-drift detector, runs FIRST in the detection
 	// chain so it wins the idempotency claim over crashes when the crash
 	// IS caused by a new model. The classic case: agent calls a model
@@ -250,7 +229,9 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	detectorThresholds := DefaultProjectDetectorThresholds()
 	if isTerminalStatus(patch.Status) {
 		thresholdTier := TierHobby
-		if proj, projErr := h.Store.GetProject(r.Context(), authProjectID); projErr == nil && proj != nil {
+		proj, projErr := h.Store.GetProject(r.Context(), authProjectID)
+		noteCheckError(r.Context(), projErr)
+		if projErr == nil && proj != nil {
 			thresholdTier = normalizeTier(proj.Tier)
 		}
 		auditWriter := func(detector, thresholdKey, reason string, metadata map[string]any) {
@@ -278,6 +259,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		// ── Drift v1, model-mix signal ─────────────────────────────
 		// Catches: this execution used a model the project hasn't seen.
 		currentModels, mErr := h.Store.ListModelsForExecution(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), mErr)
 		if mErr != nil {
 			h.Logger.Warn("drift: list models for execution failed (skipping model-drift)",
 				"execution_id", executionID,
@@ -285,6 +267,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 			)
 		} else if len(currentModels) > 0 {
 			historicalModels, hErr := h.Store.ListModelsForProjectSince(r.Context(), authProjectID, cutoff, executionID)
+			noteCheckError(r.Context(), hErr)
 			if hErr != nil {
 				h.Logger.Warn("drift: list project models failed (skipping model-drift)",
 					"project_id", authProjectID,
@@ -362,6 +345,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// wave, closes loops.G2).
 	if isTerminalStatus(patch.Status) {
 		count, err := h.Store.CountEventsForExecution(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("count events for step-count check failed",
 				"execution_id", executionID,
@@ -390,6 +374,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// repeating user_prompt prefixes.
 	if isTerminalStatus(patch.Status) {
 		llmPayloads, err := h.Store.ListLLMCallPayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list llm_call payloads for detection failed",
 				"execution_id", executionID,
@@ -437,6 +422,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// claim first; this detector picks up only the residue.
 	if isTerminalStatus(patch.Status) {
 		checkpoints, err := h.Store.ListCheckpointPayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list checkpoint payloads for detection failed",
 				"execution_id", executionID,
@@ -476,6 +462,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// as the loop (loops are higher-priority, they waste more).
 	if isTerminalStatus(patch.Status) {
 		toolName, exceptionType, err := h.Store.FindFirstFailedTool(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("find failed tool for detection failed",
 				"execution_id", executionID,
@@ -524,6 +511,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// cause; the tool failure was just the symptom).
 	if isTerminalStatus(patch.Status) {
 		throttleSig, err := h.Store.FindFirstThrottlingSignal(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("find throttling signal for detection failed",
 				"execution_id", executionID,
@@ -550,6 +538,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// renders both red.
 	if isTerminalStatus(patch.Status) {
 		toolPayloads, err := h.Store.ListAllToolCallPayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list tool_call payloads for sandbox-escape failed",
 				"execution_id", executionID,
@@ -604,6 +593,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// so no store call sits inside a loop over destinations.
 	if isTerminalStatus(patch.Status) {
 		egressDests, err := h.Store.ListEgressDestinations(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list egress destinations for detection failed",
 				"execution_id", executionID,
@@ -611,6 +601,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 			)
 		} else if len(egressDests) > 0 {
 			declaredMode, mErr := h.Store.GetEnvironmentDeclarationMode(r.Context(), executionID, authProjectID)
+			noteCheckError(r.Context(), mErr)
 			if mErr != nil {
 				h.Logger.Warn("get environment declaration for detection failed",
 					"execution_id", executionID,
@@ -633,6 +624,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 				r.Context(), executionID, authProjectID, since,
 				store.DefaultCovertCoordinationRunThreshold,
 			)
+			noteCheckError(r.Context(), cErr)
 			if cErr != nil {
 				h.Logger.Warn("list coordinating egress destinations failed",
 					"execution_id", executionID,
@@ -676,6 +668,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 		// the historical default ["critical", "high"] on bad config.
 		allowedSeverities := detectorThresholds.DataLeakage.EffectiveAllowedSeverities()
 		dlpSig, err := h.Store.FindFirstDLPSignalForSeverities(r.Context(), executionID, authProjectID, allowedSeverities)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("find dlp signal for detection failed",
 				"execution_id", executionID,
@@ -702,6 +695,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// that a downstream quality check failed.
 	if isTerminalStatus(patch.Status) {
 		validatorName, severityHint, category, err := h.Store.FindFirstFailedValidator(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("find failed validator for detection failed",
 				"execution_id", executionID,
@@ -745,6 +739,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 					if hErr := h.Store.UpdateFailureGroupSeverityHint(
 						r.Context(), groupID, severityHint,
 					); hErr != nil && !errors.Is(hErr, store.ErrNotFound) {
+						noteCheckError(r.Context(), hErr)
 						h.Logger.Warn("update failure_group severity_hint failed",
 							"group_id", groupID,
 							"severity_hint", severityHint,
@@ -767,6 +762,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	//     Both fire on quality issues but at different rigor levels.
 	if isTerminalStatus(patch.Status) {
 		evalPayloads, err := h.Store.ListEvalScorePayloads(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list eval_score payloads for grounding detection failed",
 				"execution_id", executionID,
@@ -812,6 +808,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	//     two-separate-bugs view.
 	if isTerminalStatus(patch.Status) {
 		handoffs, err := h.Store.ListHandoffsWithChildStatus(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list handoffs with child status for cascade detection failed",
 				"execution_id", executionID,
@@ -845,6 +842,7 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// actionable framing than "child crashed").
 	if isTerminalStatus(patch.Status) {
 		edges, err := h.Store.ListHandoffEdgesInTopology(r.Context(), executionID, authProjectID, 0)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list handoff edges for deadlock detection failed",
 				"execution_id", executionID,
@@ -872,54 +870,4 @@ func (h *Handlers) HandleUpdateExecution(w http.ResponseWriter, r *http.Request)
 	// Events-driven post-processing lives in
 	// handlers_update_events.go since the third carve.
 	h.runEventsPostProcessing(r, executionID, authProjectID, &patch, currentExec, detectorThresholds, effectiveDurationMs, totalPausedMs, now)
-	//, OpenTelemetry parallel emission. After the
-	// terminal-status write + detector chain have both committed,
-	// fire-and-forget a goroutine that translates this execution
-	// (plus its events) into an OTel trace and ships it via OTLP
-	// to the customer-configured collector. Best-effort: emission
-	// failures are logged inside the emitter and never surface to
-	// the customer. Reads the full event list once, separate from
-	// the earlier post-PATCH loop that did per-event cost +
-	// injection scanning, because the OTel write should reflect
-	// the FINAL execution state (with any post-detector writes
-	// already persisted, including failure_group_id set by
-	// detectors above).
-	if h.OTel.Enabled() && isTerminalStatus(patch.Status) {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			// After the answer, so charged to its own account and given
-			// back when the emission ends (run_read_memory.go).
-			acct := newMemAccount(authProjectID)
-			defer acct.close()
-			if _, ok, mErr := takeRunRead(ctx, h.Store, acct, executionID, authProjectID, false, runDetailReadFactor, 30*time.Second); mErr != nil || !ok {
-				h.Logger.Warn("otel: emission skipped: the run's size could not be read or the server's memory budget stayed in use",
-					"execution_id", executionID)
-				return
-			}
-			finalExec, gErr := h.Store.GetExecution(ctx, executionID, authProjectID)
-			if gErr != nil {
-				h.Logger.Warn("otel: load execution for emission failed",
-					"execution_id", executionID,
-					"error", gErr.Error(),
-				)
-				return
-			}
-			evts, eErr := h.Store.ListEventsForExecution(ctx, executionID, authProjectID)
-			if eErr != nil {
-				h.Logger.Warn("otel: load events for emission failed",
-					"execution_id", executionID,
-					"error", eErr.Error(),
-				)
-				return
-			}
-			h.OTel.Emit(ctx, finalExec, evts)
-		}()
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"execution_id": patch.ExecutionID,
-		"status":       patch.Status,
-	})
 }

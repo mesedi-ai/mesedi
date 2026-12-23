@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,13 +23,33 @@ import (
 	"mesedi/backend/internal/dlp"
 )
 
-// heapPeak runs f and returns how far the heap rose above where it
-// started, sampled while f runs.
+// heapPeak runs f and returns how far the memory in use rose above
+// where it started, sampled while f runs.
 func heapPeak(f func()) int64 {
+	return measureHeap(f).peak
+}
+
+// heapMeasure is what one measured piece of work used: the most it
+// held in use at once, and everything it allocated from start to end.
+type heapMeasure struct {
+	peak      int64
+	allocated int64
+}
+
+// measureHeap runs f and measures it. The collector is set to run as
+// soon as the heap grows by a hundredth while f runs, so the peak is
+// memory f holds and not garbage waiting for a collection. Left to
+// its usual pace the collector may or may not run during f, depending
+// on how much the program already holds, and the same work then
+// measures anywhere between what it holds and everything it
+// allocated. The setting is the test's own, so GOGC in the
+// environment does not change the figure.
+func measureHeap(f func()) heapMeasure {
+	defer debug.SetGCPercent(debug.SetGCPercent(1))
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	base := ms.HeapAlloc
+	base, allocatedBefore := ms.HeapAlloc, ms.TotalAlloc
 	var stop atomic.Bool
 	var peak atomic.Uint64
 	done := make(chan struct{})
@@ -46,7 +67,8 @@ func heapPeak(f func()) int64 {
 	f()
 	stop.Store(true)
 	<-done
-	return int64(peak.Load())
+	runtime.ReadMemStats(&ms)
+	return heapMeasure{peak: int64(peak.Load()), allocated: int64(ms.TotalAlloc - allocatedBefore)}
 }
 
 // discardWriter answers a request without keeping what is written, so

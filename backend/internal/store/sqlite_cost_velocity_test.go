@@ -37,7 +37,7 @@ func openMinimalCostVelocityStore(t *testing.T) *SQLiteStore {
 		)`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 // seedProject inserts a project row at the default threshold so

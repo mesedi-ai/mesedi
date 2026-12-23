@@ -32,8 +32,8 @@ func TestARunIsSizedAndPagedTheSameOnBothDatabases(t *testing.T) {
 		db   *sql.DB
 		late string
 	}{
-		{"sqlite", sq, sq.db, "UPDATE events SET after_digest = 1 WHERE project_id = ? AND event_id = ?"},
-		{"postgres", pg, pg.db, "UPDATE events SET after_digest = TRUE WHERE project_id = $1 AND event_id = $2"},
+		{"sqlite", sq, sq.db.DB, "UPDATE events SET after_digest = 1 WHERE project_id = ? AND event_id = ?"},
+		{"postgres", pg, pg.db.DB, "UPDATE events SET after_digest = TRUE WHERE project_id = $1 AND event_id = $2"},
 	}
 	for _, tg := range targets {
 		t.Run(tg.name, func(t *testing.T) {

@@ -43,7 +43,7 @@ func openMinimalFallbackStatsStore(t *testing.T) *SQLiteStore {
 		)`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 // _fallbackEventCounter generates unique event IDs across multiple

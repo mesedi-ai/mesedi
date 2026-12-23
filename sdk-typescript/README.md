@@ -172,6 +172,95 @@ never carry passwords, pass `addressesNeverContainPasswords: true` to
 backend older than 17 November 2026 refuses (it rejects unknown fields),
 so upgrade the backend first if you host your own.
 
+## A stop listener that reconnects, and the wait at the end of a run (0.17.0)
+
+**The stop listener reconnects.** A run wrapped with a budget listens
+for a stop sent for it. Until 0.17.0 the listener ended for
+good the first time its connection closed, failed or was refused, and
+said so only through `console.debug`, so behind a proxy that drops idle
+connections a stop sent later never reached the agent. From 0.17.0 it
+connects again whenever the stream closes, errors, or brings no complete
+line for 45 seconds (the server sends a keepalive line every 15). The 45
+seconds count from the last complete line, not from the last byte, and
+a line that passes 1 MiB without ending is given up at once. A stream
+that was connected for at least 5 seconds and then closes or goes
+silent is connected again at once, with no wait, so behind a proxy that
+closes each connection after a while the listener is connected nearly
+all the time. After an attempt that fails to connect, or a stream that
+ends within 5 seconds of connecting, it waits up to 1 second the first
+time and up to 30 seconds between later attempts. It goes on for as
+long as the run is going, and ends with the run; it
+never holds the process open afterwards. An answer that trying again
+cannot change (400, 401, 403, 404) ends it. The listener counts itself
+connected only when the answer is the stop stream itself: status 200,
+`Content-Type: text/event-stream`, and as its first line the comment
+every server sends once the stream is registered
+(`: subscribed execution=...`). A 200 answer that is anything else, such
+as a proxy's sign-in page, is a failed attempt like any other. The first time the
+connection is lost or refused, the SDK prints one `console.warn` for
+that run: a stop sent while the listener is not connected does not reach
+this run. Reconnecting, and any later loss, goes to
+`console.info`, with one exception: after the warning, a stream that
+was connected for at least 5 seconds and is connected again at once
+prints nothing unless the debug setting is on, so a run behind a proxy
+that closes each connection every few seconds does not print two lines
+each time for hours. If that reconnect fails, the loss goes to
+`console.info` like any other.
+
+The server ends every stream after one hour, and says so on the stream
+before it closes it. That is not a lost connection: the listener
+connects again at once and prints nothing unless the debug setting is
+on, with no warning. If that new connection fails, the warning above
+follows as for any other loss. A server from before that notice closes
+the stream at the hour without it, so with such a server a run longer
+than one hour gets the warning at the hour.
+
+**The listener's detail lines and the debug setting.** What the listener
+does attempt by attempt is a detail line: one for every attempt that
+fails to connect, one for a stream that closes or is cut off, one for
+every reconnect at once after the run's warning, one for the planned
+end of a stream at the hour, one for a stream given up at a limit. The
+SDK prints none of them by default.
+
+- `configure({ debug: true })` (or `MESEDI_DEBUG=1`) prints each detail
+  line through `console.info`, beginning with `[mesedi.halt_stream]`.
+  The variable switches the setting on when it is `1`, `true` or `yes`,
+  in capitals or not; anything else, or no variable, leaves it off. A
+  value passed to `configure` wins over the variable. The setting
+  governs the stop listener's detail lines and nothing else.
+- Whatever the setting, the SDK prints the one `console.warn` for the
+  run, the `console.info` lines for a connection that is later lost
+  again, connected again or refused, and one `console.info` line when a
+  stop arrives whose data cannot be read: the run is still stopped, with
+  the reason given as "remote halt".
+
+**The wait at the end of a run.** The server answers the end of a run
+after its checks of that run, and the SDK waits for that answer
+(`timeoutMs`, 10 seconds by default, up to four attempts). That default
+has not changed. The answer says whether the checks finished. When it
+says they did (`"checks_finished": true`), every failure group the
+checks found for the run is saved. When it says they did not, or when
+the SDK was told not to wait, the server goes on with the checks
+afterwards, and the run's detail shows its checks as not finished until
+they are done. When an answer the SDK waited for says they did not, the
+SDK prints one `console.info` line. A server from before
+`checks_finished` leaves it out of its answer, and the SDK then prints
+nothing about the checks. On a very long run the checks can take longer
+than the wait. Two things are new:
+
+- `configure({ waitForChecks: false })` (or `MESEDI_WAIT_FOR_CHECKS=0`)
+  asks the server to answer as soon as the run is saved; the server goes
+  on with the checks after that answer. The SDK then sends
+  `Prefer: respond-async` on run ends and on nothing else. It needs a
+  backend that knows the header; an older one ignores it and answers
+  after its checks, as before.
+- When every attempt at a run end was sent and not answered within the
+  wait, the warning now says so ("the run end was sent, and the server
+  had not answered within the wait ... The run may already be saved and
+  still being checked") and no longer says the request failed.
+  `stats()` still counts it under `retriesExhausted`, because the SDK
+  could not confirm the delivery.
+
 ## Hidden and glued keys, and Hugging Face keys (0.15.0)
 
 From 0.15.0 the SDK also finds a key that is hidden or glued to other
@@ -243,10 +332,15 @@ export const myAgent = wrap(
 
 When a budget is supplied, the SDK also opens an SSE subscription to
 `GET /executions/{id}/halt-stream`. Operators can halt a running
-execution from the dashboard. If the SSE connection fails (backend
-unreachable, 4xx/5xx, network partition), the reader logs and returns. The wrapped agent keeps running with local budgets still enforced
-client-side. Mesedi never decides to halt on its own; operator intent
-or your own budget rules are the only triggers. `MesediHalt` carries an
+execution from the dashboard. If the SSE connection fails or goes
+silent (backend unreachable, 5xx, network partition, a proxy that drops
+it), the SDK prints one `console.warn` for the run and keeps
+reconnecting while the run is going; an answer that trying again cannot
+change (400, 401, 403, 404) ends the listener with that warning (see
+the 0.17.0 section above). Either way the wrapped agent keeps running
+with local budgets still enforced client-side. Mesedi never decides to
+halt on its own; operator intent or your own budget rules are the only
+triggers. `MesediHalt` carries an
 internal Symbol marker so `wrap()` detects it even if user code
 accidentally re-wraps it via `throw new Error(...)`.
 

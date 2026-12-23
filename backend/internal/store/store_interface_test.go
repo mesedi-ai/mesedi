@@ -86,7 +86,18 @@ import (
 // deliberate.
 // 334 the same day: RequestLogSize in TextListReadStore, so the request
 // log in a compromised key's report is charged the same way, deliberate.
-const StoreMethodCount = 334
+// 340 since 2026-12-22: SaveRunEnd, GetRunChecks, MarkRunChecksFinished,
+// ClaimRunChecks, ListRunsAwaitingChecks and CountRunsAwaitingChecks
+// (migration 075), so a run's end records whether its checks finished
+// and a background pass finishes the ones that were interrupted,
+// deliberate.
+// 343 the same day: UpsertToolContractPinBy, GetToolContractPinRows and
+// ConfirmToolContractPin, so a pin carries who made it and whether a
+// signed-in person confirmed it (migration 076), deliberate.
+// 344 the same day: ReleaseRunChecks, so the server process running a
+// run's checks gives up its lease when they end without finishing
+// (migration 077), deliberate.
+const StoreMethodCount = 344
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()

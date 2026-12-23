@@ -158,6 +158,19 @@ func (w *captureResponseWriter) WriteHeader(code int) {
 // (TestEveryResponseWriterWrapperUnwraps).
 func (w *captureResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// Flush and FlushError send what was written so far to the client,
+// through http.ResponseController, which follows Unwrap through every
+// further wrapper to the connection. Every wrapper has both, so a
+// stream reaches the client whichever wrapper is asked, by an
+// http.Flusher type check or by a ResponseController, and in whatever
+// order the wrappers are stacked
+// (TestEveryResponseWriterWrapperFlushesToTheConnection).
+func (w *captureResponseWriter) Flush() { _ = w.FlushError() }
+
+func (w *captureResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 // clientIP returns the client IP as best as we can determine it
 // behind Fly's proxy. Fly-Client-IP is set by the proxy on every
 // inbound request; fall back to X-Forwarded-For's first entry, then

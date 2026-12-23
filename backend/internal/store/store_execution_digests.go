@@ -145,7 +145,7 @@ func validateDigestsFold(seq uint64, projectID, intervalRoot string, executionCo
 // are placeholders and the boolean column.
 
 type digestRepo struct {
-	db *sql.DB
+	db savingDB
 	pg bool
 }
 

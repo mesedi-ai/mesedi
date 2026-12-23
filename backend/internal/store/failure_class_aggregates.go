@@ -99,7 +99,7 @@ type aggregateCount struct {
 
 // writeAggregateCounts saves every count in one transaction with
 // upsert, whose arguments are the period, the count's fields and now.
-func writeAggregateCounts(ctx context.Context, db *sql.DB, upsert, period string, counts []aggregateCount, now time.Time) error {
+func writeAggregateCounts(ctx context.Context, db savingDB, upsert, period string, counts []aggregateCount, now time.Time) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

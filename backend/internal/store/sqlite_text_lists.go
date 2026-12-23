@@ -12,7 +12,7 @@ var (
 	webhookListTextColumns      = []string{"webhook_id", "project_id", "name", "url", "enabled_classes", "severity_filter", "recurrence_mode"}
 	enabledWebhookTextColumns   = []string{"webhook_id", "project_id", "name", "url", "secret", "auth_token", "enabled_classes", "severity_filter", "recurrence_mode"}
 	inviteListTextColumns       = []string{"invite_id", "org_id", "email", "role", "invited_by_user_id", "accepted_by_user_id"}
-	toolPinListTextColumns      = []string{"project_id", "tool_name", "kind", "pinned_hash"}
+	toolPinListTextColumns      = []string{"project_id", "tool_name", "kind", "pinned_hash", "made_by_kind", "made_by_id", "confirmed_by"}
 	auditEventListTextColumns   = []string{"event_id", "project_id", "actor_key_id", "actor_key_name", "actor_email", "action", "target_type", "target_id", "metadata_json", "project_name_snapshot"}
 	failureGroupListTextColumns = []string{"group_id", "project_id", "failure_class", "signature", "sample_execution_id", "analysis_markdown", "analysis_model", "analysis_playbook_signature", "severity_hint", "resolved_by"}
 	digestListTextColumns       = []string{"execution_id", "project_id", "root", "algorithm"}

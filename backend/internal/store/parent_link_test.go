@@ -61,8 +61,8 @@ func TestTheParentLinkRebuildKeepsEveryRowAndIndex(t *testing.T) {
 	}
 	beforeIdx := sqliteNames(t, s, "index")
 	// Every index the runs table has is there (migration 071 added the
-	// parent link's).
-	want := []string{"idx_executions_api_key_started", "idx_executions_failure_group", "idx_executions_parent_link", "idx_executions_paused_at",
+	// parent link's, 075 the one over runs awaiting their checks).
+	want := []string{"idx_executions_api_key_started", "idx_executions_checks_unfinished", "idx_executions_failure_group", "idx_executions_parent_link", "idx_executions_paused_at",
 		"idx_executions_project_started", "idx_executions_project_tenant", "idx_executions_sealed_at",
 		"idx_executions_status", "idx_executions_unsealed", "sqlite_autoindex_executions_1"}
 	if len(beforeIdx) != len(want) {

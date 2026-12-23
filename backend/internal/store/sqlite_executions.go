@@ -158,7 +158,22 @@ func (s *SQLiteStore) ResumeExecution(ctx context.Context, executionID, projectI
 }
 
 func (s *SQLiteStore) UpdateExecution(ctx context.Context, e *events.Execution) error {
-	res, err := s.db.ExecContext(ctx, `
+	_, err := s.updateExecution(ctx, e, nil)
+	return err
+}
+
+// updateExecution is UpdateExecution and, when end is set, SaveRunEnd:
+// the same statement also records what the run's checks need, marks
+// them as not finished, and takes the lease on them when it is open
+// (run_checks.go). It reports whether the lease is now the asking
+// process's; always false for a plain update.
+func (s *SQLiteStore) updateExecution(ctx context.Context, e *events.Execution, end *runEndChecks) (bool, error) {
+	args := []any{ // any: the statement's values, of the column types below
+		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
+		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
+		e.OutputSummary, e.CrashSignature,
+	}
+	const fields = `
 		UPDATE executions SET
 			status              = COALESCE(NULLIF(?, ''), status),
 			ended_at            = COALESCE(?, ended_at),
@@ -167,22 +182,53 @@ func (s *SQLiteStore) UpdateExecution(ctx context.Context, e *events.Execution) 
 			total_tokens_out    = COALESCE(?, total_tokens_out),
 			estimated_cost_usd  = COALESCE(?, estimated_cost_usd),
 			output_summary      = COALESCE(NULLIF(?, ''), output_summary),
-			crash_signature     = COALESCE(NULLIF(?, ''), crash_signature)
+			crash_signature     = COALESCE(NULLIF(?, ''), crash_signature)`
+	if end == nil {
+		args = append(args, e.ExecutionID, e.ProjectID)
+		res, err := s.db.ExecContext(ctx, fields+`
 		WHERE execution_id = ? AND project_id = ?
-	`,
-		string(e.Status), nullTime(e.EndedAt), nullInt64(e.DurationMs),
-		nullInt(e.TotalTokensIn), nullInt(e.TotalTokensOut), nullFloat(e.EstimatedCostUSD),
-		e.OutputSummary, e.CrashSignature,
-		e.ExecutionID, e.ProjectID,
-	)
-	if err != nil {
-		return fmt.Errorf("update execution: %w", err)
+	`, args...)
+		if err != nil {
+			return false, fmt.Errorf("update execution: %w", err)
+		}
+		rows, _ := res.RowsAffected()
+		if rows == 0 {
+			return false, ErrNotFound
+		}
+		return false, nil
 	}
-	rows, _ := res.RowsAffected()
-	if rows == 0 {
-		return ErrNotFound
+	// One statement: the status, what the checks need, and the lease.
+	// Every right-hand side reads the row as it was before the update.
+	// The lease is stamped with this machine's clock, read here, and
+	// judged against it; the caller gives only its length
+	// (run_checks.go).
+	now := checksClock()
+	holder, stale := end.lease.Holder, now.Add(-end.lease.Length)
+	args = append(args, end.input,
+		holder, stale, now,
+		holder, stale, holder,
+		e.ExecutionID, e.ProjectID)
+	must := ""
+	if end.lease.MustHold {
+		must = ` AND ` + leaseOpenSQLite
+		args = append(args, holder, stale)
 	}
-	return nil
+	row := s.db.QueryRowContext(ctx, fields+`,
+			checks_finished_at  = NULL,
+			checks_finished_save = NULL,
+			checks_attempts     = 0,
+			checks_input        = ?,
+			checks_attempted_at = CASE WHEN `+leaseOpenSQLite+` THEN ? ELSE checks_attempted_at END,
+			checks_holder       = CASE WHEN `+leaseOpenSQLite+` THEN NULLIF(?, '') ELSE checks_holder END
+		WHERE execution_id = ? AND project_id = ?`+must+`
+		RETURNING checks_holder
+	`, args...)
+	return runEndHeld(row, end.lease, func() (bool, error) {
+		var n int
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM executions WHERE execution_id = ? AND project_id = ?`,
+			e.ExecutionID, e.ProjectID).Scan(&n)
+		return n > 0, err
+	})
 }
 
 func (s *SQLiteStore) GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error) {

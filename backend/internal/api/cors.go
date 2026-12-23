@@ -44,11 +44,14 @@ var dashboardOrigin atomic.Pointer[string]
 // addition to the fixed origins above, which stay allowed whatever it
 // is. An empty rawURL allows nothing more. The origin is the scheme and
 // host of rawURL as a browser sends it: lower case, with no path and
-// no default port.
+// no default port. The same origin is the one whose pages may act with
+// the session cookie (cookie_origin.go), which the fixed origins above
+// may not.
 func AllowDashboardOrigin(rawURL string) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		dashboardOrigin.Store(nil)
+		setCookieOrigins(nil)
 		return nil
 	}
 	u, err := url.Parse(rawURL)
@@ -71,6 +74,7 @@ func AllowDashboardOrigin(rawURL string) error {
 		origin += ":" + port
 	}
 	dashboardOrigin.Store(&origin)
+	setCookieOrigins(&origin)
 	return nil
 }
 

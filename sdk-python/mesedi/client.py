@@ -35,9 +35,16 @@ import httpx
 
 from mesedi._chain import ReportSigner
 
-from mesedi._shipper import DEFAULT_MAX_REQUEST_BYTES, EventShipper, encode_event_batches
+from mesedi._shipper import (
+    DEFAULT_MAX_REQUEST_BYTES,
+    RUN_END_NO_WAIT_HEADERS,
+    EventShipper,
+    encode_event_batches,
+    note_checks_not_finished,
+    update_execution_description,
+)
 from mesedi._truncate import DEFAULT_MAX_PAYLOAD_BYTES
-from mesedi.events import Event, Execution
+from mesedi.events import Event, Execution, is_run_end
 
 DEFAULT_BASE_URL = "https://api.mesedi.ai"
 class _DefaultTimeout(float):
@@ -83,6 +90,7 @@ class MesediClient:
         addresses_never_contain_passwords: bool = False,
         report_signer: Optional[ReportSigner] = None,
         max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
+        wait_for_checks: bool = True,
     ):
         if not api_key:
             raise ValueError("api_key is required")
@@ -98,6 +106,9 @@ class MesediClient:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self._max_request_bytes = max_request_bytes
+        # Whether a run end waits for the server's checks of the run
+        # before it is answered (see configure()).
+        self.wait_for_checks = wait_for_checks
         # Egress addresses: see egress._normalize_egress_destination.
         self.addresses_never_contain_passwords = addresses_never_contain_passwords
         self._http = httpx.Client(
@@ -120,6 +131,7 @@ class MesediClient:
             report_signer=report_signer,
             max_request_bytes=max_request_bytes,
             upload_wait_by_size=isinstance(timeout, _DefaultTimeout),
+            wait_for_checks=wait_for_checks,
         )
 
     # ── context-manager sugar ─────────────────────────────────────────
@@ -194,12 +206,28 @@ class MesediClient:
         return r.json()  # type: ignore[no-any-return]
 
     def update_execution(self, execution: Execution) -> Dict[str, Any]:
-        """PATCH /executions/{id} synchronously. Returns parsed JSON."""
+        """PATCH /executions/{id} synchronously. Returns parsed JSON.
+
+        For a run end, the answer of a server that knows
+        ``wait_for_checks`` carries ``checks_finished``: True when its
+        checks of the run are done, False when they are not (they could
+        not finish, or the answer was asked for as soon as the run was
+        saved, with ``wait_for_checks=False``). An older server leaves
+        the key out. When a run end that waited is answered False, one
+        info line on the ``mesedi.shipper`` logger says so as well.
+        """
         r = self._http.patch(
             f"/executions/{execution.execution_id}",
             json=execution.end_payload(),
+            headers=(
+                RUN_END_NO_WAIT_HEADERS
+                if is_run_end(execution.status) and not self.wait_for_checks
+                else None
+            ),
         )
         r.raise_for_status()
+        if is_run_end(execution.status) and self.wait_for_checks:
+            note_checks_not_finished(r, update_execution_description(execution.execution_id))
         return r.json()  # type: ignore[no-any-return]
 
     def send_events(self, events: List[Event]) -> Dict[str, Any]:
@@ -237,6 +265,7 @@ def configure(
     addresses_never_contain_passwords: Optional[bool] = None,
     report_signer: Optional[ReportSigner] = None,
     max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
+    wait_for_checks: Optional[bool] = None,
 ) -> MesediClient:
     """Configure the module-level default client.
 
@@ -279,6 +308,19 @@ def configure(
     ``max_request_bytes`` (default 8 MB) is the largest event upload;
     a larger batch is sent as several, in order. Match it to a project
     that lowered its ``requests.body_limit_mb`` setting.
+
+    ``wait_for_checks`` (default True, or MESEDI_WAIT_FOR_CHECKS=0 to
+    turn it off): the server answers the end of a run after its checks
+    of that run, and the SDK waits for that answer. The answer says
+    whether the checks finished (``"checks_finished"``); when it says
+    they did not, the SDK logs one info line, the server goes on with
+    the checks afterwards, and the run's detail shows its checks as
+    not finished until they are done. On a very long run the checks
+    can take longer than ``timeout``. Pass False and the SDK asks for
+    the answer as soon as the run is saved; the server goes on with
+    the checks after that answer. Needs a server that knows the
+    request (it sends ``Prefer: respond-async`` on run ends only); an
+    older server answers after its checks, as before.
     """
     global _default_client
 
@@ -306,6 +348,12 @@ def configure(
             in ("1", "true", "yes")
         )
 
+    if wait_for_checks is None:
+        wait_for_checks = (
+            os.environ.get("MESEDI_WAIT_FOR_CHECKS", "").strip().lower()
+            not in ("0", "false", "no")
+        )
+
     _default_client = MesediClient(
         api_key=api_key,
         base_url=base_url,
@@ -316,6 +364,7 @@ def configure(
         addresses_never_contain_passwords=addresses_never_contain_passwords,
         report_signer=report_signer,
         max_request_bytes=max_request_bytes,
+        wait_for_checks=wait_for_checks,
     )
     return _default_client
 

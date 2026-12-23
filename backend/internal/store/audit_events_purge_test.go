@@ -73,7 +73,7 @@ func openMinimalAuditPurgeStore(t *testing.T) *SQLiteStore {
 			t.Fatalf("schema: %v", err)
 		}
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 // Regression for : a brand-new live project with ZERO audit_events

@@ -90,6 +90,7 @@ func (h *Handlers) resolveCascadingInt(
 	orgID := h.lookupOrgIDForProject(ctx, projectID)
 	if orgID != "" {
 		defs, dErr := h.Store.GetOrgDefaults(ctx, orgID)
+		noteCheckError(ctx, dErr)
 		if dErr == nil {
 			if raw, ok := defs[orgDefaultKey]; ok {
 				var v int
@@ -126,6 +127,7 @@ func (h *Handlers) lookupOrgIDForProject(
 	ctx context.Context, projectID string,
 ) string {
 	proj, err := h.Store.GetProject(ctx, projectID)
+	noteCheckError(ctx, err)
 	if err != nil || proj == nil || proj.OwnerUserID == "" {
 		return ""
 	}
@@ -135,6 +137,7 @@ func (h *Handlers) lookupOrgIDForProject(
 	// (rare today) the first match wins, same posture as the
 	// dashboard's existing org-context picker.
 	orgs, err := h.Store.ListOrganizationsForUser(ctx, proj.OwnerUserID)
+	noteCheckError(ctx, err)
 	if err != nil || len(orgs) == 0 {
 		return ""
 	}
@@ -147,6 +150,7 @@ func (h *Handlers) ResolveTimeBudgetMs(
 	ctx context.Context, projectID string,
 ) (int, ResolutionSource) {
 	v, err := h.Store.GetProjectTimeBudgetMs(ctx, projectID)
+	noteCheckError(ctx, err)
 	return h.resolveCascadingInt(
 		ctx, projectID, v, err,
 		OrgDefaultKeyTimeBudgetMs,
@@ -160,6 +164,7 @@ func (h *Handlers) ResolveProviderIncidentMinTenants(
 	ctx context.Context, projectID string,
 ) (int, ResolutionSource) {
 	v, err := h.Store.GetProjectProviderIncidentMinTenants(ctx, projectID)
+	noteCheckError(ctx, err)
 	return h.resolveCascadingInt(
 		ctx, projectID, v, err,
 		OrgDefaultKeyProviderIncidentMinTenants,
@@ -173,6 +178,7 @@ func (h *Handlers) ResolveToolReturnValueMaxBytes(
 	ctx context.Context, projectID string,
 ) (int, ResolutionSource) {
 	v, err := h.Store.GetProjectToolReturnValueMaxBytes(ctx, projectID)
+	noteCheckError(ctx, err)
 	return h.resolveCascadingInt(
 		ctx, projectID, v, err,
 		OrgDefaultKeyToolReturnValueMaxBytes,

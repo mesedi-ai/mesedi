@@ -37,6 +37,56 @@ type ExecutionStore interface {
 	// exec.ProjectID; a run of another project is never touched.
 	UpdateExecution(ctx context.Context, exec *events.Execution) error
 	GetExecution(ctx context.Context, executionID, projectID string) (*events.Execution, error)
+	// SaveRunEnd is UpdateExecution for a run's final status. In the same
+	// statement it marks the run's end-of-run checks as not finished,
+	// with no attempts counted, keeps checksInput, what the run's end
+	// sent that the checks read, and takes the lease on the checks for
+	// lease.Holder, stamped as started now, when no other process holds
+	// it (migrations 075 and 077, run_checks.go). The stamp and the
+	// test of the other process's lease use the store's clock, never
+	// one of the caller's: the database's on Postgres, the machine's on
+	// SQLite. It reports whether the lease is now that holder's. When
+	// another process holds it the save still happens and that
+	// process's lease is left as it is, unless lease.MustHold: then
+	// nothing is saved and the error is ErrRunChecksHeld.
+	SaveRunEnd(ctx context.Context, exec *events.Execution, checksInput string, lease RunEndLease) (bool, error)
+	// GetRunChecks returns what the run's row says about its checks, or
+	// ErrNotFound. LeaseAge is measured by the store's clock in the same
+	// read.
+	GetRunChecks(ctx context.Context, executionID, projectID string) (RunChecks, error)
+	// MarkRunChecksFinished records that the checks ran to the end at
+	// `at`, for the save of the run's end named save, drops the saved
+	// input and ends the lease. It applies only while the run is still
+	// awaiting the checks of this same input: a run end saved again
+	// since, by any process, is left for its own checks. It reports
+	// whether it applied.
+	MarkRunChecksFinished(ctx context.Context, executionID, projectID, checksInput, save string, at time.Time) (bool, error)
+	// ClaimRunChecks takes the lease on one ended run for claim.Holder:
+	// it counts an attempt and stamps the checks as started now, only if
+	// the run is still awaiting its checks, has fewer than maxAttempts
+	// attempts, and either was last started claim.Length ago or longer
+	// or, when claim.Released, is held by no process. The stamp and the
+	// test use the store's clock. One statement, so of two processes
+	// claiming the same run one gets it.
+	ClaimRunChecks(ctx context.Context, ref RunChecksRef, claim RunChecksClaim, maxAttempts int) (RunChecks, bool, error)
+	// ReleaseRunChecks ends holder's lease on the run without marking
+	// the checks finished: the run stays awaiting them, and when they
+	// were last started stays as it is, so the background pass comes to
+	// the run as it would have. It does nothing when holder does not
+	// hold the lease.
+	ReleaseRunChecks(ctx context.Context, executionID, projectID, holder string) error
+	// ListRunsAwaitingChecks lists ended runs that ClaimRunChecks would
+	// give the background pass with a lease of that length, a project
+	// at a time: the projects after page.AfterProject in the order of
+	// their ids, at most page.Projects of them, and of each project its
+	// runs longest waiting first, at most page.PerProject of them. So
+	// no number of runs in one project keeps another project's runs
+	// off the list.
+	ListRunsAwaitingChecks(ctx context.Context, lease time.Duration, maxAttempts int, page RunChecksPage) ([]RunChecksRef, error)
+	// CountRunsAwaitingChecks counts the project's ended runs that await
+	// their checks: those with fewer than maxAttempts counted attempts,
+	// and those that reached it.
+	CountRunsAwaitingChecks(ctx context.Context, projectID string, maxAttempts int) (RunChecksCount, error)
 	// PauseExecution transitions a started execution into the
 	// awaiting_human state. Atomically sets paused_at
 	// to the supplied timestamp, increments pause_count, and sets
@@ -370,6 +420,31 @@ type ExecutionStore interface {
 	UpsertToolContractPin(
 		ctx context.Context,
 		projectID, toolName, kind, pinnedHash string,
+	) error
+	// UpsertToolContractPinBy is UpsertToolContractPin with who is
+	// pinning the hash. A different hash records the new maker and
+	// clears the confirmation; the same hash keeps both, except that
+	// a signed-in person sending it over a pin no person made or
+	// confirmed is that person confirming it. Migration 076.
+	UpsertToolContractPinBy(
+		ctx context.Context,
+		projectID, toolName, kind, pinnedHash string,
+		by PinMaker,
+	) error
+	// GetToolContractPinRows returns the whole pin rows of one tool,
+	// with who made and who confirmed each. Read at run end only by
+	// a project that requires pins made with a key to be confirmed.
+	GetToolContractPinRows(
+		ctx context.Context,
+		projectID, toolName string,
+	) ([]*ToolContractPin, error)
+	// ConfirmToolContractPin records a signed-in person's
+	// confirmation of the pin, provided it still pins pinnedHash.
+	// Returns ErrNotFound when no pin for that tool and kind holds
+	// that hash.
+	ConfirmToolContractPin(
+		ctx context.Context,
+		projectID, toolName, kind, pinnedHash, confirmedBy string,
 	) error
 	// DeleteToolContractPin removes a pin, reverting that (tool,
 	// kind) to history-based drift detection. Returns ErrNotFound

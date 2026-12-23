@@ -65,6 +65,7 @@ func (h *Handlers) runCostVelocityDetectors(r *http.Request, executionID, authPr
 		if cvUSD, cvErr := h.Store.GetProjectCostVelocityThresholdUSD(r.Context(), authProjectID); cvErr == nil {
 			costThresholdUSD = cvUSD
 		} else {
+			noteCheckError(r.Context(), cvErr)
 			h.Logger.Warn("get cost_velocity_threshold_usd failed; using default",
 				"execution_id", executionID,
 				"project_id", authProjectID,
@@ -114,6 +115,7 @@ func (h *Handlers) runCostVelocityDetectors(r *http.Request, executionID, authPr
 	if rc, rcErr := h.Store.GetProjectCostVelocityRateConfig(r.Context(), authProjectID); rcErr == nil {
 		rateCfg = rc
 	} else {
+		noteCheckError(r.Context(), rcErr)
 		h.Logger.Warn("get cost_velocity_rate_config failed; using default",
 			"execution_id", executionID,
 			"project_id", authProjectID,
@@ -132,6 +134,7 @@ func (h *Handlers) runCostVelocityDetectors(r *http.Request, executionID, authPr
 	}
 	windowStart := time.Now().UTC().Add(-time.Duration(rateCfg.WindowMinutes) * time.Minute)
 	windowCostUSD, _, rcAggErr := h.Store.SumExecutionCostByProjectSince(r.Context(), authProjectID, windowStart)
+	noteCheckError(r.Context(), rcAggErr)
 	if rcAggErr != nil {
 		// Aggregator failures must NOT break the request path.
 		// Log + audit-telemetry + skip the rate fire for this
@@ -193,6 +196,7 @@ func (h *Handlers) runCostVelocityDetectors(r *http.Request, executionID, authPr
 func (h *Handlers) runCostVelocityBaseline(r *http.Request, executionID, authProjectID string, ratePerMin float64) {
 	now := time.Now().UTC()
 	earliest, err := h.Store.EarliestExecutionStart(r.Context(), authProjectID)
+	noteCheckError(r.Context(), err)
 	if err != nil || earliest.IsZero() {
 		if err != nil {
 			h.Logger.Warn("cost-velocity baseline: earliest-start lookup failed (skipping)",
@@ -211,6 +215,7 @@ func (h *Handlers) runCostVelocityBaseline(r *http.Request, executionID, authPro
 		return
 	}
 	weekCostUSD, weekRuns, err := h.Store.SumExecutionCostByProjectSince(r.Context(), authProjectID, windowStart)
+	noteCheckError(r.Context(), err)
 	if err != nil {
 		h.Logger.Warn("cost-velocity baseline: trailing-window sum failed (skipping)",
 			"execution_id", executionID, "error", err.Error())

@@ -701,7 +701,18 @@ func (h *Handlers) HandleAcceptInvite(w http.ResponseWriter, r *http.Request) {
 		Email string `json:"email"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		// The decoder's message quotes, whole, the name of a field this
+		// route does not have, and every error message is cleaned of
+		// secrets before it is sent. The request first holds what
+		// cleaning a message of that size costs; one too large to clean
+		// within the memory signed-out requests may hold is refused
+		// with 413 (prekey_body_memory.go). The message is put together
+		// only after that, so a refused one is not copied again.
+		const invalidJSON = "invalid JSON: "
+		if !h.holdPreKeyText(w, r, len(invalidJSON)+len(err.Error()), unknownFieldTooLarge) {
+			return
+		}
+		writeError(w, http.StatusBadRequest, invalidJSON+err.Error())
 		return
 	}
 	body.Email = strings.TrimSpace(strings.ToLower(body.Email))

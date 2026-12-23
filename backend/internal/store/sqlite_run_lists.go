@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -13,7 +12,7 @@ import (
 // sqliteListSize runs query, a read of many rows, as a measurement: how
 // many rows it returns and the bytes of the named text columns in them.
 // Text is measured as bytes, not characters.
-func sqliteListSize(ctx context.Context, db *sql.DB, query string, args []any, cols ...string) (ListSize, error) { // any: query arguments of mixed types
+func sqliteListSize(ctx context.Context, db savingDB, query string, args []any, cols ...string) (ListSize, error) { // any: query arguments of mixed types
 	var size ListSize
 	err := db.QueryRowContext(ctx, sqliteListSizeQuery(query, cols), args...).Scan(&size.Rows, &size.TextBytes)
 	if err != nil {

@@ -10,7 +10,7 @@ import { createServer as createTcpServer, type AddressInfo, type Socket } from "
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { sendUnref } from "./_transport.js";
+import { NoAnswerError, sendUnref } from "./_transport.js";
 
 const servers: Array<() => Promise<void>> = [];
 
@@ -62,6 +62,52 @@ describe("sendUnref", () => {
       sendUnref(url, { method: "POST", headers: {}, body: new Uint8Array(), timeoutMs: 300 }),
     ).rejects.toThrow("no response within 300 ms");
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("says the request had been sent when the wait ran out after it went", async () => {
+    // The server took the whole request and has not answered yet: to
+    // the sender this is how a server still at work on it looks.
+    const held: Socket[] = [];
+    const srv = createTcpServer((s) => {
+      held.push(s);
+      s.resume();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    servers.push(async () => {
+      for (const s of held) s.destroy();
+      await new Promise<void>((r) => srv.close(() => r()));
+    });
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const err: unknown = await sendUnref(url, {
+      method: "PATCH",
+      headers: {},
+      body: new TextEncoder().encode('{"status":"completed"}'),
+      timeoutMs: 300,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NoAnswerError);
+    expect((err as NoAnswerError).sent).toBe(true);
+    expect((err as NoAnswerError).message).toBe("no response within 300 ms");
+  });
+
+  it("says the request had not been sent when the wait ran out while it was going", async () => {
+    // The server accepts the connection and never reads from it, so a
+    // large body cannot all leave before the wait runs out.
+    const held: Socket[] = [];
+    const srv = createTcpServer({ pauseOnConnect: true }, (s) => held.push(s));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    servers.push(async () => {
+      for (const s of held) s.destroy();
+      await new Promise<void>((r) => srv.close(() => r()));
+    });
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const err: unknown = await sendUnref(url, {
+      method: "POST",
+      headers: {},
+      body: new Uint8Array(64 * 1024 * 1024),
+      timeoutMs: 300,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NoAnswerError);
+    expect((err as NoAnswerError).sent).toBe(false);
   });
 
   it("rejects promptly when aborted", async () => {

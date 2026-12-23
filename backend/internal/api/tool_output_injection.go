@@ -137,6 +137,7 @@ func batchHasToolCalls(batch []events.Event) bool {
 func (h *Handlers) injectionScanSettings(ctx context.Context, projectID string) detectors.PromptInjectionThresholds {
 	out := detectors.DefaultPromptInjectionThresholds()
 	rows, err := h.Store.ListProjectDetectorThresholds(ctx, projectID, "prompt_injection")
+	noteCheckError(ctx, err)
 	if err != nil {
 		h.Logger.Warn("injection scan: setting read failed; scanning with defaults",
 			"project_id", projectID, "error", err.Error())

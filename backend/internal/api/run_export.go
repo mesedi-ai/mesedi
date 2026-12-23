@@ -30,6 +30,22 @@ import (
 // The file order does not change what it proves: the run's digest puts
 // the reports in its own canonical order (attest/digest.go).
 //
+// One member is not in attest.RunExport. A run whose end-of-run checks
+// are known not to have finished (run_checks.go) carries, as the last
+// member of the file, after every member of attest.RunExport:
+//
+//	"checks": {"finished": false, "waiting": true, "stopped": false}
+//
+// with the meaning and the values the run's detail gives under the
+// same name, from the same reading (runChecksViewFor): waiting when the
+// checks are still to be run, stopped when they were started as often
+// as they may be. Every other run's file has no such member and is
+// byte for byte the encoding of attest.RunExport: a run still open, a
+// run whose checks finished, and a run that ended before the server
+// recorded this. The member is last so that every byte before it is
+// what the file would hold without it, and a reader of attest.RunExport
+// passes over it: it proves nothing and no check reads it.
+//
 // Memory charged before the first byte is sent: the run's n largest
 // payloads, n a page, times runExportPageFactor, plus runExportPerEvent
 // for each report (its id and chain record, held for the whole file).
@@ -58,6 +74,25 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 		h.Logger.Error("run export: get execution failed", "execution_id", executionID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "could not read the run")
 		return
+	}
+
+	// Whether the run's checks are known not to have finished, read
+	// before anything is sent: a file that left the member out because
+	// the reading failed would say the checks finished.
+	var checksMember []byte
+	if exec.Status.IsTerminal() {
+		view, cerr := h.runChecksViewFor(r.Context(), executionID, projectID)
+		if cerr != nil {
+			h.Logger.Error("run export: get run checks state failed", "execution_id", executionID, "error", cerr.Error())
+			writeError(w, http.StatusInternalServerError, "could not read the run's checks")
+			return
+		}
+		if view.unfinished() {
+			if checksMember, cerr = json.Marshal(view); cerr != nil {
+				writeError(w, http.StatusInternalServerError, "response encode failed: "+cerr.Error())
+				return
+			}
+		}
 	}
 
 	if budgetOn() {
@@ -210,7 +245,14 @@ func (h *Handlers) HandleRunExport(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = bw.WriteByte(']')
 	_ = bw.WriteByte(',')
-	_, _ = bw.Write(closing[1:])
+	// The closing fields without their last brace, then the one member
+	// attest.RunExport does not have, when the run carries it.
+	_, _ = bw.Write(closing[1 : len(closing)-1])
+	if checksMember != nil {
+		_, _ = bw.WriteString(`,"checks":`)
+		_, _ = bw.Write(checksMember)
+	}
+	_ = bw.WriteByte('}')
 	_ = bw.WriteByte('\n')
 	_ = bw.Flush()
 }

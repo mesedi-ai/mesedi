@@ -273,6 +273,7 @@ func (h *Handlers) recordSystemEventForProject(
 	}
 
 	if err := h.Store.InsertSystemEvent(ctx, event); err != nil {
+		noteCheckError(ctx, err)
 		h.Logger.Warn("system event write failed",
 			"project_id", projectID,
 			"actor", actor,

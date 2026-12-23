@@ -185,6 +185,14 @@ func (h *Handlers) HandleSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectName := strings.TrimSpace(req.ProjectName)
+	// The name is cleaned of secrets over its whole length before its
+	// length is checked, so the request first holds what cleaning a
+	// text of that size costs; a name too large to clean within the
+	// memory signed-out requests may hold is refused with 413, before
+	// anything is saved (prekey_body_memory.go).
+	if !h.holdPreKeyText(w, r, len(projectName), projectNameTooLarge) {
+		return
+	}
 	if projectName == "" {
 		projectName = "Default project"
 	}

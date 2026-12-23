@@ -1,0 +1,24 @@
+-- Migration 077: record which server process holds a run's checks.
+--
+-- Migration 075 records when a run's end-of-run checks were last
+-- started (checks_attempted_at), and the background pass leaves a run
+-- alone while that is recent. That keeps two passes apart. It does not
+-- tell a set of checks still running from one that has already ended
+-- without finishing, so a run end that reached a second server process
+-- could not know whether to wait or to start.
+--
+--   * checks_holder  the name of the server process running the run's
+--                    checks now, a random name each process gives
+--                    itself when it starts. Set in the same statement
+--                    that saves a run's end or claims the run. Cleared
+--                    when that process's checks end, finished or not.
+--                    NULL when no process is running them.
+--
+-- A run's checks start in a process only while this column names it.
+-- A holder that stopped without clearing its name is passed over once
+-- checks_attempted_at is older than the lease, as before.
+--
+-- No row needs a value now: every run awaiting its checks at this
+-- point has no holder, which is what NULL says.
+
+ALTER TABLE executions ADD COLUMN checks_holder TEXT;

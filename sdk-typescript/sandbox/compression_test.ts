@@ -29,6 +29,12 @@ const baseUrl = (
   process.env["MESEDI_BASE_URL"] ?? "https://api.mesedi.ai"
 ).replace(/\/$/, "");
 
+// The longest the script waits for each request, the body of its
+// answer included: 10 seconds, as in the Python twin. A backend that
+// accepts the connection and then never answers ends the script with
+// a timeout error instead of holding it open.
+const REQUEST_TIMEOUT_MS = 10_000;
+
 const executionId = `exec_sandbox_${Math.random().toString(36).slice(2, 14)}`;
 
 interface SandboxEvent {
@@ -83,6 +89,7 @@ const execResp = await fetch(`${baseUrl}/executions`, {
     agent_name: "compression_sandbox_ts",
     started_at: "2026-06-19T00:00:00Z",
   }),
+  signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 });
 
 if (execResp.status >= 400) {
@@ -102,6 +109,7 @@ const eventsResp = await fetch(`${baseUrl}/events`, {
     "X-Mesedi-Schema-Version": "1",
   },
   body: compressed,
+  signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 });
 
 if (eventsResp.status >= 400) {

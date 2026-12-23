@@ -46,6 +46,10 @@ type DetectorStatusResponse struct {
 	ProviderIncident        DetectorSkipStatus `json:"provider_incident"`
 	InfrastructureThrottled DetectorSkipStatus `json:"infrastructure_throttled"`
 	CostVelocity            DetectorSkipStatus `json:"cost_velocity"`
+	// RunChecks counts the project's ended runs whose end-of-run checks
+	// have not finished (run_checks.go). Until they have, a finding for
+	// such a run may be missing.
+	RunChecks RunChecksStatus `json:"run_checks"`
 	// Error is populated when the underlying store reads failed but
 	// the response was still rendered so the dashboard can show a
 	// non-crashing fallback. Empty when all data loaded cleanly.
@@ -57,6 +61,15 @@ type DetectorStatusResponse struct {
 // Empty SkipReason means the detector is firing normally.
 type DetectorSkipStatus struct {
 	SkipReason string `json:"skip_reason,omitempty"`
+}
+
+// RunChecksStatus is how many of the project's ended runs still await
+// their end-of-run checks: Waiting ones the background pass will run,
+// Stopped ones it has tried as often as it may, which stay not checked
+// until their run end is sent again.
+type RunChecksStatus struct {
+	Waiting int `json:"waiting"`
+	Stopped int `json:"stopped"`
 }
 
 // SemanticLoopStatus carries the two signals the dashboard needs to
@@ -191,6 +204,20 @@ func (h *Handlers) HandleGetDetectorStatus(w http.ResponseWriter, r *http.Reques
 			resp.InfrastructureThrottled.SkipReason = localRuntimeSkip
 			resp.CostVelocity.SkipReason = localRuntimeSkip
 		}
+	}
+
+	// Ended runs whose checks have not finished. A handful at most:
+	// the count reads only those runs.
+	if awaiting, cErr := h.Store.CountRunsAwaitingChecks(r.Context(), authProjectID, runChecksMaxAttempts); cErr != nil {
+		h.Logger.Warn("detector-status: count of runs awaiting their checks failed",
+			"project_id", authProjectID, "error", cErr.Error())
+		if resp.Error == "" {
+			resp.Error = "partial: run checks count unavailable"
+		} else {
+			resp.Error += "; run checks count unavailable"
+		}
+	} else {
+		resp.RunChecks = RunChecksStatus{Waiting: awaiting.Waiting, Stopped: awaiting.Stopped}
 	}
 
 	writeJSON(w, http.StatusOK, resp)

@@ -30,7 +30,7 @@
  */
 
 import { redactPayload } from "./redact.js";
-import { sendUnref } from "./_transport.js";
+import { NoAnswerError, sendUnref } from "./_transport.js";
 import { ReportChainer, type ReportSigner } from "./chain.js";
 import { maybeCompress } from "./compress.js";
 import { DEFAULT_MAX_PAYLOAD_BYTES, maybeTruncate } from "./truncate.js";
@@ -40,6 +40,7 @@ import {
   eventToWire,
   executionEndPayload,
   executionStartPayload,
+  isRunEnd,
 } from "./events.js";
 
 export const DEFAULT_BASE_URL = "https://api.mesedi.ai";
@@ -77,6 +78,16 @@ export const SCHEMA_VERSION = "1";
  * one. Event uploads are split to stay under it.
  */
 export const DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The server answers a run end after its checks of the run finish. A
+ * run end sent with this header is answered as soon as the run is
+ * saved, and the checks finish on the server afterwards. Sent only
+ * when the client was configured with `waitForChecks: false`, and only
+ * on a run end. A server from before the header ignores it and answers
+ * after its checks, as it always did.
+ */
+export const RUN_END_NO_WAIT_HEADERS: Readonly<Record<string, string>> = { Prefer: "respond-async" };
 
 /**
  * Encode events as JSON array bodies of at most maxRequestBytes each,
@@ -217,6 +228,34 @@ export interface ConfigureOptions {
    * backend refuses unsigned reports for it.
    */
   reportSigner?: ReportSigner;
+  /**
+   * The server answers the end of a run after its checks of that run,
+   * and the SDK waits for that answer. The answer says whether the
+   * checks finished (`"checks_finished"`); when it says they did not,
+   * the SDK prints one `console.info` line, the server goes on with
+   * the checks afterwards, and the run's detail shows its checks as
+   * not finished until they are done. On a very long run the checks
+   * can take longer than `timeoutMs`. Set false and the SDK asks for
+   * the answer as soon as the run is saved; the server goes on with
+   * the checks after that answer. Needs a server that knows the
+   * request (it sends `Prefer: respond-async` on run ends only); an
+   * older server answers after its checks, as before.
+   * Defaults to true, or to false when `MESEDI_WAIT_FOR_CHECKS` is
+   * "0", "false" or "no".
+   */
+  waitForChecks?: boolean;
+  /**
+   * Write the stop listener's detail lines: one for every failed
+   * attempt to connect, for every reconnect at once, for the planned
+   * end of a stream and for a stream given up at a limit. They are
+   * written through `console.info`, and only when this is true. The
+   * setting governs those lines and nothing else: the listener's
+   * warning and its lines about a connection lost again, connected
+   * again or refused are written whatever it says.
+   * Defaults to false, or to true when `MESEDI_DEBUG` is "1", "true"
+   * or "yes".
+   */
+  debug?: boolean;
 }
 
 /**
@@ -241,6 +280,10 @@ export class MesediClient {
   private readonly uploadWaitBySize: boolean;
   readonly shutdownTimeoutMs: number;
   readonly addressesNeverContainPasswords: boolean;
+  /** Whether a run end waits for the server's checks of the run before it is answered. */
+  readonly waitForChecks: boolean;
+  /** Whether the stop listener writes its detail lines. */
+  readonly debug: boolean;
   private readonly chainer: ReportChainer;
   private readonly flushIntervalMs: number;
   private readonly batchSize: number;
@@ -301,6 +344,10 @@ export class MesediClient {
     const envNoPasswords = (process.env["MESEDI_ADDRESSES_NEVER_CONTAIN_PASSWORDS"] ?? "").trim().toLowerCase();
     this.addressesNeverContainPasswords =
       opts.addressesNeverContainPasswords ?? ["1", "true", "yes"].includes(envNoPasswords);
+    const envWaitForChecks = (process.env["MESEDI_WAIT_FOR_CHECKS"] ?? "").trim().toLowerCase();
+    this.waitForChecks = opts.waitForChecks ?? !["0", "false", "no"].includes(envWaitForChecks);
+    const envDebug = (process.env["MESEDI_DEBUG"] ?? "").trim().toLowerCase();
+    this.debug = opts.debug ?? ["1", "true", "yes"].includes(envDebug);
     this.chainer = new ReportChainer(opts.reportSigner);
 
     // Start the periodic flush timer. unref() so it doesn't keep the
@@ -364,6 +411,20 @@ export class MesediClient {
     const first = refused[0]!;
     console.warn(
       `mesedi: ${description}: Mesedi refused ${refused.length} report(s); first ${first.event_id ?? "?"}: ${first.reason ?? "no reason given"}`,
+    );
+  }
+
+  /**
+   * Say, once and through console.info, that the run a waited run end
+   * saved has not been checked to the end yet. Called with the
+   * server's answer to a run end the SDK waited for; prints only when
+   * that answer says `"checks_finished": false`.
+   */
+  private noteChecksNotFinished(body: string, description: string): void {
+    if (!checksNotFinishedIn(body)) return;
+    console.info(
+      `mesedi: ${description}: the run was saved, and the server's checks of it had not finished when the server answered. ` +
+        `The server goes on with them afterwards; until they finish, the run's detail shows its checks as not finished.`,
     );
   }
 
@@ -566,12 +627,15 @@ export class MesediClient {
 
   private async sendUpdateExecution(e: Execution): Promise<void> {
     this.inflightItems = 1;
+    const runEnd = isRunEnd(e.status);
     try {
       await this.sendWithRetry(
         "PATCH",
         `/executions/${e.execution_id}`,
         executionEndPayload(e),
         `update_execution ${e.execution_id}`,
+        undefined,
+        { runEnd, moreHeaders: runEnd && !this.waitForChecks ? RUN_END_NO_WAIT_HEADERS : undefined },
       );
     } finally {
       this.inflightItems = 0;
@@ -583,6 +647,15 @@ export class MesediClient {
    * (network errors, 5xx, 408 for a body sent too slowly, and 429).
    * Other 4xx responses drop with a warning: the request is malformed
    * and retrying won't help.
+   *
+   * `runEnd` marks the message that ends a run. When every attempt at
+   * one was sent and then went unanswered for the whole wait, the
+   * warning says that, and not that the send failed: the server
+   * answers a run end only after its checks of the run, so on a very
+   * long run it may have saved the run and still be checking it.
+   * And when a run end the SDK waited for is answered with
+   * `"checks_finished": false`, one console.info line says so
+   * (noteChecksNotFinished). `moreHeaders` are added to the request.
    */
   private async sendWithRetry(
     method: string,
@@ -590,6 +663,7 @@ export class MesediClient {
     body: unknown,
     description: string,
     encoded?: Uint8Array,
+    opts: { runEnd?: boolean; moreHeaders?: Readonly<Record<string, string>> | undefined } = {},
   ): Promise<void> {
     // Serialize once, outside the retry loop, so retries do not
     // repeat the JSON.stringify or compression cost. A caller that has
@@ -600,6 +674,8 @@ export class MesediClient {
     const backoffs = [100, 500, 2000];
     const waitMs = this.requestTimeoutMs(rawBody.byteLength);
     let lastErr: unknown = null;
+    // Attempts that were sent and then got no answer within the wait.
+    let unanswered = 0;
     for (let attempt = 0; attempt <= backoffs.length; attempt++) {
       // After shutdown gave up waiting, stop: its warning already
       // counted this send among the undelivered.
@@ -619,6 +695,7 @@ export class MesediClient {
             // after this send has given up.
             "X-Mesedi-Wait-Seconds": String(waitMs / 1000),
             ...extraHeaders,
+            ...(opts.moreHeaders ?? {}),
           },
           body: finalBody,
           timeoutMs: waitMs,
@@ -627,6 +704,7 @@ export class MesediClient {
         if (resp.status < 400) {
           this.deliveredCount++;
           this.noteRefusedReports(resp.text, description);
+          if (opts.runEnd && this.waitForChecks) this.noteChecksNotFinished(resp.text, description);
           return; // success
         }
         if (resp.status === 429) {
@@ -658,6 +736,7 @@ export class MesediClient {
         }
         lastErr = `HTTP ${resp.status}`;
       } catch (err) {
+        if (err instanceof NoAnswerError && err.sent) unanswered++;
         lastErr = err;
       } finally {
         this.controllers.delete(controller);
@@ -670,8 +749,23 @@ export class MesediClient {
       }
     }
     this.exhaustedCount++;
+    const attempts = backoffs.length + 1;
+    if (opts.runEnd && unanswered === attempts) {
+      // Not a failed send. Until 0.17.0 this case was reported as
+      // "failed after 4 attempts: no response" even when the server
+      // had saved the run and answered each attempt, too late to be
+      // heard.
+      console.warn(
+        `mesedi: ${description}: the run end was sent, and the server had not answered within the wait ` +
+          `(${attempts} attempts of ${waitMs / 1000}s each). The run may already be saved and still being checked. ` +
+          (this.waitForChecks
+            ? `To not wait for the checks, pass waitForChecks: false to configure().`
+            : `waitForChecks is already off; a server from before that option answers only after its checks.`),
+      );
+      return;
+    }
     console.warn(
-      `mesedi: ${description} failed after ${backoffs.length + 1} attempts: ${String(lastErr)}`,
+      `mesedi: ${description} failed after ${attempts} attempts: ${String(lastErr)}`,
     );
   }
 
@@ -753,5 +847,21 @@ export function refusalsIn(body: string): Array<{ event_id?: string; reason?: st
     return refused.filter((x): x is { event_id?: string; reason?: string } => !!x && typeof x === "object");
   } catch {
     return [];
+  }
+}
+
+/**
+ * True when the answer to a run end says, in so many words, that the
+ * server's checks of the run had not finished (`"checks_finished":
+ * false`). False for `true`, for an answer without the key (a server
+ * from before it) and for a body that is not JSON.
+ */
+export function checksNotFinishedIn(body: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== "object") return false;
+    return (parsed as { checks_finished?: unknown }).checks_finished === false;
+  } catch {
+    return false;
   }
 }

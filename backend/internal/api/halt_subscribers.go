@@ -8,7 +8,9 @@
 //	  handler holds the connection open, sending periodic keepalive
 //	  comments (`: keepalive\n\n`) until either a halt is requested
 //	  for this execution, the client disconnects, or the connection
-//	  idles past a hard timeout.
+//	  reaches its lifetime cap. At the cap the stream says so before
+//	  it closes (`event: stream-end`), so a client can tell a planned
+//	  end, after which it connects again, from a lost connection.
 //
 //	POST /executions/{id}/halt: admin/dashboard-triggered.
 //	  Body: {"reason": "..."}. Looks up all active subscribers for
@@ -48,7 +50,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,11 @@ type haltSubscriber struct {
 type HaltSubscribers struct {
 	mu   sync.RWMutex
 	subs map[haltKey][]*haltSubscriber
+
+	// StreamMaxLifetime replaces the one hour a halt stream stays open
+	// at most when set; tests shorten it. Set it before the server
+	// takes a request.
+	StreamMaxLifetime time.Duration
 }
 
 // haltKey names one run: run ids are unique within a project only.
@@ -147,13 +153,49 @@ func (h *HaltSubscribers) publish(projectID, executionID, reason string) int {
 	return count
 }
 
+// haltStreamKeepalive is how often a halt stream with nothing to say
+// sends a comment line, so proxies and clients keep the connection.
+const haltStreamKeepalive = 15 * time.Second
+
+// haltStreamMaxLifetime is the longest one halt stream stays open. A
+// run that goes on past it is covered by the SDK connecting again.
+const haltStreamMaxLifetime = 1 * time.Hour
+
+// haltStreamEndFrame is what a stream sends when it closes at its
+// lifetime cap: a planned end, not a lost connection. A client that
+// knows the event connects again at once and says nothing. It is a
+// named event, which a client that knows only `halt` passes over like
+// any event it does not know.
+const haltStreamEndFrame = "event: stream-end\ndata: {\"reason\":\"max_lifetime\"}\n\n"
+
+// haltFrame is the one event that stops a run.
+func haltFrame(reason string) string {
+	payload, _ := json.Marshal(map[string]string{"reason": reason})
+	return fmt.Sprintf("event: halt\ndata: %s\n\n", payload)
+}
+
+// lifetimeEndFrame is the last thing a stream at its lifetime cap
+// sends. The stream leaves the registry first (leave is its cleanup),
+// so no halt can be handed to it after the look below: a halt
+// published in the same moment as the cap is sent as the halt it is,
+// and only a stream with no halt waiting announces a planned end.
+func lifetimeEndFrame(sub *haltSubscriber, leave func()) string {
+	leave()
+	select {
+	case reason := <-sub.ch:
+		return haltFrame(reason)
+	default:
+		return haltStreamEndFrame
+	}
+}
+
 // HandleHaltStream is the SSE endpoint. Long-lived connection.
 // Sends `: keepalive` comments every 15s to keep proxies / clients
 // from timing the connection out. Closes when:
 //   - the execution's halt is published (sends `event: halt\ndata: ...`)
 //   - the client disconnects
-//   - the per-connection max-lifetime timer fires (defensive cap; SDK
-//     should re-subscribe after this)
+//   - the per-connection max-lifetime timer fires (sends
+//     `event: stream-end` first; the SDK connects again)
 func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 	executionID := r.PathValue("id")
 	if executionID == "" {
@@ -211,29 +253,43 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const keepaliveInterval = 15 * time.Second
+	keepaliveInterval := haltStreamKeepalive
+	if h.HaltStreamKeepalive > 0 {
+		keepaliveInterval = h.HaltStreamKeepalive
+	}
 	// Hard cap on connection lifetime, SDK should re-subscribe past
 	// this. 1 hour matches typical agent execution upper bound; longer
 	// runs that need halt-channel coverage will see the SDK reconnect.
-	const maxLifetime = 1 * time.Hour
-	ctx, cancel := context.WithTimeout(r.Context(), maxLifetime)
-	defer cancel()
+	maxLifetime := haltStreamMaxLifetime
+	if h.HaltSubs.StreamMaxLifetime > 0 {
+		maxLifetime = h.HaltSubs.StreamMaxLifetime
+	}
+	lifetime := time.NewTimer(maxLifetime)
+	defer lifetime.Stop()
 
 	ticker := time.NewTicker(keepaliveInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
-			// Client disconnected, request timed out, or the max
-			// lifetime fired. Cleanup runs via defer; just return.
+		case <-r.Context().Done():
+			// Client disconnected or the request was cancelled.
+			// Nobody is there to tell; cleanup runs via defer.
+			return
+		case <-lifetime.C:
+			// The lifetime cap: a planned end. The stream says so
+			// before it closes, so the client does not take it for a
+			// lost connection.
+			if _, err := fmt.Fprint(w, lifetimeEndFrame(sub, cleanup)); err != nil {
+				return
+			}
+			_ = flusher.Flush()
 			return
 		case reason := <-sub.ch:
 			// Halt was published for this execution. Send the SSE
 			// frame and return, this is a one-shot signal; we don't
 			// keep the connection open for further events.
-			payload, _ := json.Marshal(map[string]string{"reason": reason})
-			if _, err := fmt.Fprintf(w, "event: halt\ndata: %s\n\n", payload); err != nil {
+			if _, err := fmt.Fprint(w, haltFrame(reason)); err != nil {
 				return
 			}
 			if flusher.Flush() != nil {

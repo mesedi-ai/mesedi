@@ -61,21 +61,32 @@ func runReadCost(ctx context.Context, st store.Store, executionID, projectID str
 // cannot be read, the read goes on uncharged and is logged: the read
 // that follows meets the same database and reports its own error.
 func (h *Handlers) holdRunRead(w http.ResponseWriter, r *http.Request, executionID, projectID string, digestOnly bool, factor int64) bool {
+	_, ok := h.holdRunReadCharge(w, r, executionID, projectID, digestOnly, factor)
+	return ok
+}
+
+// holdRunReadCharge is holdRunRead that also returns what it charged,
+// zero when nothing was. A run's end hands that charge to its checks,
+// which outlive the request (run_checks.go).
+func (h *Handlers) holdRunReadCharge(w http.ResponseWriter, r *http.Request, executionID, projectID string, digestOnly bool, factor int64) (int64, bool) {
 	if !budgetOn() {
-		return true
+		return 0, true
 	}
 	n, err := runReadCost(r.Context(), h.Store, executionID, projectID, digestOnly, factor)
 	if err != nil {
 		h.Logger.Warn("run size read failed; reading the run without charging its memory",
 			"execution_id", executionID, "error", err.Error())
-		return true
+		return 0, true
 	}
 	if holdRequestMemory(w, r, n) {
-		return true
+		if requestMemAccount(r.Context()) == nil {
+			return 0, true
+		}
+		return n, true
 	}
 	h.Logger.Warn("request answered busy: reading the whole run would pass the server's memory budget",
 		"execution_id", executionID, "path", cleanPath(r.URL.Path), "charge_bytes", n)
-	return false
+	return 0, false
 }
 
 // takeRunRead charges one whole-run read to acct, waiting up to wait,

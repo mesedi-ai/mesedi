@@ -26,6 +26,7 @@ func (h *Handlers) runEventsPostProcessing(r *http.Request, executionID, authPro
 	// failures here never fail the PATCH.
 	if isTerminalStatus(patch.Status) {
 		evts, err := h.Store.ListEventsForExecution(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list events for post-PATCH processing failed",
 				"execution_id", executionID,
@@ -108,6 +109,7 @@ func (h *Handlers) runEventsPostProcessing(r *http.Request, executionID, authPro
 			}
 			if effectiveCost > 0 {
 				if err := h.Store.SetExecutionCost(r.Context(), executionID, authProjectID, effectiveCost); err != nil {
+					noteCheckError(r.Context(), err)
 					h.Logger.Warn("set execution cost failed",
 						"execution_id", executionID,
 						"computed_cost_usd", effectiveCost,
@@ -289,6 +291,7 @@ func (h *Handlers) runEventsPostProcessing(r *http.Request, executionID, authPro
 			// against real data later without changing the order.
 			driftCutoff := time.Now().Add(-7 * 24 * time.Hour)
 			currentMsgs, cErr := h.Store.ListLLMUserMessagesForExecution(r.Context(), executionID, authProjectID)
+			noteCheckError(r.Context(), cErr)
 			if cErr != nil {
 				h.Logger.Warn("drift: list user_messages for execution failed (skipping lexical-drift)",
 					"execution_id", executionID,
@@ -296,6 +299,7 @@ func (h *Handlers) runEventsPostProcessing(r *http.Request, executionID, authPro
 				)
 			} else if len(currentMsgs) > 0 {
 				historicalMsgs, hErr := h.Store.ListLLMUserMessagesForProjectSince(r.Context(), authProjectID, driftCutoff, executionID, 500)
+				noteCheckError(r.Context(), hErr)
 				if hErr != nil {
 					h.Logger.Warn("drift: list project user_messages failed (skipping lexical-drift)",
 						"project_id", authProjectID,

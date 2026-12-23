@@ -174,6 +174,7 @@ func (h *Handlers) projectBool(ctx context.Context, projectID, detector, key str
 		return def
 	}
 	rows, err := h.Store.ListProjectDetectorThresholds(ctx, projectID, detector)
+	noteCheckError(ctx, err)
 	if err != nil {
 		h.Logger.Warn("setting read failed; using default", "project_id", projectID, "key", key, "error", err.Error())
 		return def

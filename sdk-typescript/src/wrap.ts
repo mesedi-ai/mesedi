@@ -170,7 +170,7 @@ export function wrap<TArgs extends unknown[], TResult>(
       status: Status.STARTED,
       started_at: utcNowRfc3339(),
       sdk_language: "typescript",
-      sdk_version: "0.16.2",
+      sdk_version: "0.17.0",
       // Optional tenant_id flows through to the wire body via
       // executionStartPayload's omitempty-style assignment.
       ...(opts.tenant_id !== undefined ? { tenant_id: opts.tenant_id } : {}),
@@ -187,14 +187,17 @@ export function wrap<TArgs extends unknown[], TResult>(
     // button), the reader calls tracker.signalRemoteHalt(reason);
     // the next halt-safe boundary check in tool()/checkpoint()/the
     // Anthropic patch then throws MesediHalt(trigger='remote_signal').
-    // Fail-open: subscription failures log at debug and the agent
-    // continues with local-budget-only operation.
+    // Fail-open: a subscription that fails never throws into the
+    // agent, which goes on with its local budget. The reader warns
+    // once and keeps trying to connect while the run goes. Its detail
+    // lines are written only with the client's debug setting on.
     let haltReader: HaltStreamReader | undefined;
     if (tracker !== undefined) {
       haltReader = new HaltStreamReader({
         executionId,
         baseUrl: client.baseUrl,
         apiKey: client.apiKey,
+        debug: client.debug,
         onHalt: (reason: string) => tracker.signalRemoteHalt(reason),
       });
       haltReader.start();

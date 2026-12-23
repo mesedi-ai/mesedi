@@ -70,6 +70,7 @@ func (h *Handlers) ensureToolFirstSeen(
 	projectID, executionID, toolName string,
 ) (firstSeen map[string]string, isNew bool) {
 	firstSeen, err := h.Store.GetToolFirstSeen(ctx, projectID, toolName)
+	noteCheckError(ctx, err)
 	if err != nil {
 		h.Logger.Warn("read tool first-seen failed",
 			"project_id", projectID, "tool_name", toolName, "error", err.Error())
@@ -83,6 +84,7 @@ func (h *Handlers) ensureToolFirstSeen(
 	}
 
 	earliest, err := h.Store.EarliestToolContract(ctx, projectID, toolName)
+	noteCheckError(ctx, err)
 	if err != nil {
 		h.Logger.Warn("read earliest tool contract failed",
 			"project_id", projectID, "tool_name", toolName, "error", err.Error())
@@ -91,6 +93,7 @@ func (h *Handlers) ensureToolFirstSeen(
 
 	record := func(kind, hash, fromExecution string) bool {
 		inserted, err := h.Store.RecordToolFirstSeen(ctx, projectID, toolName, kind, hash, fromExecution)
+		noteCheckError(ctx, err)
 		if err != nil {
 			h.Logger.Warn("record tool first-seen failed",
 				"project_id", projectID, "tool_name", toolName, "kind", kind, "error", err.Error())
@@ -117,7 +120,9 @@ func (h *Handlers) ensureToolFirstSeen(
 
 	// Read back rather than trust what was written: when another run
 	// wrote a row first, its value is the baseline, not ours.
-	if again, err := h.Store.GetToolFirstSeen(ctx, projectID, toolName); err == nil {
+	again, err := h.Store.GetToolFirstSeen(ctx, projectID, toolName)
+	noteCheckError(ctx, err)
+	if err == nil {
 		firstSeen = again
 	}
 	return firstSeen, isNew
@@ -137,6 +142,7 @@ func (h *Handlers) detectFirstSeenContractDrift(
 		return "", false
 	}
 	current, err := h.Store.LatestToolContractInExecution(ctx, executionID, projectID, toolName)
+	noteCheckError(ctx, err)
 	if err != nil {
 		return "", false
 	}

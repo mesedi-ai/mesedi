@@ -60,6 +60,21 @@ func NewTopChain(logger *slog.Logger) Middleware {
 	)
 }
 
+// NewPublicChain returns the middleware around the routes reached
+// before there is a key (RegisterPublicRoutes): CORS, so the marketing
+// site and the dashboard can call them from the browser; the 1 MB body
+// limit with what such a body holds from the memory budget
+// (prekey_body_memory.go); and, on a Postgres server, the guard against
+// text Postgres cannot store. In one place so a test serves these
+// routes through the very chain the server uses.
+func NewPublicChain(logger *slog.Logger, s store.Store) Middleware {
+	return chain(
+		CORSMiddleware(),
+		RequestBodyLimit(PublicRequestBodyLimit, logger),
+		NULTextGuard(s),
+	)
+}
+
 // NewAuthChain returns the inner middleware that runs ONLY on protected
 // routes (POST /executions, POST /events, PATCH /executions/{id}). Today
 // this is bearer-token auth, schema-version enforcement, and per-project
@@ -395,7 +410,13 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // Forwarding by a type check on the next writer alone broke the halt
 // stream once a wrapper without Flush sat beneath this one.
 func (s *statusRecorder) Flush() {
-	_ = http.NewResponseController(s.ResponseWriter).Flush() // nothing to do when it cannot flush; the stream's own flush reports that
+	_ = s.FlushError() // nothing to do when it cannot flush; the stream's own flush reports that
+}
+
+// FlushError is Flush that reports why the flush did not reach the
+// connection; http.ResponseController prefers it.
+func (s *statusRecorder) FlushError() error {
+	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 
 // oversizedPayloadMiddleware peeks at the Content-Length header and

@@ -173,6 +173,16 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 		}
 		resp["report_chain"] = chain
 	}
+	// Whether the run's end-of-run checks finished, and when
+	// (run_checks.go); absent while the run is open.
+	if exec.Status.IsTerminal() {
+		if view, err := h.runChecksViewFor(r.Context(), executionID, authProjectID); err == nil {
+			resp["checks"] = view
+		} else {
+			h.Logger.Warn("get run checks state failed (returning execution without it)",
+				"execution_id", executionID, "error", err.Error())
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

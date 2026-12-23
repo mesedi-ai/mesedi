@@ -18,7 +18,11 @@ package api
 //
 //	GET    /me/tool-pins
 //	    → 200 { "pins": [ {tool_name, kind, pinned_hash,
-//	            created_at, updated_at}, ... ] }
+//	            created_at, updated_at, made_by_kind, made_by_id,
+//	            confirmed_at, confirmed_by}, ... ] }
+//	    made_by_kind is "person" or "api_key" (empty for a pin made
+//	    before the maker was recorded); confirmed_at is empty until
+//	    a signed-in person confirms the pin.
 //
 //	PUT    /me/tool-pins/{tool_name}/{kind}
 //	    Body: { "pinned_hash": "<64 hex chars>" }
@@ -27,6 +31,9 @@ package api
 //
 //	DELETE /me/tool-pins/{tool_name}/{kind}
 //	    → 204 on success, 404 when no pin existed
+//
+//	POST   /me/tool-pins/{tool_name}/{kind}/confirm
+//	    A signed-in person confirms a pin (tool_pin_lock.go).
 //
 // Set and delete both write an audit_event: a pin decides what the
 // drift detector treats as the approved contract, so changing one
@@ -66,6 +73,7 @@ func (h *Handlers) checkToolContractPins(
 				current, err := h.Store.ListToolDescriptions(
 					r.Context(), authProjectID, toolName, "", 1,
 				)
+				noteCheckError(r.Context(), err)
 				if err != nil || len(current) == 0 {
 					return ""
 				}
@@ -78,6 +86,7 @@ func (h *Handlers) checkToolContractPins(
 				current, err := h.Store.ListToolInputSchemaHashes(
 					r.Context(), authProjectID, toolName, "", 1,
 				)
+				noteCheckError(r.Context(), err)
 				if err != nil || len(current) == 0 {
 					return ""
 				}
@@ -213,16 +222,22 @@ func (h *Handlers) HandleSetToolContractPin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	pinnedHash := strings.ToLower(body.PinnedHash)
-	// A new pin only adds a check. Replacing a pin with a different hash
-	// approves a changed tool, so it weakens monitoring; a store error
-	// counts as replacing, so the check fails closed.
+	// A first pin adds a check of its own, and it also takes the place
+	// of the first-seen check and the history checks for that half of
+	// the contract. So a first pin whose hash differs from the first-seen
+	// one approves a changed tool. A key may still make one, as before;
+	// a project or the operator can require that a signed-in person
+	// confirm it before it silences those checks (tool_pin_lock.go).
+	// Replacing a pin with a different hash approves a changed tool
+	// too, so it weakens monitoring; a store error counts as replacing,
+	// so the check fails closed.
 	existing, perr := h.Store.GetToolContractPins(r.Context(), authProjectID, toolName)
 	if old, pinned := existing[kind]; (perr != nil || (pinned && old != pinnedHash)) &&
 		!h.requireMayWeaken(w, r, "Replacing a tool contract pin") {
 		return
 	}
-	if err := h.Store.UpsertToolContractPin(
-		r.Context(), authProjectID, toolName, kind, pinnedHash,
+	if err := h.Store.UpsertToolContractPinBy(
+		r.Context(), authProjectID, toolName, kind, pinnedHash, pinMakerOf(r.Context()),
 	); err != nil {
 		h.Logger.Error("upsert tool_contract_pin failed",
 			"project_id", authProjectID, "tool_name", toolName,

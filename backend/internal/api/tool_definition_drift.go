@@ -26,6 +26,7 @@ func (h *Handlers) detectToolDefinitionDrift(
 	thresholds detectors.ToolSchemaDriftThresholds,
 ) (signature string, detected bool) {
 	current, err := h.Store.ListToolInputSchemaHashes(ctx, projectID, toolName, "", 1)
+	noteCheckError(ctx, err)
 	if err != nil || len(current) == 0 {
 		// No declared schema on this call: pre-upgrade SDK, or a
 		// tool with nothing to declare. Nothing to compare, not a
@@ -36,6 +37,7 @@ func (h *Handlers) detectToolDefinitionDrift(
 	history, err := h.Store.ListToolInputSchemaHashes(
 		ctx, projectID, toolName, executionID, toolDefinitionHistoryLimit,
 	)
+	noteCheckError(ctx, err)
 	if err != nil {
 		return "", false
 	}

@@ -166,6 +166,7 @@ func LoadProjectDetectorThresholds(
 		"prompt_injection",
 	} {
 		rows, err := st.ListProjectDetectorThresholds(ctx, projectID, detector)
+		noteCheckError(ctx, err)
 		if err != nil {
 			logger.Warn("detector_thresholds load failed; using defaults",
 				"project_id", projectID,

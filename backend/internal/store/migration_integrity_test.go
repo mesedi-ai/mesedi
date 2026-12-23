@@ -130,7 +130,7 @@ func TestSQLiteFreshDatabaseAppliesEveryMigration(t *testing.T) {
 	}
 
 	want := migrationVersions(t, migrationsFS, "migrations")
-	got := appliedVersions(t, s.db)
+	got := appliedVersions(t, s.db.DB)
 	if strings.Join(intsToStrings(got), ",") != strings.Join(intsToStrings(want), ",") {
 		t.Fatalf("schema_migrations after a fresh open:\n  got  %v\n  want %v", got, want)
 	}
@@ -198,7 +198,7 @@ func TestPostgresFreshDatabaseAppliesEveryMigration(t *testing.T) {
 		t.Errorf("a fresh database must migrate without warnings; got:\n  %s", strings.Join(w, "\n  "))
 	}
 	want := migrationVersions(t, migrationsPostgresFS, "migrations-postgres")
-	got := appliedVersions(t, s.db)
+	got := appliedVersions(t, s.db.DB)
 	if strings.Join(intsToStrings(got), ",") != strings.Join(intsToStrings(want), ",") {
 		t.Fatalf("schema_migrations after a fresh open:\n  got  %v\n  want %v", got, want)
 	}

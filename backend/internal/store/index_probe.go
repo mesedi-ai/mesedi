@@ -38,6 +38,10 @@ func noTempTables(err error) bool {
 // released, so they never nest. A database user who may not create
 // temporary tables (Postgres allows it by default) gets no answer: the
 // events are saved as the released server saved them.
+//
+// The transaction is begun on the handle underneath, without the notice
+// a save gives (save_notice.go): nothing of it is kept, and an upload
+// that has only asked this question has saved nothing yet.
 func (s *PostgresStore) eventsTooLongToIndex(ctx context.Context, batch []events.Event) (map[string]bool, error) {
 	out := map[string]bool{} // max: one entry per event of the batch
 	long := make([]events.Event, 0, len(batch))
@@ -49,7 +53,7 @@ func (s *PostgresStore) eventsTooLongToIndex(ctx context.Context, batch []events
 	if len(long) == 0 {
 		return out, nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("index probe: %w", err)
 	}

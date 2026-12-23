@@ -14,8 +14,11 @@ import (
 // run_size_limit.go). Unset: the defaults (an 8 MB ceiling, 4 requests
 // waiting beyond a project's lanes, a 256 MB budget, half of it per
 // project while another asks, work still holding memory cut off after 5 seconds when
-// a run is checked alone, no run size limit); an unreadable value
-// keeps the default and says so.
+// a run is checked alone, no run size limit, no smaller limit for bodies
+// that are not event uploads); an unreadable value keeps the default and
+// says so. The one exception is the limit for bodies that are not event
+// uploads: with a value that cannot be read the server has not started
+// (settings_read_or_stop.go), so here such a value sets nothing.
 func applyUploadMemoryLimits(logger *slog.Logger) {
 	if raw := strings.TrimSpace(os.Getenv(api.BodyCeilingEnv())); raw != "" {
 		if mb, err := api.ParseOperatorMB(raw); err != nil {
@@ -69,6 +72,12 @@ func applyUploadMemoryLimits(logger *slog.Logger) {
 		} else {
 			api.SetMaxRunMB(mb)
 			logger.Info("run size limit set", "mb", mb)
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv(api.MaxRecordBodyEnv())); raw != "" {
+		if mb, err := api.ParseOperatorMB(raw); err == nil {
+			api.SetMaxRecordBodyMB(mb)
+			logger.Info("size limit for bodies that are not event uploads set", "mb", mb)
 		}
 	}
 }

@@ -25,6 +25,23 @@ export interface TransportResponse {
   retryAfterSeconds?: number;
 }
 
+/**
+ * No answer arrived within the wait. `sent` is true when the whole
+ * request had gone out by then, so the server may well have received
+ * it and still be working on it; false when the wait ran out before
+ * the request was fully sent. The name is left as "Error", so the text
+ * of a log line that prints this error is what it was before the class
+ * existed.
+ */
+export class NoAnswerError extends Error {
+  readonly sent: boolean;
+
+  constructor(timeoutMs: number, sent: boolean) {
+    super(`no response within ${timeoutMs} ms`);
+    this.sent = sent;
+  }
+}
+
 export interface TransportRequest {
   method: string;
   headers: Record<string, string>;
@@ -45,7 +62,7 @@ export function sendUnref(url: string, req: TransportRequest): Promise<Transport
     });
     r.on("socket", (socket) => socket.unref());
     r.setTimeout(req.timeoutMs, () => {
-      r.destroy(new Error(`no response within ${req.timeoutMs} ms`));
+      r.destroy(new NoAnswerError(req.timeoutMs, r.writableFinished));
     });
     r.on("error", reject);
     r.on("response", (res: IncomingMessage) => {

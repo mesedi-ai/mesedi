@@ -16,7 +16,10 @@ package api
 //     the operator sets MESEDI_UPLOAD_MEMORY_SHARE) while another
 //     project holds memory or was refused memory in the last 10
 //     seconds. A project alone may use all of it. Signed-out requests
-//     together may hold at most an eighth of it.
+//     together may hold at most an eighth of it. A signed-out charge
+//     that could never fit in that eighth is not kept waiting: it is
+//     refused with 413 and a message naming the limit, never 429
+//     (prekey_body_memory.go).
 //   - A charge larger than the whole budget, or larger than its
 //     project's share while others ask, is checked alone (owner
 //     decisions of 21 December, "Pause briefly, check alone" and "Cut
@@ -30,6 +33,15 @@ package api
 //     another asks for one. The memory it uses is its own measured cost,
 //     which can be more than the budget; an operator or a project can
 //     bound it with the run size limit (run_size_limit.go).
+//   - A request is cut off only before it saves anything, so the 429 a
+//     cut-off request gets is true when it says to send the request
+//     again: nothing of it was saved. The store tells the request's
+//     account before each save made for it (store.BeforeSaving). The
+//     first save marks the request as past the cut (passCut): from
+//     there on it is not cut off, it finishes what it began saving and
+//     is answered as usual, and the request checked alone waits for it
+//     as it does for a background job. A request cut off before its
+//     first save is refused that save and every later one.
 
 import (
 	"context"
@@ -40,6 +52,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"mesedi/backend/internal/store"
 )
 
 const (
@@ -178,6 +192,19 @@ type memAccount struct {
 	aloneBase int64  // guarded by uploadMemory.mu: what it held before its charge checked alone
 	cut       func() // ends a request's work, reading and writing; nil for a background job
 	wasCut    bool   // guarded by uploadMemory.mu
+	// endWork ends the request's work alone (its context), without
+	// touching its connection; nil for a background job.
+	endWork func()
+	// pastCut is set once a request has begun saving: before its first
+	// save, whichever route it is (beforeSaving), and by a run's end
+	// and an event upload themselves just before theirs. From there on
+	// it is not cut off. Guarded by uploadMemory.mu.
+	pastCut bool
+	// preKeyBody is the size of the body of a request made before
+	// there is a key, which is charged at preKeyCheckFactor
+	// (prekey_body_memory.go); 0 for every other request. Set before
+	// the handler runs and read only by the request itself.
+	preKeyBody int64
 }
 
 type ctxKeyMemAccountT struct{}
@@ -191,26 +218,21 @@ var ctxKeyMemAccount ctxKeyMemAccountT
 // gives it back.
 //
 // A request's account can be cut off while an alone turn waits for it
-// (cutStalled): its work is ended (its context is cancelled), its
-// connection's reads end at once and its writes a second later, and,
-// unless it had already succeeded, it is answered 429 with Retry-After
-// (cutAnswer), so the sender tries again; what it had not saved is not
-// saved. The same on every connection type.
+// (cutStalled), as long as the request has saved nothing: its work is
+// ended (its context is cancelled), its connection's reads end at once
+// and its writes a second later, and, unless it had already succeeded,
+// it is answered 429 with Retry-After (cutAnswer), so the sender tries
+// again; nothing of it was saved and nothing of it is saved afterwards
+// (beforeSaving). The same on every connection type.
 func memAccountFor(w http.ResponseWriter, r *http.Request) (acct *memAccount, outW http.ResponseWriter, out *http.Request, done func()) {
 	if a, ok := r.Context().Value(ctxKeyMemAccount).(*memAccount); ok {
 		return a, w, r, func() {}
 	}
-	projectID, _ := ProjectIDFromContext(r.Context())
-	a := newMemAccount(projectID)
-	if projectID == "" {
-		if _, operator := r.Context().Value(ctxKeyAdminAuthMethod).(string); operator {
-			a.project = partyOperator
-		} else {
-			a.project, a.signedOut = partySignedOut, true
-		}
-	}
+	a := newMemAccount("")
+	a.project, a.signedOut = requestParty(r)
 	ctx, cancel := context.WithCancelCause(r.Context())
 	rc := http.NewResponseController(w)
+	a.endWork = func() { cancel(errMemoryCutOff) }
 	a.cut = func() {
 		now := time.Now()
 		_ = rc.SetReadDeadline(now)
@@ -221,11 +243,49 @@ func memAccountFor(w http.ResponseWriter, r *http.Request) (acct *memAccount, ou
 		a.close()
 		cancel(nil)
 	}
-	return a, &cutAnswer{ResponseWriter: w, acct: a}, r.WithContext(context.WithValue(ctx, ctxKeyMemAccount, a)), done
+	// Every save the store makes for this request tells the account
+	// first, so the request is cut off only before it saves anything.
+	ctx = store.BeforeSaving(context.WithValue(ctx, ctxKeyMemAccount, a), a.beforeSaving)
+	return a, &cutAnswer{ResponseWriter: w, acct: a}, r.WithContext(ctx), done
+}
+
+// requestParty is the party a request's memory is counted against: its
+// project, the operator, or the signed-out requests together.
+func requestParty(r *http.Request) (party string, signedOut bool) {
+	if projectID, _ := ProjectIDFromContext(r.Context()); projectID != "" {
+		return projectID, false
+	}
+	if _, operator := r.Context().Value(ctxKeyAdminAuthMethod).(string); operator {
+		return partyOperator, false
+	}
+	return partySignedOut, true
 }
 
 // errMemoryCutOff is the cause a cut-off request's context ends with.
 var errMemoryCutOff = errors.New("cut off so that a request checked alone could start")
+
+// errCutBeforeSaving is what a save gets when its request was cut off
+// before the save began. It reads as the request's context having
+// ended, which it has, so a handler treats it as it treats any save
+// that its ended request stopped.
+var errCutBeforeSaving = fmt.Errorf("the request was cut off before this save began, so it was not made: %w", context.Canceled)
+
+// beforeSaving is what the store calls before each save made for the
+// account's request (store.BeforeSaving). The first call is the last
+// point where the request may be cut off (passCut); every later call
+// finds it already past that point. A request that was cut off before
+// is refused the save: it is answered 429, which tells its sender that
+// nothing of it was saved. Its context is ended here as well, in case
+// the save is reached before the cut has ended it.
+func (a *memAccount) beforeSaving() error {
+	if a.passCut() {
+		return nil
+	}
+	if a.endWork != nil {
+		a.endWork()
+	}
+	return errCutBeforeSaving
+}
 
 // cutAnswer answers a request that was cut off: an answer that is not a
 // success (the 499 or 5xx its handler gives when its work is ended)
@@ -264,12 +324,24 @@ func (c *cutAnswer) Write(b []byte) (int, error) {
 	return c.ResponseWriter.Write(b)
 }
 
-// Flush and Unwrap keep streaming answers and http.ResponseController
-// working through the wrapper.
-func (c *cutAnswer) Flush() {
-	if f, ok := c.ResponseWriter.(http.Flusher); ok && !c.replaced {
-		f.Flush()
+// Flush, FlushError and Unwrap keep streaming answers and
+// http.ResponseController working through the wrapper. The flush goes
+// through a ResponseController, which follows Unwrap down to the
+// connection: the writer wrapped here is often another wrapper (the
+// request log's), and asking only that one for http.Flusher sent
+// nothing, so a stream's first bytes waited in the server's buffer
+// until the handler wrote more than the buffer holds. A replaced
+// answer was written whole by writeUploadMemoryBusy; nothing of the
+// handler's is flushed after it.
+func (c *cutAnswer) Flush() { _ = c.FlushError() }
+
+// FlushError is Flush that reports why the flush did not reach the
+// connection; http.ResponseController prefers it.
+func (c *cutAnswer) FlushError() error {
+	if c.replaced {
+		return nil
 	}
+	return http.NewResponseController(c.ResponseWriter).Flush()
 }
 
 func (c *cutAnswer) Unwrap() http.ResponseWriter { return c.ResponseWriter }
@@ -430,10 +502,28 @@ func (m *memBudget) endAloneLocked(a *memAccount, now time.Time) {
 	m.notifyLocked()
 }
 
+// neverFitsLocked reports a signed-out charge that no wait can bring:
+// with what its request holds already it is more than the eighth
+// signed-out requests may hold together, and a signed-out request is
+// never checked alone.
+func (m *memBudget) neverFitsLocked(a *memAccount, n int64) bool {
+	return m.budget > 0 && a.signedOut && a.held+n > m.budget/signedOutShareDiv
+}
+
+// neverFits is neverFitsLocked for a caller that has to choose between
+// "busy, try again" and "too large": a charge takeWait refused is
+// answered 413 when this reports true, since trying again cannot help.
+func (a *memAccount) neverFits(n int64) bool {
+	uploadMemory.mu.Lock()
+	defer uploadMemory.mu.Unlock()
+	return uploadMemory.neverFitsLocked(a, n)
+}
+
 // takeWait holds n bytes, waiting for memory as long as wait allows. A
 // charge more than the whole budget, or more than its party's share
 // while others ask, is checked alone (takeAlone). It reports false when
-// the memory did not come in time or ctx ended.
+// the memory did not come in time or ctx ended, and at once, without
+// waiting, for a signed-out charge that could never fit (neverFits).
 func (a *memAccount) takeWait(ctx context.Context, n int64, wait time.Duration) bool {
 	if a.take(n) {
 		return true
@@ -441,9 +531,9 @@ func (a *memAccount) takeWait(ctx context.Context, n int64, wait time.Duration) 
 	m := uploadMemory
 	m.mu.Lock()
 	needsAlone := m.budget > 0 && !a.signedOut && (n > m.budget || n > m.capLocked(a, time.Now()))
-	tooBigForSignedOut := m.budget > 0 && a.signedOut && n > m.budget/signedOutShareDiv
+	never := m.neverFitsLocked(a, n)
 	m.mu.Unlock()
-	if tooBigForSignedOut {
+	if never {
 		return false
 	}
 	if needsAlone {
@@ -495,15 +585,16 @@ func (m *memBudget) aloneUnfairLocked(p string, now time.Time) bool {
 //
 //   - A request that already holds memory may wait for the turn: if
 //     another turn drains first, it is cut off like any other holder, so
-//     the two cannot hold each other up. A background job, which cannot
-//     be cut off, and every account when the operator keeps turns
-//     waiting for all work, is refused at once instead, since waiting it
-//     would hold memory the turn has to wait for.
+//     the two cannot hold each other up. A background job and a
+//     request that has begun saving, which cannot be cut off, and every
+//     account when the operator keeps turns waiting for all work, are
+//     refused at once instead, since waiting they would hold memory the
+//     turn has to wait for.
 //   - Work still holding memory memoryWait after the drain began is cut
 //     off (its work is ended, its connection's reads end, and unless it
 //     had succeeded its answer is 429), unless the
-//     operator set MESEDI_UPLOAD_MEMORY_WAIT_FOR_ALL. Background jobs are
-//     never cut; they finish.
+//     operator set MESEDI_UPLOAD_MEMORY_WAIT_FOR_ALL. Background jobs
+//     and requests that have begun saving are never cut; they finish.
 func (a *memAccount) takeAlone(ctx context.Context, n int64, wait time.Duration) bool {
 	m := uploadMemory
 	deadline := time.NewTimer(wait)
@@ -518,7 +609,7 @@ func (a *memAccount) takeAlone(ctx context.Context, n int64, wait time.Duration)
 			break
 		}
 		m.aloneAsked[a.project] = now
-		if a.held > 0 && (a.cut == nil || m.waitForAll) {
+		if a.held > 0 && (a.cut == nil || a.pastCut || m.waitForAll) {
 			m.mu.Unlock()
 			return false
 		}
@@ -569,7 +660,8 @@ func (a *memAccount) takeAlone(ctx context.Context, n int64, wait time.Duration)
 }
 
 // cutStalled cuts off every request other than the turn's own that
-// still holds memory, unless the operator keeps the turn waiting for all.
+// still holds memory and has not begun saving, unless the operator
+// keeps the turn waiting for all.
 func (m *memBudget) cutStalled(turn *memAccount) {
 	m.mu.Lock()
 	if m.waitForAll {
@@ -578,7 +670,7 @@ func (m *memBudget) cutStalled(turn *memAccount) {
 	}
 	var cuts []func()
 	for h := range m.holders {
-		if h != turn && h.cut != nil && !h.wasCut {
+		if h != turn && h.cut != nil && !h.wasCut && !h.pastCut {
 			h.wasCut = true
 			cuts = append(cuts, h.cut)
 		}
@@ -586,6 +678,67 @@ func (m *memBudget) cutStalled(turn *memAccount) {
 	m.mu.Unlock()
 	for _, cut := range cuts {
 		cut()
+	}
+}
+
+// passCut marks the account's request as past the point where a
+// request checked alone may cut it off, and reports false when it was
+// cut off already. It is called before a request saves anything: by
+// the store's notice for every route (beforeSaving), and by a run's
+// end and an event upload themselves, which answer 429 at once when
+// they were cut off. A request that was cut off answers 429 with
+// nothing of it saved, and one that was not is never cut off
+// afterwards, so what it started saving is finished. A nil account (a
+// handler called directly) was never cut.
+func (a *memAccount) passCut() bool {
+	if a == nil {
+		return true
+	}
+	uploadMemory.mu.Lock()
+	defer uploadMemory.mu.Unlock()
+	if a.wasCut {
+		return false
+	}
+	a.pastCut = true
+	return true
+}
+
+// moveTo moves n bytes of what the account holds to dst, an account of
+// the same party, without giving them back in between: a run's end
+// hands the memory for its checks to the checks, which outlive the
+// request. When the bytes were checked alone, the alone turn moves with
+// them and ends when dst gives them back. Either account may be nil;
+// then nothing moves.
+func (a *memAccount) moveTo(dst *memAccount, n int64) {
+	if a == nil || dst == nil {
+		return
+	}
+	m := uploadMemory
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n > a.held {
+		n = a.held
+	}
+	if n <= 0 {
+		return
+	}
+	a.held -= n
+	m.byProject[a.project] -= n
+	if m.byProject[a.project] <= 0 {
+		delete(m.byProject, a.project)
+	}
+	if a.held == 0 {
+		delete(m.holders, a)
+	}
+	dst.held += n
+	m.byProject[dst.project] += n
+	m.holders[dst] = true
+	if a.isAlone && a.held <= a.aloneBase {
+		a.isAlone = false
+		dst.isAlone, dst.aloneBase = true, dst.held-n
+		if m.turn == a {
+			m.turn = dst
+		}
 	}
 }
 
@@ -599,7 +752,9 @@ func (a *memAccount) endTurn() {
 
 // holdRequestMemory charges n bytes to the request's account for the
 // rest of the request, waiting as takeWait does. On false it has
-// answered 429.
+// answered: 429 when the memory is in use, and 413 when the request is
+// signed out and the charge could never fit (neverFits), so that no
+// sender is told to try again a request that cannot succeed.
 func holdRequestMemory(w http.ResponseWriter, r *http.Request, n int64) bool {
 	a, ok := r.Context().Value(ctxKeyMemAccount).(*memAccount)
 	if !ok {
@@ -609,6 +764,10 @@ func holdRequestMemory(w http.ResponseWriter, r *http.Request, n int64) bool {
 	}
 	if a.takeWait(r.Context(), n, memoryWait) {
 		return true
+	}
+	if a.neverFits(n) {
+		writeSignedOutNeverFits(w)
+		return false
 	}
 	writeUploadMemoryBusy(w)
 	return false

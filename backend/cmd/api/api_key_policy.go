@@ -33,6 +33,26 @@ func applyAPIKeysMayWeakenDefault(logger *slog.Logger) {
 	logger.Info("API key weakening default set", "env", api.APIKeysMayWeakenEnv(), "allowed", allowed)
 }
 
+// applyKeyPinsNeedConfirmation reads MESEDI_KEY_PINS_NEED_CONFIRMATION.
+// Set to 1, on every project a tool pin made with an API key silences
+// the first-seen check and the history checks only once a signed-in
+// person has confirmed it (internal/api/tool_pin_lock.go). Unset or 0:
+// each project decides, and by default a pin silences them at once, as
+// before. With any other value the server has not started
+// (settings_read_or_stop.go), so here such a value sets nothing.
+func applyKeyPinsNeedConfirmation(logger *slog.Logger) {
+	raw := strings.TrimSpace(os.Getenv(api.KeyPinsNeedConfirmationEnv()))
+	if raw == "" {
+		return
+	}
+	required, err := api.ParseKeyPinsNeedConfirmation(raw)
+	if err != nil {
+		return
+	}
+	api.SetServerKeyPinsNeedConfirmation(required)
+	logger.Info("tool pin confirmation setting set", "env", api.KeyPinsNeedConfirmationEnv(), "required", required)
+}
+
 // applyRefuseUncomparedEnds reads MESEDI_REFUSE_UNCOMPARED_RESENT_ENDS.
 // Set to 1, a start sent again for a run saved before fingerprints whose
 // end differs from the saved run is refused with 409 and paged, as

@@ -10,7 +10,8 @@ package api
 //
 // The contract is server-side delete + Set-Cookie-with-Max-Age=0
 // so the browser drops the cookie too. Returns 204 No Content on
-// success and on idempotent retry.
+// success and on idempotent retry. A request the browser marks as
+// coming from a page that is not the dashboard is refused with 403.
 
 import (
 	"context"
@@ -19,6 +20,13 @@ import (
 
 // HandleAuthLogout is the POST /auth/logout handler.
 func (h *Handlers) HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	// A page that is not the dashboard must not be able to sign the
+	// person out: the same rule as every other request that acts with
+	// the session cookie (cookie_origin.go). Nothing is ended and no
+	// cookie is cleared.
+	if refuseFromAnotherPage(w, r) {
+		return
+	}
 	// Read every session cookie; none is a no-op success. A browser
 	// can hold two during the move to the API-only cookie: the one the
 	// API set for its own address and an older one set for all of

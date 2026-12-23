@@ -39,6 +39,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 	//     scan).
 	if isTerminalStatus(patchStatus) {
 		toolNames, err := h.Store.ListToolNamesInExecution(r.Context(), executionID, authProjectID)
+		noteCheckError(r.Context(), err)
 		if err != nil {
 			h.Logger.Warn("list tool names for schema-drift failed",
 				"execution_id", executionID,
@@ -59,6 +60,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 			// brand-new tool its notice, before the loop below can stop
 			// at the first finding.
 			firstSeen := h.recordToolsFirstSeen(r, executionID, authProjectID, toolNames)
+			var keyPinLock keyPinLockAtRunEnd
 			for _, toolName := range toolNames {
 				// Approval-time pins, checked FIRST. A pin is the
 				// operator's statement of the approved contract, so a
@@ -69,6 +71,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// history-based check for that kind below, so one
 				// contract change never fires two groups.
 				pins, pinErr := h.Store.GetToolContractPins(r.Context(), authProjectID, toolName)
+				noteCheckError(r.Context(), pinErr)
 				if pinErr != nil {
 					h.Logger.Warn("get tool contract pins failed (continuing without pins)",
 						"execution_id", executionID,
@@ -82,6 +85,10 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				); pinFired {
 					break
 				}
+				// The pins that stand in for the checks below: all of
+				// them, unless the project requires a pin made with a
+				// key to be confirmed first (tool_pin_lock.go).
+				silencing := h.silencingPins(r.Context(), authProjectID, toolName, pins, firstSeen[toolName], &keyPinLock)
 
 				// First-seen contract, checked right after pins: the
 				// first description and declared schema Mesedi recorded
@@ -90,7 +97,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// it. A pinned half is skipped inside. See
 				// tool_first_seen.go.
 				if sig, fired := h.detectFirstSeenContractDrift(
-					r.Context(), executionID, authProjectID, toolName, firstSeen[toolName], pins,
+					r.Context(), executionID, authProjectID, toolName, firstSeen[toolName], silencing,
 				); fired {
 					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, sig)
 					if gErr != nil {
@@ -117,7 +124,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// chose, and firing history drift on top would alert
 				// twice for one change.
 				if descFired := func() bool {
-					if _, pinned := pins[detectors.PinKindDescription]; pinned {
+					if _, pinned := silencing[detectors.PinKindDescription]; pinned {
 						return false
 					}
 					descSig, fired := h.detectToolDescriptionDrift(
@@ -149,7 +156,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// execution rule via the break, and the same
 				// pin-supersedes rule as description drift.
 				if defFired := func() bool {
-					if _, pinned := pins[detectors.PinKindDefinition]; pinned {
+					if _, pinned := silencing[detectors.PinKindDefinition]; pinned {
 						return false
 					}
 					defSig, fired := h.detectToolDefinitionDrift(
@@ -184,6 +191,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 				// execution. The detector compares it against the
 				// project's historical roll-up.
 				currentReturns, err := h.Store.ListSuccessfulToolReturns(r.Context(), authProjectID, toolName, "", 1)
+				noteCheckError(r.Context(), err)
 				if err != nil || len(currentReturns) == 0 {
 					// "" excludes nothing, gets the most recent
 					// project-wide which includes the current
@@ -201,6 +209,7 @@ func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, auth
 					continue
 				}
 				history, err := h.Store.ListSuccessfulToolReturns(r.Context(), authProjectID, toolName, executionID, 100)
+				noteCheckError(r.Context(), err)
 				if err != nil {
 					h.Logger.Warn("list tool-return history failed",
 						"execution_id", executionID,

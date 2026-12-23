@@ -99,6 +99,24 @@ class Status:
     VALIDATION_FAILED: ClassVar[str] = "validation_failed"
 
 
+# The statuses that end a run. "started" and the paused state
+# "awaiting_human" do not. Matches ExecutionStatus.IsTerminal in
+# ``backend/attest/events/types.go``.
+_RUN_END_STATUSES = frozenset({
+    Status.COMPLETED,
+    Status.CRASHED,
+    Status.HALTED,
+    Status.TIMEOUT,
+    Status.VALIDATION_FAILED,
+})
+
+
+def is_run_end(status: str) -> bool:
+    """True when ``status`` ends a run (completed, crashed, halted,
+    timeout, validation_failed)."""
+    return status in _RUN_END_STATUSES
+
+
 @dataclass
 class Execution:
     """An agent run as the Mesedi backend records it.
@@ -118,7 +136,7 @@ class Execution:
     total_tokens_out: Optional[int] = None
     estimated_cost_usd: Optional[float] = None
     sdk_language: str = "python"
-    sdk_version: str = "0.14.2"
+    sdk_version: str = "0.15.0"
     crash_signature: Optional[str] = None
     #  optional per-execution tenant identifier from the
     # host SaaS application. When set, it surfaces in the

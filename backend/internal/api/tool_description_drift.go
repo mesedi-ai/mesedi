@@ -41,6 +41,7 @@ func (h *Handlers) detectToolDescriptionDrift(
 	// project-wide, which includes the execution being evaluated.
 	// Mirrors how currentShape is obtained in the caller.
 	current, err := h.Store.ListToolDescriptions(ctx, projectID, toolName, "", 1)
+	noteCheckError(ctx, err)
 	if err != nil || len(current) == 0 {
 		// No description on this call. Either the customer is on an
 		// SDK predating tool_description, or the tool genuinely has
@@ -61,6 +62,7 @@ func (h *Handlers) detectToolDescriptionDrift(
 	history, err := h.Store.ListToolDescriptions(
 		ctx, projectID, toolName, executionID, toolDescriptionHistoryLimit,
 	)
+	noteCheckError(ctx, err)
 	if err != nil {
 		return "", false
 	}

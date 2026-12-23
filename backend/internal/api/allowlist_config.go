@@ -402,6 +402,7 @@ func (h *Handlers) checkAllowlistAndMaybeSkip(
 	matched, err := h.Store.CheckAllowlistMatch(
 		r.Context(), projectID, detector, signature,
 	)
+	noteCheckError(r.Context(), err)
 	if err != nil {
 		h.Logger.Warn("allowlist check failed (continuing as not-allowlisted)",
 			"project_id", projectID,
@@ -416,6 +417,7 @@ func (h *Handlers) checkAllowlistAndMaybeSkip(
 	if incErr := h.Store.IncrementAllowlistMatchCount(
 		r.Context(), projectID, detector, signature, 1,
 	); incErr != nil {
+		noteCheckError(r.Context(), incErr)
 		h.Logger.Warn("allowlist match_count increment failed (continuing)",
 			"project_id", projectID,
 			"detector", detector,

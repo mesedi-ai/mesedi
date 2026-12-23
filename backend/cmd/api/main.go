@@ -191,6 +191,11 @@ func main() {
 		"db_url", redactDSN(effectiveDSN),
 		"backend_selected", backend,
 	)
+	// A setting whose value cannot be read stops the server here,
+	// before the database is opened (settings_read_or_stop.go).
+	if settingsStopTheStart(logger) {
+		os.Exit(1)
+	}
 
 	// FIPS 140-3 posture, reported by the binary rather than claimed in a
 	// document. The Dockerfile builds with GOFIPS140=certified, which links
@@ -324,6 +329,7 @@ func main() {
 	applyUploadMemoryLimits(logger)
 	// Whether API keys may weaken monitoring by default (api_key_policy.go).
 	applyAPIKeysMayWeakenDefault(logger)
+	applyKeyPinsNeedConfirmation(logger)
 	applyRefuseUncomparedEnds(logger)
 	// How often an upload holding a changed event may page, per project
 	// (changed_event_pages.go). Unset: once an hour; 0: every time.
@@ -369,11 +375,9 @@ func main() {
 			)
 		}
 	} else {
-		mailer = mail.NoopMailer{Logger: logger}
-		logger.Info("transactional email disabled: each email, with its confirm or sign-in link, is written to this log instead",
-			"reason", "RESEND_API_KEY not set", "links_point_at", cfg.DashboardURL)
+		mailer = noMailServiceMailer(logger, cfg.DashboardURL)
 	}
-	applyDashboardURL(logger, cfg.DashboardURL, cfg.ResendAPIKey == "")
+	applyDashboardURL(logger, cfg.DashboardURL, cfg.ResendAPIKey == "" && logsUnsentMail())
 
 	handlers := api.New(logger, st, cfg.DashboardURL, stripeCfg, mailer)
 
@@ -467,20 +471,8 @@ func main() {
 		"enabled", anthropicAdminClient.Configured())
 
 	handlers.RegisterRoutes(privateMux)
-	// Request-log middleware wraps the auth chain so it can
-	// read the project + key IDs the chain stamps into the context
-	// AND capture the response status code on the way out. Hobby +
-	// Enterprise tiers are skipped inside the middleware; only Team
-	// requests land a row in the request_log table, except on a
-	// server that takes no payments, where every project's do.
-	requestLogger := &api.RequestLogger{
-		Store:        st,
-		Logger:       logger,
-		NoPlanLimits: !stripeCfg.Configured(),
-	}
-	privateHandler := requestLogger.Middleware(
-		api.NewAuthChain(logger, st, handlers.Abuse)(privateMux),
-	)
+	// The request log around the auth chain (handler_chain.go).
+	privateHandler := privateHandlerFor(st, logger, handlers, !stripeCfg.Configured(), privateMux)
 
 	// Every long-running worker this process owns lives in
 	// background_workers.go. context.Background() so they run for the
@@ -497,7 +489,7 @@ func main() {
 	// in-process IP rate limiter bounds abuse.
 	signupMux := http.NewServeMux()
 	handlers.RegisterPublicRoutes(signupMux)
-	signupHandler := api.CORSMiddleware()(api.RequestBodyLimit(api.PublicRequestBodyLimit, logger)(api.NULTextGuard(st)(signupMux)))
+	signupHandler := api.NewPublicChain(logger, st)(signupMux)
 
 	// Founder-side admin dashboard. Two auth paths accepted by
 	// AdminAuth (see internal/api/admin.go):
@@ -720,6 +712,7 @@ func main() {
 	mux.Handle("GET /me/tool-pins", privateHandler)
 	mux.Handle("PUT /me/tool-pins/{tool_name}/{kind}", privateHandler)
 	mux.Handle("DELETE /me/tool-pins/{tool_name}/{kind}", privateHandler)
+	mux.Handle("POST /me/tool-pins/{tool_name}/{kind}/confirm", privateHandler)
 	// per-project detector thresholds for the 6
 	// audit-called-out detectors (semantic_loop, token_waste,
 	// tool_schema_drift, grounding_failure, drift, context_overflow).
@@ -856,12 +849,8 @@ func main() {
 	mux.Handle("POST /admin/projects/{id}/audit-events/purge", adminHandler)
 	mux.Handle("OPTIONS /admin/projects/{id}/audit-events/purge", adminHandler)
 
-	// Top-level middleware chain. SecurityHeaders is outermost so its
-	// four hardening headers (HSTS, X-Content-Type-Options,
-	// X-Frame-Options, Referrer-Policy) stamp every response ,
-	// including unauthenticated 401s and 404s that pre-date the auth
-	// chain. NewTopChain handles panic recovery and request logging.
-	root := api.SecurityHeaders(api.NewTopChain(logger)(mux))
+	// Top-level middleware chain (handler_chain.go).
+	root := rootHandlerFor(logger, mux)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),

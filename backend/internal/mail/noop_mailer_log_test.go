@@ -110,3 +110,8 @@ func TestAServerWithoutMailLogsEveryEmailAtInfo(t *testing.T) {
 		t.Error("a mailer with no mail service says it delivers email")
 	}
 }
+
+// jsonLine reads one JSON log line into rec.
+func jsonLine(line string, rec *map[string]any) error { // any: a JSON log record
+	return json.Unmarshal([]byte(line), rec)
+}

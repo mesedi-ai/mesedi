@@ -283,13 +283,18 @@ const uploadCheckFactor = 12
 const bodyCheckFactor = 96
 
 // bodyCheckCharge is what a body of n unpacked bytes holds while the
-// handler checks it.
+// handler checks it. A body sent before there is a key is charged at
+// its own measured cost, with the texts its handler checks for secrets
+// charged for separately (prekey_body_memory.go).
 func bodyCheckCharge(r *http.Request, n int64) int64 {
 	if n <= 0 {
 		return 0
 	}
 	if isEventUpload(r) {
 		return n * uploadCheckFactor
+	}
+	if a := requestMemAccount(r.Context()); a != nil && a.preKeyBody > 0 {
+		return n * preKeyCheckFactor
 	}
 	return n * bodyCheckFactor
 }

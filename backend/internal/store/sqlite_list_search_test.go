@@ -73,7 +73,7 @@ func openMinimalListStore(t *testing.T) *SQLiteStore {
 	`); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 func insertGroup(t *testing.T, st *SQLiteStore, gid, class, sig string) {

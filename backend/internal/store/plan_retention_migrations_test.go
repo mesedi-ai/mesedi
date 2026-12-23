@@ -18,14 +18,14 @@ func openWith(t *testing.T, d upgradeDialect, dsn string, opts OpenOptions) *sql
 			t.Fatalf("open: %v", err)
 		}
 		t.Cleanup(func() { _ = st.Close() })
-		return st.db
+		return st.db.DB
 	}
 	st, err := OpenSQLiteWith(dsn, logger, opts)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	return st.db
+	return st.db.DB
 }
 
 // A database made before the free-plan retention cuts, upgraded by a

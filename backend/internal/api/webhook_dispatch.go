@@ -441,6 +441,11 @@ func (h *Handlers) resolveDashboardBase(r *http.Request) string {
 	if h.DashboardURL != "" {
 		return h.DashboardURL
 	}
+	// A run's checks run on their own context, after the request, and
+	// carry the address that request implied (run_checks.go).
+	if base := runChecksBase(r.Context()); base != "" {
+		return base
+	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
@@ -467,6 +472,9 @@ func (h *Handlers) maybeFireWebhook(
 	groupErr error,
 ) {
 	if groupErr != nil {
+		// The finding was not saved. In a run's end-of-run checks that
+		// leaves the run not checked, for the background pass to redo.
+		noteCheckError(r.Context(), groupErr)
 		return
 	}
 	dashboardBase := h.resolveDashboardBase(r)

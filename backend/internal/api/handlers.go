@@ -54,6 +54,12 @@ type Handlers struct {
 	// dispatchWG tracks spawn-and-forget webhook dispatch goroutines
 	// so shutdown and tests can drain them; see DrainDispatches.
 	dispatchWG sync.WaitGroup
+	// runChecks holds the end-of-run checks running in this process
+	// (run_checks.go). Its zero value is ready.
+	runChecks runChecksRegistry
+	// HaltStreamKeepalive replaces the 15 seconds between a halt
+	// stream's keepalive comments when set; tests shorten it.
+	HaltStreamKeepalive time.Duration
 	// DashboardURL is the public origin of the React dashboard
 	// (e.g. https://app.mesedi.ai). Used to build deep-links in
 	// webhook payloads and Discord embeds. When empty, the dispatcher
@@ -343,6 +349,12 @@ func (h *Handlers) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /me/tool-pins", h.HandleListToolContractPins)
 	mux.HandleFunc("PUT /me/tool-pins/{tool_name}/{kind}", h.HandleSetToolContractPin)
 	mux.HandleFunc("DELETE /me/tool-pins/{tool_name}/{kind}", h.HandleDeleteToolContractPin)
+	// A signed-in person confirms a pin (tool_pin_lock.go). The handler
+	// checks the write role with requireRole and that a person is signed
+	// in; the route has the global rate limit every private route has.
+	// Idempotency: confirming again changes nothing and answers the
+	// same. Each confirmation is written with recordAuditEvent.
+	mux.HandleFunc("POST /me/tool-pins/{tool_name}/{kind}/confirm", h.HandleConfirmToolContractPin)
 	mux.HandleFunc("GET /me/detector-thresholds/{detector}", h.HandleListDetectorThresholds)
 	mux.HandleFunc("GET /me/detector-thresholds/{detector}/{threshold_key}", h.HandleGetDetectorThreshold)
 	mux.HandleFunc("PUT /me/detector-thresholds/{detector}/{threshold_key}", h.HandleSetDetectorThreshold)

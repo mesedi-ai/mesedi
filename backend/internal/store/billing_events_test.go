@@ -88,7 +88,7 @@ func openMinimalBillingEventStore(t *testing.T) *SQLiteStore {
 			t.Fatalf("seed project %s: %v", pid, err)
 		}
 	}
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 func sampleBillingEvent(eventID, projectID, kind string) *BillingEvent {

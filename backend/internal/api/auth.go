@@ -238,6 +238,12 @@ func authMiddleware(s store.Store, detector *AbuseDetector) func(http.Handler) h
 
 			// Path 2: session cookie (dashboard, ).
 			if cookie, err := r.Cookie(SessionCookieName); err == nil && cookie.Value != "" {
+				// The cookie rides on requests from other pages of the
+				// same site; one that would change something is refused
+				// before the session is looked up (cookie_origin.go).
+				if refuseFromAnotherPage(w, r) {
+					return
+				}
 				authViaSessionCookie(w, r, s, next, cookie.Value)
 				return
 			}

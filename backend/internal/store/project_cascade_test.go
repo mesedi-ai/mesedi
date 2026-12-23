@@ -182,14 +182,14 @@ func cascadeTargets(t *testing.T) []cascadeTarget {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = sq.Close() })
-	targets := []cascadeTarget{{name: "sqlite", db: sq.db, st: sq, stmts: sqliteProjectCascadeStatements}}
+	targets := []cascadeTarget{{name: "sqlite", db: sq.db.DB, st: sq, stmts: sqliteProjectCascadeStatements}}
 	if dsn := os.Getenv("MESEDI_TEST_POSTGRES_DSN"); dsn != "" {
 		pg, err := OpenPostgres(dsn, logger)
 		if err != nil {
 			t.Fatalf("open postgres: %v", err)
 		}
 		t.Cleanup(func() { _ = pg.Close() })
-		targets = append(targets, cascadeTarget{name: "postgres", db: pg.db, st: pg, stmts: postgresProjectCascadeStatements, postgre: true})
+		targets = append(targets, cascadeTarget{name: "postgres", db: pg.db.DB, st: pg, stmts: postgresProjectCascadeStatements, postgre: true})
 	}
 	return targets
 }

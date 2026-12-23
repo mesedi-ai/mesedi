@@ -65,7 +65,7 @@ func openToolDescriptionStore(t *testing.T) *SQLiteStore {
 		t.Fatalf("schema: %v", err)
 	}
 	createToolEventsView(t, db)
-	return &SQLiteStore{db: db}
+	return &SQLiteStore{db: savingDB{db}}
 }
 
 // createToolEventsView adds the tool_events view the tool queries read,

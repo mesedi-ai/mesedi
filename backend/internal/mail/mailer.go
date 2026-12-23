@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -68,17 +69,58 @@ type Mailer interface {
 // link (the welcome email with its confirm link, the sign-in link and
 // the team invite) are logged whole, link included; the rest are
 // logged by kind and their main facts.
+//
+// Anyone who can read that log can use a link in it: a sign-in link
+// signs them in as the person it was meant for. An operator whose log
+// is read by others, or shipped to an outside service, sets
+// MESEDI_LOG_UNSENT_MAIL=0 (KeepOutOfLog). The log then says only that
+// an email of a given kind was not sent: no link, no code, no text and
+// no address.
 type NoopMailer struct {
 	Logger *slog.Logger
+	// KeepOutOfLog leaves every unsent email's contents out of the log.
+	// False, the default, logs each email as described above.
+	KeepOutOfLog bool
 }
 
 // unsentMessage labels every email a NoopMailer logs.
 const unsentMessage = "mail not sent: this server has no mail service (RESEND_API_KEY is not set); the email it would have sent follows"
 
+// unsentMessageKindOnly labels an unsent email whose contents are kept
+// out of the log.
+const unsentMessageKindOnly = "mail not sent: this server has no mail service (RESEND_API_KEY is not set), and " +
+	logUnsentMailEnv + "=0 keeps the email itself out of this log"
+
+// logUnsentMailEnv is the operator setting that decides whether unsent
+// emails are written to the log. On unless set to 0.
+const logUnsentMailEnv = "MESEDI_LOG_UNSENT_MAIL"
+
+// LogUnsentMailEnv names that setting for main.go and the docs.
+func LogUnsentMailEnv() string { return logUnsentMailEnv }
+
+// ParseLogUnsentMail reads the operator's value: empty, 1 or true
+// writes unsent emails to the log, as before the setting existed; 0 or
+// false keeps them out. Anything else is an error, so a typing mistake
+// is reported instead of guessed at.
+func ParseLogUnsentMail(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "1", "true":
+		return true, nil
+	case "0", "false":
+		return false, nil
+	}
+	return true, fmt.Errorf("%s must be 1 or 0, got %q", logUnsentMailEnv, raw)
+}
+
 // logUnsent writes one unsent email to the log. attrs are the facts
-// that email carries, after its kind and recipient.
+// that email carries, after its kind and recipient. With KeepOutOfLog
+// only the kind is written.
 func (m NoopMailer) logUnsent(kind, to string, attrs ...any) { // any: slog's key and value pairs
 	if m.Logger == nil {
+		return
+	}
+	if m.KeepOutOfLog {
+		m.Logger.Info(unsentMessageKindOnly, "kind", kind)
 		return
 	}
 	m.Logger.Info(unsentMessage, append([]any{"kind", kind, "to", logAddress(to)}, attrs...)...) // any: slog's key and value pairs

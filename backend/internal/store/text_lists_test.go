@@ -42,8 +42,8 @@ func TestTextListSizesMatchTheirReadsOnBothDatabases(t *testing.T) {
 		db   *sql.DB
 		ph   func(n int) string
 	}{
-		{"sqlite", sq, sq.db, func(int) string { return "?" }},
-		{"postgres", pg, pg.db, func(n int) string { return fmt.Sprintf("$%d", n) }},
+		{"sqlite", sq, sq.db.DB, func(int) string { return "?" }},
+		{"postgres", pg, pg.db.DB, func(n int) string { return fmt.Sprintf("$%d", n) }},
 	} {
 		t.Run(tg.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -68,7 +68,8 @@ func TestTextListSizesMatchTheirReadsOnBothDatabases(t *testing.T) {
 						EnabledClasses: []string{"crashes", long(i + 1)}, Enabled: i != 2, CreatedAt: now.Add(time.Duration(i) * time.Second)}); err != nil {
 						t.Fatal(err)
 					}
-					if err := tg.st.UpsertToolContractPin(ctx, p, "tool-"+long(25*i), "description", fmt.Sprintf("%064d", i)); err != nil {
+					if err := tg.st.UpsertToolContractPinBy(ctx, p, "tool-"+long(25*i), "description", fmt.Sprintf("%064d", i),
+						PinMaker{Kind: PinMadeByAPIKey, ID: "key-" + long(i)}); err != nil {
 						t.Fatal(err)
 					}
 					if err := tg.st.CreateAuditEvent(ctx, &AuditEvent{EventID: "ev-" + tag, ProjectID: p, ActorKeyID: "k",
@@ -133,7 +134,8 @@ func TestTextListSizesMatchTheirReadsOnBothDatabases(t *testing.T) {
 			}
 			want = 0
 			for _, p := range pins {
-				want += int64(len(p.ProjectID) + len(p.ToolName) + len(p.Kind) + len(p.PinnedHash))
+				want += int64(len(p.ProjectID) + len(p.ToolName) + len(p.Kind) + len(p.PinnedHash) +
+					len(p.MadeByKind) + len(p.MadeByID) + len(p.ConfirmedBy))
 			}
 			if size, err := tg.st.ToolContractPinsSize(ctx, proj); err != nil || size.Rows != int64(len(pins)) || size.TextBytes != want || len(pins) != 4 {
 				t.Errorf("tool pins: size %+v, %v; want %d rows, %d bytes", size, err, len(pins), want)

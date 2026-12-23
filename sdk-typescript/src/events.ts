@@ -93,6 +93,24 @@ export const Status = {
 } as const;
 export type Status = (typeof Status)[keyof typeof Status];
 
+const RUN_END_STATUSES: readonly string[] = [
+  Status.COMPLETED,
+  Status.CRASHED,
+  Status.HALTED,
+  Status.TIMEOUT,
+  Status.VALIDATION_FAILED,
+];
+
+/**
+ * True when `status` ends a run (completed, crashed, halted, timeout,
+ * validation_failed). "started" and the paused state "awaiting_human"
+ * do not. Matches ExecutionStatus.IsTerminal in
+ * `backend/attest/events/types.go`.
+ */
+export function isRunEnd(status: string): boolean {
+  return RUN_END_STATUSES.includes(status);
+}
+
 /**
  * An agent run as the Mesedi backend records it. Mirrors the Python
  * SDK's `Execution` dataclass and the Go backend's struct.

@@ -225,7 +225,14 @@ func (h *Handlers) requireMayRevoke(w http.ResponseWriter, r *http.Request, proj
 //	GET /me/api-key-policy
 //	→ 200 {"may_weaken_monitoring": bool, "project_set": bool,
 //	       "server_default": bool, "signed_in": bool,
-//	       "revoking_sending_keys_needs_sign_in": bool}
+//	       "revoking_sending_keys_needs_sign_in": bool,
+//	       "key_pins_need_confirmation": bool,
+//	       "key_pins_need_confirmation_server": bool}
+//
+// key_pins_need_confirmation is whether a tool pin made with a key must
+// be confirmed by a signed-in person before it silences other checks
+// (tool_pin_lock.go); the _server field is the operator's requirement,
+// which a project cannot switch off.
 func (h *Handlers) HandleGetAPIKeyPolicy(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := ProjectIDFromContext(r.Context())
 	if !ok {
@@ -244,25 +251,39 @@ func (h *Handlers) HandleGetAPIKeyPolicy(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "could not read the API key policy")
 		return
 	}
+	pinsHeld, err := h.keyPinsNeedConfirmation(r.Context(), projectID)
+	if err != nil {
+		h.Logger.Error("read "+apiKeysPinLockNote+" failed", "project_id", projectID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read the API key policy")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"may_weaken_monitoring":               allowed,
 		"project_set":                         projectSet,
 		"server_default":                      serverAPIKeysMayWeaken.Load(),
 		"signed_in":                           signedInPerson(r.Context()),
 		"revoking_sending_keys_needs_sign_in": locked,
+		"key_pins_need_confirmation":          pinsHeld,
+		"key_pins_need_confirmation_server":   ServerKeyPinsNeedConfirmation(),
 	})
 }
 
-// HandleSetAPIKeyPolicy sets the project's api_keys.may_weaken_monitoring
-// and api_keys.revoking_sending_keys_needs_sign_in; either or both.
+// HandleSetAPIKeyPolicy sets the project's api_keys.may_weaken_monitoring,
+// api_keys.revoking_sending_keys_needs_sign_in and
+// api_keys.key_pins_need_confirmation; any of them.
 //
 //	PUT /me/api-key-policy  {"may_weaken_monitoring": bool,
-//	                         "revoking_sending_keys_needs_sign_in": bool}
+//	                         "revoking_sending_keys_needs_sign_in": bool,
+//	                         "key_pins_need_confirmation": bool}
 //
 // Admin only. Turning may_weaken_monitoring on lets an API key weaken
 // monitoring, so only an admin signed in to the dashboard may do that;
 // turning it off strengthens, so an admin key may too. The revoke lock
 // changes only from an admin signed in to the dashboard, either way.
+// key_pins_need_confirmation is the other way round from the first:
+// turning it on strengthens, so an admin key may; turning it off needs
+// an admin signed in to the dashboard, and is refused with 400 while
+// the operator requires it for every project (tool_pin_lock.go).
 // Each change is audited.
 func (h *Handlers) HandleSetAPIKeyPolicy(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "admin") {
@@ -276,14 +297,18 @@ func (h *Handlers) HandleSetAPIKeyPolicy(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		MayWeaken  *bool `json:"may_weaken_monitoring"`
 		RevokeLock *bool `json:"revoking_sending_keys_needs_sign_in"`
+		PinLock    *bool `json:"key_pins_need_confirmation"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	if body.MayWeaken == nil && body.RevokeLock == nil {
+	if body.MayWeaken == nil && body.RevokeLock == nil && body.PinLock == nil {
 		writeError(w, http.StatusBadRequest,
-			"may_weaken_monitoring or revoking_sending_keys_needs_sign_in (true or false) is required")
+			"may_weaken_monitoring, revoking_sending_keys_needs_sign_in or key_pins_need_confirmation (true or false) is required")
+		return
+	}
+	if !h.mayChangeKeyPinLock(w, r, body.PinLock) {
 		return
 	}
 	if body.RevokeLock != nil && !signedInPerson(r.Context()) {
@@ -302,6 +327,9 @@ func (h *Handlers) HandleSetAPIKeyPolicy(w http.ResponseWriter, r *http.Request)
 		}
 		h.recordAuditEvent(r, AuditAPIKeyPolicySet, "project_setting",
 			apiKeysSettingGroup+"."+apiKeysRevokeLockKey, map[string]any{"value": *body.RevokeLock})
+	}
+	if !h.saveKeyPinLock(w, r, projectID, body.PinLock) {
+		return
 	}
 	if body.MayWeaken == nil {
 		h.HandleGetAPIKeyPolicy(w, r)
@@ -335,8 +363,9 @@ func (h *Handlers) HandleSetAPIKeyPolicy(w http.ResponseWriter, r *http.Request)
 //     stricter; switching it off (0) or raising it weakens.
 //   - prompt_injection.scan_tool_output: turning the scan on is
 //     stricter; turning it off weakens.
-//   - requests.summary_limit_kb and requests.run_size_limit_mb: turning
-//     either on or lowering it weakens, since text or events that would
+//   - requests.summary_limit_kb, requests.run_size_limit_mb and
+//     requests.record_body_limit_mb: turning one on or lowering it
+//     weakens, since text, events or run records that would
 //     have been kept are then cut or refused; raising it or switching
 //     it off (0) does not.
 //   - the other requests.* settings (scan lanes, the upload speed
@@ -351,7 +380,8 @@ func (h *Handlers) thresholdChangeWeakens(ctx context.Context, projectID string,
 		}
 		return bodyLimitLooser(projectBodyLimitBytes(ctx, h.Store, h.Logger, projectID), int64(mb)*1024*1024)
 	case spec.Detector == requestBodyLimitGroup &&
-		(spec.ThresholdKey == summaryLimitKey || spec.ThresholdKey == runSizeLimitKey):
+		(spec.ThresholdKey == summaryLimitKey || spec.ThresholdKey == runSizeLimitKey ||
+			spec.ThresholdKey == recordBodyLimitKey):
 		n, isInt := next.(int)
 		if !isInt {
 			return true
