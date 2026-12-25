@@ -535,6 +535,15 @@ func main() {
 	// and sets the session cookie for the API's own address alone.
 	// Public: the single-use code in the URL is the credential.
 	mux.Handle("GET /auth/session-handoff", signupHandler)
+	// The page a browser that did not begin the sign-in is asked on,
+	// and its two buttons. OPTIONS is not forwarded: the buttons are
+	// accepted from the API's own page alone.
+	mux.Handle("GET /auth/session-handoff/confirm", signupHandler)
+	mux.Handle("POST /auth/session-handoff/confirm", signupHandler)
+	// Where a dashboard page gets the tie between a sign-in and its
+	// browser before the sign-in starts.
+	mux.Handle("POST /auth/signin-begin", signupHandler)
+	mux.Handle("OPTIONS /auth/signin-begin", signupHandler)
 	//, server-to-server 2FA verify. Same shape as /signin:
 	// shared secret in X-Mesedi-Signin-Secret, called by the
 	// dashboard Worker after the customer enters their authenticator
@@ -852,11 +861,7 @@ func main() {
 	// Top-level middleware chain (handler_chain.go).
 	root := rootHandlerFor(logger, mux)
 
-	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           root,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	srv := newAPIServer(fmt.Sprintf(":%d", cfg.Port), root)
 
 	// Graceful shutdown on SIGINT / SIGTERM.
 	go func() {

@@ -157,6 +157,19 @@ func (h *Handlers) HandleGetExecution(w http.ResponseWriter, r *http.Request) {
 	if failureGroup != nil {
 		resp["failure_group"] = failureGroup
 	}
+	// A stop asked of the run: when, why, and whether a listener has
+	// been sent it (stop_kept.go); absent when none was asked. A run
+	// record that left it out because the reading failed would say no
+	// stop was asked, so a failed reading fails the request.
+	stop, err := h.Store.GetRunStop(r.Context(), executionID, authProjectID)
+	if err != nil {
+		h.Logger.Error("get run stop state failed", "execution_id", executionID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "could not read the run's stop")
+		return
+	}
+	if view := runStopViewOf(stop); view != nil {
+		resp["stop"] = view
+	}
 	// The run's report-chain verdict (unchained, chained, signed or
 	// broken), recorded at completion; absent while the run is open.
 	if row, err := h.Store.GetReportChainStatus(r.Context(), executionID, authProjectID); err == nil {

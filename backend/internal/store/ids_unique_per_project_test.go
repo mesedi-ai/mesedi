@@ -282,11 +282,11 @@ func (m migrationTarget) snapshot(t *testing.T, table, order string) []map[strin
 // store's own runner stops before it; deleting the record and running
 // the runner again applies 073 exactly as an upgrade does.
 //
-// Versions 75, 77 and 78 are held back with it: they add columns to the
-// runs table, which 073 rebuilds on SQLite with the columns that table
-// has at 073. Applied before 073 here, those columns would be lost to
-// the rebuild, which no upgrade can do, since all three always run after
-// 073.
+// Versions 75 and 77 to 80 are held back with it: they add columns to
+// the runs table, which 073 rebuilds on SQLite with the columns that
+// table has at 073. Applied before 073 here, those columns would be lost
+// to the rebuild, which no upgrade can do, since all of them always run
+// after 073.
 func preMigrationTargets(t *testing.T) []migrationTarget {
 	t.Helper()
 	ctx := context.Background()
@@ -297,7 +297,7 @@ func preMigrationTargets(t *testing.T) []migrationTarget {
 		t.Fatal(err)
 	}
 	if _, err := raw.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);
-		INSERT INTO schema_migrations (version) VALUES (73), (75), (77), (78)`); err != nil {
+		INSERT INTO schema_migrations (version) VALUES (73), (75), (77), (78), (79), (80)`); err != nil {
 		t.Fatal(err)
 	}
 	_ = raw.Close()
@@ -307,7 +307,7 @@ func preMigrationTargets(t *testing.T) []migrationTarget {
 	}
 	t.Cleanup(func() { _ = sq.Close() })
 	targets := []migrationTarget{{name: "sqlite", db: sq.db.DB, reads: new(int), migrate: func() error {
-		if _, err := sq.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN (73, 75, 77, 78)`); err != nil {
+		if _, err := sq.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN (73, 75, 77, 78, 79, 80)`); err != nil {
 			return err
 		}
 		return sq.applyMigrations(ctx)
@@ -339,7 +339,7 @@ func preMigrationTargets(t *testing.T) []migrationTarget {
 	if _, err := seed.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := seed.Exec(`INSERT INTO schema_migrations (version) VALUES (73), (75), (77), (78)`); err != nil {
+	if _, err := seed.Exec(`INSERT INTO schema_migrations (version) VALUES (73), (75), (77), (78), (79), (80)`); err != nil {
 		t.Fatal(err)
 	}
 	_ = seed.Close()
@@ -352,7 +352,7 @@ func preMigrationTargets(t *testing.T) []migrationTarget {
 		_, _ = admin.Exec(`DROP DATABASE IF EXISTS ` + dbName)
 	})
 	return append(targets, migrationTarget{name: "postgres", db: pg.db.DB, pg: true, reads: new(int), migrate: func() error {
-		if _, err := pg.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN (73, 75, 77, 78)`); err != nil {
+		if _, err := pg.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN (73, 75, 77, 78, 79, 80)`); err != nil {
 			return err
 		}
 		return pg.applyMigrations(ctx)
@@ -450,11 +450,13 @@ func TestMigration073KeepsEveryRowAndColumn(t *testing.T) {
 					if tb.name == "events" || tb.name == "execution_failure_groups" {
 						wantAdded = []string{"project_id"}
 					}
-					// Migrations 075, 077 and 078 run after 073 in the same
-					// upgrade and add where a run's checks stand, who runs
-					// them and which save they finished for.
+					// Migrations 075 and 077 to 080 run after 073 in the
+					// same upgrade and add where a run's checks stand, who
+					// runs them, which save they finished for, when content
+					// last arrived after the run's end, what the last
+					// finished checks read, and the stop kept on the run.
 					if tb.name == "executions" {
-						wantAdded = []string{"checks_attempted_at", "checks_attempts", "checks_finished_at", "checks_finished_save", "checks_holder", "checks_input"}
+						wantAdded = []string{"checks_attempted_at", "checks_attempts", "checks_content_at", "checks_finished_at", "checks_finished_save", "checks_holder", "checks_input", "checks_last_input", "stop_delivered_at", "stop_reason", "stop_requested_at"}
 					}
 					if !reflect.DeepEqual(added, wantAdded) {
 						t.Fatalf("%s gained columns %v, want %v", tb.name, added, wantAdded)

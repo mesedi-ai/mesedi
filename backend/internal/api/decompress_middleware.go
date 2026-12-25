@@ -111,10 +111,11 @@ func decompressMiddleware() Middleware {
 				// Closed when the handler returns on every path (a 413 or
 				// 408 included): the server closes only the body it made,
 				// and an unclosed zstd decoder keeps its goroutines.
-				defer closeDecodedBody(w, body, &body.ended)
+				answer := &decodedBodyAnswer{ResponseWriter: w, ended: &body.ended}
+				defer closeDecodedBody(answer, body)
 				r.Body = body
 				clearEncodingMetadata(r)
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(answer, r)
 				return
 			case EncodingGzip:
 				gr, err := gzip.NewReader(r.Body)
@@ -128,10 +129,11 @@ func decompressMiddleware() Middleware {
 					return
 				}
 				body := &gzipRequestBody{decoder: gr, underlying: r.Body}
-				defer closeDecodedBody(w, body, &body.ended)
+				answer := &decodedBodyAnswer{ResponseWriter: w, ended: &body.ended}
+				defer closeDecodedBody(answer, body)
 				r.Body = body
 				clearEncodingMetadata(r)
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(answer, r)
 				return
 			default:
 				writeError(w, http.StatusUnsupportedMediaType,
@@ -162,12 +164,64 @@ func clearEncodingMetadata(r *http.Request) {
 // its end is closed as it is: the server is by then reading the
 // connection itself, and a deadline of now would cut that read and
 // cancel the request's context while outer middleware still uses it.
-func closeDecodedBody(w http.ResponseWriter, body io.Closer, ended *bool) {
-	if !*ended {
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+//
+// A connection whose read deadline was set here is never used for
+// another request (cut_off_connection.go says why): when what was left
+// of the body had already arrived, the server would keep the
+// connection, and every later request on it would begin with its
+// context ended. So the answer to a body not read to its end says
+// "Connection: close" (decodedBodyAnswer), and the server closes the
+// connection after it.
+func closeDecodedBody(answer *decodedBodyAnswer, body io.Closer) {
+	if !*answer.ended {
+		answer.begin() // for a handler that wrote nothing
+		_ = http.NewResponseController(answer.ResponseWriter).SetReadDeadline(time.Now())
 	}
 	_ = body.Close()
 }
+
+// decodedBodyAnswer is the answer to a request with a compressed body.
+// When it begins before the body was read to its end, it says that the
+// connection ends with it.
+type decodedBodyAnswer struct {
+	http.ResponseWriter
+	ended *bool // the body was read to its end
+	begun bool
+}
+
+func (a *decodedBodyAnswer) begin() {
+	if a.begun {
+		return
+	}
+	a.begun = true
+	if !*a.ended {
+		a.Header().Set("Connection", "close")
+	}
+}
+
+func (a *decodedBodyAnswer) WriteHeader(status int) {
+	if status >= http.StatusOK { // an informational answer is not the answer
+		a.begin()
+	}
+	a.ResponseWriter.WriteHeader(status)
+}
+
+func (a *decodedBodyAnswer) Write(p []byte) (int, error) {
+	a.begin()
+	return a.ResponseWriter.Write(p)
+}
+
+// Flush and FlushError let a flush reach the connection. A flush before
+// any answer begins the answer, as the server's own flush does.
+func (a *decodedBodyAnswer) Flush() { _ = a.FlushError() }
+
+func (a *decodedBodyAnswer) FlushError() error {
+	a.begin()
+	return http.NewResponseController(a.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (a *decodedBodyAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 
 // zstdRequestBody adapts a zstd.Decoder into the io.ReadCloser shape
 // http.Request.Body expects. The decoder itself is an io.Reader; we

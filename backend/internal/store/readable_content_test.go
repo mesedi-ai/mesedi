@@ -93,6 +93,7 @@ func TestReportsSkipSavedContentPostgresCannotRead(t *testing.T) {
 		"EarliestToolContract":               func() error { _, err := pg.EarliestToolContract(ctx, proj, "good_tool"); return err },
 		"LatestToolContractInExecution":      func() error { _, err := pg.LatestToolContractInExecution(ctx, run, proj, "good_tool"); return err },
 		"GetToolReturnValueStats":            func() error { _, err := pg.GetToolReturnValueStats(ctx, proj, 24, 1000); return err },
+		"ToolContractPinsOfRun":              func() error { _, err := pg.ToolContractPinsOfRun(ctx, run, proj); return err },
 	}
 	for name, report := range reports {
 		if err := report(); err != nil && !errors.Is(err, ErrNotFound) {
@@ -113,6 +114,18 @@ func TestReportsSkipSavedContentPostgresCannotRead(t *testing.T) {
 	// tool with no name; the readable content of the same run is read.
 	if names, err := pg.ListToolNamesInExecution(ctx, run, proj); err != nil || len(names) != 1 || names[0] != "good_tool" {
 		t.Errorf("tool names %q %v, want only good_tool", names, err)
+	}
+	// The tool checks' two other reads of the whole run take their
+	// JSON from a named query, which the list above does not see.
+	if seen, err := pg.ToolFirstSeenOfRun(ctx, run, proj); err != nil || len(seen) != 0 {
+		t.Errorf("first-seen rows of the run's tools %v %v, want none", seen, err)
+	}
+	var called []string
+	if err := pg.EachToolCallOfRunTools(ctx, run, proj, 100, func(call *ToolCheckCall) error {
+		called = append(called, call.ToolName)
+		return nil
+	}); err != nil || len(called) != 1 || called[0] != "good_tool" {
+		t.Errorf("calls of the run's tools %q %v, want good_tool once", called, err)
 	}
 	if models, err := pg.ListModelsForExecution(ctx, run, proj); err != nil || len(models) != 1 || models[0] != "good-model" {
 		t.Errorf("models %q %v, want only good-model", models, err)

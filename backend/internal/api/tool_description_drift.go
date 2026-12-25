@@ -1,80 +1,29 @@
 package api
 
-// Description-drift helper for the tool_schema_drift detector.
+// The description half of the tool_schema_drift detector's history
+// check: whether a version of a tool's description differs from what
+// most of the tool's recent calls in other runs carried.
 //
-// Lives in its own file rather than inline in handlers.go for two
-// reasons: handlers.go is already 2,000+ lines and flagged by the
-// audit's file-length check, and the query-then-detect shape here is
-// testable on its own without standing up a request.
+// The calls are read and counted in tool_checks.go. The run being
+// judged takes no part in the counts, so the baseline is earlier runs
+// and not the run itself. A call without a description is skipped and
+// never counted.
 //
-// See internal/detectors/tool_schema_drift.go for why description
-// drift is a separate signal from return-shape drift rather than a
-// wider hash over both.
+// See internal/detectors/tool_schema_drift.go for why a changed
+// description is a separate signal from a changed return shape.
 
-import (
-	"context"
+import "mesedi/backend/internal/detectors"
 
-	"mesedi/backend/internal/detectors"
-)
-
-// toolDescriptionHistoryLimit matches the return-shape history depth.
-// Kept identical on purpose: the two signals share a MinHistoryCalls
-// floor and a majority rule, so giving them different window sizes
-// would make "10 calls of history" mean two different things
-// depending on which half of the tool contract you were asking about.
-const toolDescriptionHistoryLimit = 100
-
-// detectToolDescriptionDrift reports whether this tool's description
-// has changed away from a stable majority baseline.
-//
-// Returns ("", false) on any error or missing data rather than
-// surfacing the error. Drift detection is advisory: a failed history
-// query should cost a signal, never a customer's ingest request. The
-// caller logs nothing here for the same reason the shape path does
-// not, an absent baseline is the normal case for a new tool.
-func (h *Handlers) detectToolDescriptionDrift(
-	ctx context.Context,
-	projectID, executionID, toolName string,
-	thresholds detectors.ToolSchemaDriftThresholds,
-) (signature string, detected bool) {
-	// Current description: the most recent tool_call for this tool
-	// project-wide, which includes the execution being evaluated.
-	// Mirrors how currentShape is obtained in the caller.
-	current, err := h.Store.ListToolDescriptions(ctx, projectID, toolName, "", 1)
-	noteCheckError(ctx, err)
-	if err != nil || len(current) == 0 {
-		// No description on this call. Either the customer is on an
-		// SDK predating tool_description, or the tool genuinely has
-		// none. Both are "nothing to compare", not a fault.
-		return "", false
-	}
-	currentHash := detectors.DescriptionHash(current[0])
-	if currentHash == "" {
-		return "", false
-	}
-
-	// History EXCLUDES the calling execution, so the baseline is
-	// prior runs rather than this one. Getting this wrong is not
-	// hypothetical: the schema-drift seeder originally made all its
-	// calls inside a single execution, the baseline therefore did not
-	// exist as persisted rows at evaluation time, and the detector
-	// correctly declined while looking like it was broken.
-	history, err := h.Store.ListToolDescriptions(
-		ctx, projectID, toolName, executionID, toolDescriptionHistoryLimit,
-	)
-	noteCheckError(ctx, err)
-	if err != nil {
-		return "", false
-	}
-
-	counts := map[string]int{}
-	for _, d := range history {
-		hash := detectors.DescriptionHash(d)
-		if hash == "" {
-			continue
+// judgeDescriptions compares each description the run's own calls
+// carried, the last used first, and then the one the project's most
+// recent call carried, with the tool's history. judged holds the
+// signatures already reported for this tool.
+func (rd *toolFactsReader) judgeDescriptions(f *toolFacts, judged map[string]bool) {
+	for _, hash := range append(append([]string{}, f.ownDescriptions...), f.latestDescription) {
+		sig, fired := detectors.DetectDescriptionDrift(rd.tool, hash, rd.descriptions, rd.thresholds)
+		if fired && !judged[sig] {
+			judged[sig] = true
+			f.descriptionDrift = append(f.descriptionDrift, sig)
 		}
-		counts[hash]++
 	}
-
-	return detectors.DetectDescriptionDrift(toolName, currentHash, counts, thresholds)
 }

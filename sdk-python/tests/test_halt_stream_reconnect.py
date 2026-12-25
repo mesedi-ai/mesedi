@@ -313,7 +313,11 @@ def test_a_200_answer_that_is_not_the_stop_stream_is_a_failed_attempt(
     assert len(warnings) == 1, warnings
     assert "is not connected to" in warnings[0]
     assert "(the answer was not the stop stream)" in warnings[0]
-    assert "A stop sent while the listener is not connected does not reach this run." in warnings[0]
+    assert (
+        "A stop sent while the listener is not connected reaches this run only once the "
+        "listener is connected again, and only from a server that keeps stops; a server "
+        "that does not keep them never sends it."
+    ) in warnings[0]
     assert _said(caplog, logging.INFO) == [], "the listener said it was connected"
 
 
@@ -614,7 +618,7 @@ def test_a_run_gets_exactly_one_warning_however_often_the_stream_is_lost(caplog:
     warnings = [r.getMessage() for r in records if r.levelno == logging.WARNING]
     assert len(warnings) == 1, warnings
     assert RUN in warnings[0]
-    assert "A stop sent while the listener is not connected does not reach this run" in warnings[0]
+    assert "A stop sent while the listener is not connected reaches this run only once" in warnings[0]
     infos = [r.getMessage() for r in records if r.levelno == logging.INFO]
     assert sum("is connected again" in m for m in infos) >= 2, infos
     assert sum("lost its connection again" in m for m in infos) >= 2, infos
@@ -656,7 +660,9 @@ def test_the_first_loss_is_the_one_warning_and_a_loss_after_a_reconnect_an_info_
         reader._note_lost("the server closed the stream")
         assert _said(caplog, logging.WARNING) == [
             f"mesedi: the stop listener for run {RUN} is not connected to {IDLE_URL} (HTTP 503). "
-            "A stop sent while the listener is not connected does not reach this run. "
+            "A stop sent while the listener is not connected reaches this run only once the "
+            "listener is connected again, and only from a server that keeps stops; a server "
+            "that does not keep them never sends it. "
             "The SDK keeps trying to reconnect while the run is going."
         ]
         assert _said(caplog, logging.INFO) == []

@@ -360,7 +360,10 @@ describe("the listener is connected only when the stop stream itself answers", (
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("is not connected to");
       expect(warnings[0]).toContain("(the answer was not the stop stream)");
-      expect(warnings[0]).toContain("A stop sent while the listener is not connected does not reach this run.");
+      expect(warnings[0]).toContain(
+        "A stop sent while the listener is not connected reaches this run only once the listener is " +
+          "connected again, and only from a server that keeps stops; a server that does not keep them never sends it.",
+      );
       expect(said(info), "the listener said it was connected").toEqual([]);
     },
   );
@@ -775,7 +778,7 @@ describe("what the developer is told", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(RUN);
     expect(warnings[0]).toContain(
-      "A stop sent while the listener is not connected does not reach this run",
+      "A stop sent while the listener is not connected reaches this run only once",
     );
     const infos = said(info);
     expect(infos.filter((m) => m.includes("is connected again")).length).toBeGreaterThanOrEqual(2);

@@ -75,8 +75,10 @@
  *     loop.
  *
  *   - **One warning per run.** The first time the connection is lost
- *     or refused, one `console.warn` says that a stop sent while the
- *     listener is not connected does not reach this run.
+ *     or refused, one `console.warn` says what becomes of a stop sent
+ *     while the listener is not connected: a server that keeps stops
+ *     sends it when the listener connects again, and a server that
+ *     does not keep them never sends it.
  *     Later changes (connected again, lost again) go to
  *     `console.info`. Every failed attempt is a detail line, written
  *     only with the debug setting on. After the warning, a stream that
@@ -736,7 +738,9 @@ export class HaltStreamReader {
       this.warned = true;
       console.warn(
         `mesedi: the stop listener for run ${this.executionId} is not connected to ${this.baseUrl} (${why}). ` +
-          `A stop sent while the listener is not connected does not reach this run. ` +
+          `A stop sent while the listener is not connected reaches this run only once the listener is ` +
+          `connected again, and only from a server that keeps stops; a server that does not keep them ` +
+          `never sends it. ` +
           `The SDK keeps trying to reconnect while the run is going.`,
       );
     } else if (!this.lost) {

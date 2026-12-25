@@ -38,12 +38,17 @@ type BackupCode struct {
 // Minted by HandleSignin when 2FA is enabled, redeemed by
 // HandleTwoFactorVerify. TokenHash is the SHA-256 hex of the raw
 // token (which is returned exactly once in the signin response).
+//
+// BrowserTieHash is the SHA-256 hex of the tie of the browser that
+// began the sign-in, empty when it carried none; the code issued after
+// the second step takes it over (migration 081).
 type Pending2FAToken struct {
-	TokenHash string
-	UserID    string
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	UsedAt    time.Time // zero if unused
+	TokenHash      string
+	UserID         string
+	BrowserTieHash string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	UsedAt         time.Time // zero if unused
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -87,15 +92,18 @@ func (s *SQLiteStore) GetUserTOTP(ctx context.Context, userID string) (*UserTOTP
 		WHERE user_id = ?
 	`, userID)
 	t := &UserTOTP{}
-	var lastUsed sql.NullTime
-	if err := row.Scan(&t.UserID, &t.SecretEncrypted, &t.CreatedAt, &lastUsed); err != nil {
+	// The times are text columns on SQLite, so they are read as text.
+	var created string
+	var lastUsed sql.NullString
+	if err := row.Scan(&t.UserID, &t.SecretEncrypted, &created, &lastUsed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("get user_totp: %w", err)
 	}
+	t.CreatedAt = parseFlexTime(created)
 	if lastUsed.Valid {
-		t.LastUsedAt = lastUsed.Time
+		t.LastUsedAt = parseFlexTime(lastUsed.String)
 	}
 	return t, nil
 }
@@ -223,9 +231,9 @@ func (s *SQLiteStore) CreatePending2FAToken(ctx context.Context, t *Pending2FATo
 		t.CreatedAt = time.Now().UTC()
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO pending_2fa_tokens (token_hash, user_id, created_at, expires_at, used_at)
-		VALUES (?, ?, ?, ?, NULL)
-	`, t.TokenHash, t.UserID, t.CreatedAt.UTC(), t.ExpiresAt.UTC())
+		INSERT INTO pending_2fa_tokens (token_hash, user_id, browser_tie_hash, created_at, expires_at, used_at)
+		VALUES (?, ?, ?, ?, ?, NULL)
+	`, t.TokenHash, t.UserID, t.BrowserTieHash, t.CreatedAt.UTC(), t.ExpiresAt.UTC())
 	if err != nil {
 		return fmt.Errorf("insert pending_2fa_token: %w", err)
 	}
@@ -242,20 +250,25 @@ func (s *SQLiteStore) GetPending2FAToken(ctx context.Context, tokenHash string) 
 		return nil, ErrNotFound
 	}
 	row := s.db.QueryRowContext(ctx, `
-		SELECT token_hash, user_id, created_at, expires_at, used_at
+		SELECT token_hash, user_id, browser_tie_hash, created_at, expires_at, used_at
 		FROM pending_2fa_tokens
 		WHERE token_hash = ?
 	`, tokenHash)
 	t := &Pending2FAToken{}
-	var used sql.NullTime
-	if err := row.Scan(&t.TokenHash, &t.UserID, &t.CreatedAt, &t.ExpiresAt, &used); err != nil {
+	// The times are text columns on SQLite, so they are read as text. An
+	// expiry that is not a time reads as long past, which refuses.
+	var created, expires string
+	var used sql.NullString
+	if err := row.Scan(&t.TokenHash, &t.UserID, &t.BrowserTieHash, &created, &expires, &used); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("get pending_2fa_token: %w", err)
 	}
+	t.CreatedAt = parseFlexTime(created)
+	t.ExpiresAt = parseFlexTime(expires)
 	if used.Valid {
-		t.UsedAt = used.Time
+		t.UsedAt = parseFlexTime(used.String)
 	}
 	return t, nil
 }
@@ -462,9 +475,9 @@ func (s *PostgresStore) CreatePending2FAToken(ctx context.Context, t *Pending2FA
 		t.CreatedAt = time.Now().UTC()
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO pending_2fa_tokens (token_hash, user_id, created_at, expires_at, used_at)
-		VALUES ($1, $2, $3, $4, NULL)
-	`, t.TokenHash, t.UserID, t.CreatedAt.UTC(), t.ExpiresAt.UTC())
+		INSERT INTO pending_2fa_tokens (token_hash, user_id, browser_tie_hash, created_at, expires_at, used_at)
+		VALUES ($1, $2, $3, $4, $5, NULL)
+	`, t.TokenHash, t.UserID, t.BrowserTieHash, t.CreatedAt.UTC(), t.ExpiresAt.UTC())
 	if err != nil {
 		return fmt.Errorf("insert pending_2fa_token (postgres): %w", err)
 	}
@@ -476,13 +489,13 @@ func (s *PostgresStore) GetPending2FAToken(ctx context.Context, tokenHash string
 		return nil, ErrNotFound
 	}
 	row := s.db.QueryRowContext(ctx, `
-		SELECT token_hash, user_id, created_at, expires_at, used_at
+		SELECT token_hash, user_id, browser_tie_hash, created_at, expires_at, used_at
 		FROM pending_2fa_tokens
 		WHERE token_hash = $1
 	`, tokenHash)
 	t := &Pending2FAToken{}
 	var used sql.NullTime
-	if err := row.Scan(&t.TokenHash, &t.UserID, &t.CreatedAt, &t.ExpiresAt, &used); err != nil {
+	if err := row.Scan(&t.TokenHash, &t.UserID, &t.BrowserTieHash, &t.CreatedAt, &t.ExpiresAt, &used); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

@@ -3,7 +3,8 @@
 A small local server that plays one scripted part per connection, the
 stream's bytes as the server sends them, and the helpers that start a
 listener against that server and wait for what it does. Used by
-test_halt_stream_reconnect.py and test_halt_stream_limits_and_end.py.
+test_halt_stream_reconnect.py, test_halt_stream_limits_and_end.py and
+test_halt_stream_kept_stop.py.
 """
 
 from __future__ import annotations
@@ -68,6 +69,9 @@ class _StopStreamServer:
       "silent"     answer 200, send the first line, then nothing
       "keepalive"  answer 200, then a keepalive comment every 50 ms
       "halt"       answer 200, send the first line, then a halt
+      "stop-at-once"  answer 200 with the first line and a halt in one
+                   send, as a server that kept a stop for the run does
+                   when its two writes leave together
       "hold"       like "silent", and send a halt when release() is called
       "announce"   answer 200, send the first line, wait announce_after
                    seconds, send the stream-end event, close
@@ -174,6 +178,9 @@ class _StopStreamServer:
                         conn.sendall(_chunk(HALT))
                         return
                     conn.sendall(_chunk(b": keepalive\n\n"))
+                return
+            if part == "stop-at-once":
+                conn.sendall(OPEN + SUBSCRIBED + HALT)
                 return
             conn.sendall(OPEN + SUBSCRIBED)
             if part == "cut-after":

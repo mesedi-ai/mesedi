@@ -192,8 +192,16 @@ first line the comment every server sends once the stream is registered
 (`: subscribed execution=...`). A 200 answer that is anything else, such
 as a proxy's sign-in page, is a failed attempt like any other.
 The first time the connection is lost or refused, the SDK logs one
-warning for that run on the `mesedi.halt_stream` logger: a stop sent
-while the listener is not connected does not reach this run.
+warning for that run on the `mesedi.halt_stream` logger. It says what
+becomes of a stop sent while the listener is not connected, which
+depends on the server. A server that keeps stops saves the stop on the
+run and sends it when the listener connects again, for as long as the
+run is going. A server from before stops were kept does not save it,
+and that stop never reaches the run. The warning has the same words
+with either server, because nothing on the stream tells the SDK which
+of the two it is connected to. A stop the server kept can be the first
+thing on a stream, right after its first line, on the first connection
+or on a later one; it stops the run like any other stop.
 Reconnecting, and any later loss, is logged at info level, with one
 exception: after the warning, a stream that was connected for at least
 5 seconds and is connected again at once is logged at debug level only,

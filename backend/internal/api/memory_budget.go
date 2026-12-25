@@ -219,11 +219,14 @@ var ctxKeyMemAccount ctxKeyMemAccountT
 //
 // A request's account can be cut off while an alone turn waits for it
 // (cutStalled), as long as the request has saved nothing: its work is
-// ended (its context is cancelled), its connection's reads end at once
-// and its writes a second later, and, unless it had already succeeded,
-// it is answered 429 with Retry-After (cutAnswer), so the sender tries
+// ended (its context is cancelled), a read of its body that is waiting
+// on the client is ended, and, unless it had already succeeded, it is
+// answered 429 with Retry-After (cutAnswer), so the sender tries
 // again; nothing of it was saved and nothing of it is saved afterwards
-// (beforeSaving). The same on every connection type.
+// (beforeSaving). Its connection ends with its answer, and the sender's
+// next request opens a new one (cut_off_connection.go). A request that
+// had begun its answer before the cut came has a second to finish
+// writing it and keeps its connection.
 func memAccountFor(w http.ResponseWriter, r *http.Request) (acct *memAccount, outW http.ResponseWriter, out *http.Request, done func()) {
 	if a, ok := r.Context().Value(ctxKeyMemAccount).(*memAccount); ok {
 		return a, w, r, func() {}
@@ -231,22 +234,24 @@ func memAccountFor(w http.ResponseWriter, r *http.Request) (acct *memAccount, ou
 	a := newMemAccount("")
 	a.project, a.signedOut = requestParty(r)
 	ctx, cancel := context.WithCancelCause(r.Context())
-	rc := http.NewResponseController(w)
+	line := newCutLine(w)
+	answer := &cutAnswer{ResponseWriter: w, acct: a, line: line}
 	a.endWork = func() { cancel(errMemoryCutOff) }
 	a.cut = func() {
-		now := time.Now()
-		_ = rc.SetReadDeadline(now)
-		_ = rc.SetWriteDeadline(now.Add(time.Second))
+		line.stop()
 		cancel(errMemoryCutOff)
 	}
+	// The memory is given back before the connection is ended
+	// (cutLine.end), so that keeps nothing from the request that waits.
 	done = func() {
 		a.close()
 		cancel(nil)
+		line.end(answer.whole())
 	}
 	// Every save the store makes for this request tells the account
 	// first, so the request is cut off only before it saves anything.
 	ctx = store.BeforeSaving(context.WithValue(ctx, ctxKeyMemAccount, a), a.beforeSaving)
-	return a, &cutAnswer{ResponseWriter: w, acct: a}, r.WithContext(ctx), done
+	return a, answer, r.WithContext(ctx), done
 }
 
 // requestParty is the party a request's memory is counted against: its
@@ -290,12 +295,18 @@ func (a *memAccount) beforeSaving() error {
 // cutAnswer answers a request that was cut off: an answer that is not a
 // success (the 499 or 5xx its handler gives when its work is ended)
 // becomes 429 with Retry-After, and the handler's own body is dropped.
-// A success, or a refusal of the request itself (4xx), stands.
+// A success, or a refusal of the request itself (4xx), stands. Whatever
+// the answer of a request cut off before it began, it says that the
+// connection ends with it (cutLine.answering).
 type cutAnswer struct {
 	http.ResponseWriter
 	acct     *memAccount
+	line     *cutLine // nil for an answer made without memAccountFor
 	wrote    bool
 	replaced bool
+	// stated is the length the answer's headers state, -1 for none, and
+	// written what the handler has written of it.
+	stated, written int64
 }
 
 func (c *cutAnswer) WriteHeader(code int) {
@@ -306,10 +317,18 @@ func (c *cutAnswer) WriteHeader(code int) {
 		return
 	}
 	c.wrote = true
-	if (code == statusClientClosedRequest || code >= 500) && c.acct.cutOff() {
+	cut := c.acct.cutOff()
+	if c.line != nil {
+		c.line.answering(cut)
+	}
+	if (code == statusClientClosedRequest || code >= 500) && cut {
 		c.replaced = true
 		writeUploadMemoryBusy(c.ResponseWriter)
 		return
+	}
+	c.stated = -1
+	if n, err := strconv.ParseInt(c.Header().Get("Content-Length"), 10, 64); err == nil {
+		c.stated = n
 	}
 	c.ResponseWriter.WriteHeader(code)
 }
@@ -321,7 +340,18 @@ func (c *cutAnswer) Write(b []byte) (int, error) {
 	if c.replaced {
 		return len(b), nil
 	}
-	return c.ResponseWriter.Write(b)
+	n, err := c.ResponseWriter.Write(b)
+	c.written += int64(n)
+	return n, err
+}
+
+// whole reports whether the answer is all there: the busy answer put
+// in the handler's place, which is written in one piece with its
+// length, or an answer of the handler's that stated its length and has
+// written all of it. Such an answer needs nothing more from the server
+// to be complete on the wire.
+func (c *cutAnswer) whole() bool {
+	return c.wrote && (c.replaced || (c.stated >= 0 && c.written == c.stated))
 }
 
 // Flush, FlushError and Unwrap keep streaming answers and
@@ -336,10 +366,15 @@ func (c *cutAnswer) Write(b []byte) (int, error) {
 func (c *cutAnswer) Flush() { _ = c.FlushError() }
 
 // FlushError is Flush that reports why the flush did not reach the
-// connection; http.ResponseController prefers it.
+// connection; http.ResponseController prefers it. A flush before any
+// answer begins the answer, as the server's own flush does, and it
+// begins here so that the request's line knows.
 func (c *cutAnswer) FlushError() error {
 	if c.replaced {
 		return nil
+	}
+	if !c.wrote {
+		c.WriteHeader(http.StatusOK)
 	}
 	return http.NewResponseController(c.ResponseWriter).Flush()
 }
@@ -591,8 +626,9 @@ func (m *memBudget) aloneUnfairLocked(p string, now time.Time) bool {
 //     refused at once instead, since waiting they would hold memory the
 //     turn has to wait for.
 //   - Work still holding memory memoryWait after the drain began is cut
-//     off (its work is ended, its connection's reads end, and unless it
-//     had succeeded its answer is 429), unless the
+//     off (its work is ended, a read of its body that is waiting on the
+//     client is ended, unless it had succeeded its answer is 429, and
+//     its connection ends with its answer), unless the
 //     operator set MESEDI_UPLOAD_MEMORY_WAIT_FOR_ALL. Background jobs
 //     and requests that have begun saving are never cut; they finish.
 func (a *memAccount) takeAlone(ctx context.Context, n int64, wait time.Duration) bool {

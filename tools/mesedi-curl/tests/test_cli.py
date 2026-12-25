@@ -5,6 +5,7 @@
 
 import io
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -151,3 +152,53 @@ def test_ids_cannot_look_like_a_card_number():
         call = CapturedCall()
         assert re.fullmatch(r"exec-[0-9a-f]{32}", call.execution_id)
         assert re.fullmatch(r"evt-[0-9a-f]{32}", call.event_id)
+
+
+def test_the_readme_says_what_a_call_records():
+    """The README lists what a run and its event carry and what is never
+    sent. A field added or taken away must change that text too."""
+    from mesedi_curl.mesedi_client import (
+        CapturedCall,
+        MesediConfig,
+        _build_event_body,
+        _build_execution_body,
+    )
+
+    config = MesediConfig(api_key="k")
+    call = CapturedCall(
+        method="DELETE",
+        url="https://api.example.com/v1/only-in-the-address",
+        status_code=404,
+        provider="openai",
+        model="a-model",
+        user_prompt_preview="p " * 2000,
+        response_preview="r " * 2000,
+        ended_at=1.0,
+    )
+    run = _build_execution_body(config, call)
+    event = _build_event_body(call)
+    assert set(run) == {
+        "execution_id", "status", "started_at", "ended_at", "duration_ms",
+        "total_tokens_in", "total_tokens_out", "sdk_language", "sdk_version",
+        "input_summary", "output_summary",
+    }
+    assert set(event["payload"]) == {
+        "provider", "model", "user_message", "response", "input_tokens",
+        "output_tokens", "latency_ms", "finish_reason",
+    }
+    # Mesedi's checks for injected prompts, repeated prompts and topic
+    # drift read this field and no other.
+    assert event["payload"]["user_message"] == call.user_prompt_preview
+    assert len(run["input_summary"]) <= 512 and len(run["output_summary"]) <= 512
+    sent = repr(run) + repr(event)
+    for never in ("DELETE", "only-in-the-address", "404"):
+        assert never not in sent
+
+    from mesedi_curl.providers import PREVIEW_CHARS
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    text = " ".join(readme.split())
+    assert "at most 512 characters each" in text
+    assert f"at most {PREVIEW_CHARS:,} characters each" in text
+    assert "The method, the headers, the rest of the request body and an HTTP status under 500 are not sent" in text
+    assert "full request body" not in text

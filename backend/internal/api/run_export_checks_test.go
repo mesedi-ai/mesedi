@@ -147,8 +147,10 @@ func TestTheRunExportSaysWhenTheChecksAreNotFinished(t *testing.T) {
 				t.Error("the run's reports or chain differ between the file with the member and the file without")
 			}
 
-			// A run saved already ended has no record of its checks, like
-			// one that ended before the server recorded this: no member.
+			// A run saved already ended with nothing owed, as a server
+			// saved it before it recorded that such a run is owed its
+			// checks, has no record of them, like one that ended before
+			// the server recorded this: no member.
 			ended := time.Now().UTC()
 			if err := e.base.CreateExecution(ctx, &events.Execution{ExecutionID: e.run + "_old", ProjectID: e.project,
 				Status: events.StatusCompleted, StartedAt: ended.Add(-time.Minute), EndedAt: &ended}); err != nil {

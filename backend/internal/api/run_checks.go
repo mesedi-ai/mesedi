@@ -23,6 +23,9 @@ package api
 //   - A run left ended but not checked (a crash, a restart, a database
 //     error, the time limit) is found and checked by the background
 //     pass (RunChecksScheduler, run_checks_scheduler.go).
+//   - A run saved already ended, and a run that is saved an event after
+//     it ended, await their checks in the same way and are checked by
+//     the same pass (run_checks_content.go).
 //   - A caller that waits is answered after the checks, as before, with
 //     "checks_finished" true or false. It is true only when the checks
 //     of the very save that caller made, or joined, ran to the end and
@@ -126,6 +129,11 @@ type runEndInput struct {
 	// from the run end's own text: the rules that matched and the names
 	// of the fields, never the text.
 	SecretsFound *runEndFinding `json:"secrets_found,omitempty"`
+	// NoRunEnd says no run end is on record for the run: it ended before
+	// the server kept what a run's end sent, and was saved an event
+	// since (run_checks_content.go). The checks then read the run's end
+	// from its row.
+	NoRunEnd bool `json:"no_run_end,omitempty"`
 }
 
 // runEndFinding is a dlp_scan_result for the run's own record, built
@@ -296,9 +304,13 @@ type runChecksRegistry struct {
 	id    string
 	saves uint64
 
-	// limit replaces runChecksTimeLimit when a test sets it; lease and
-	// poll replace runChecksLease and runChecksPoll.
-	limit, lease, poll time.Duration
+	// limit replaces runChecksTimeLimit when a test sets it; lease, poll
+	// and quiet replace runChecksLease, runChecksPoll and runChecksQuiet.
+	limit, lease, poll, quiet time.Duration
+
+	// due is when this process's pass should next look for content that
+	// reached ended runs (run_checks_content.go).
+	due runChecksDue
 }
 
 func (g *runChecksRegistry) timeLimit() time.Duration {
@@ -495,11 +507,13 @@ type RunChecksView struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// Waiting is whether the checks are still to finish and will be
 	// run, by the request that ended the run, a request waiting for the
-	// run's lease, or the background pass.
+	// run's lease, or the background pass. A run saved already ended,
+	// and a run that was saved an event after its checks finished, wait
+	// in this way too.
 	Waiting bool `json:"waiting"`
 	// Stopped is whether the checks have been started by a claim as
 	// often as they may; they then run only when the run's end is sent
-	// again.
+	// again or an event is saved to the run.
 	Stopped bool `json:"stopped"`
 }
 
@@ -510,8 +524,9 @@ func runChecksViewOf(state store.RunChecks) RunChecksView {
 		at := state.FinishedAt
 		v.Finished, v.FinishedAt = true, &at
 	case state.Input == "":
-		// Ended with no record of its checks: a run saved as ended
-		// without a run end, or ended by a server older than this.
+		// Ended with no record of its checks: a run that ended, or was
+		// saved already ended, on a server older than the record of
+		// them.
 	case state.Attempts >= runChecksMaxAttempts:
 		v.Stopped = true
 	default:
@@ -842,14 +857,30 @@ func (h *Handlers) runChecksOnce(projectID, executionID string, run *runChecksRu
 	}
 	// The run end as its request sent it: the row, with what the row
 	// does not hold as sent taken from the saved input.
+	// A run with no run end on record is checked with what its row
+	// holds.
 	patch := *row
-	patch.DurationMs = run.in.DurationMs
-	patch.EstimatedCostUSD = run.in.EstimatedCostUSD
-	if !run.in.CrashSignatureSent {
-		patch.CrashSignature = ""
+	if !run.in.NoRunEnd {
+		patch.DurationMs = run.in.DurationMs
+		patch.EstimatedCostUSD = run.in.EstimatedCostUSD
+		if !run.in.CrashSignatureSent {
+			patch.CrashSignature = ""
+		}
+		patch.CrashType = run.in.CrashType
+		patch.ReportChainEnd = run.in.ReportChainEnd
+	} else {
+		// The end the run declared for its report chain is in the
+		// result of the chain's earlier check. Without it a signed run
+		// would read as one that declared no end, and that result
+		// would lose it.
+		end, err := h.storedReportChainEnd(ctx, executionID, projectID)
+		if err != nil {
+			h.Logger.Warn("run end checks: the run's declared end could not be read, so the run is not checked now; the background pass will run the checks again",
+				"execution_id", executionID, "error", err.Error())
+			return false
+		}
+		patch.ReportChainEnd = end
 	}
-	patch.CrashType = run.in.CrashType
-	patch.ReportChainEnd = run.in.ReportChainEnd
 	now := time.Now().UTC()
 	if patch.EndedAt == nil {
 		patch.EndedAt = &now

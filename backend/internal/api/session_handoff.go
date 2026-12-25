@@ -15,11 +15,18 @@ package api
 // to the dashboard server. They return a one-time code, valid for
 // SessionHandoffTTL, stored only as its SHA-256. The dashboard server
 // sends the browser here with that code and the dashboard page to land
-// on; this handler takes the code once, creates the session, sets the
-// cookie, removes any older cookie of the same name set for all of
-// mesedi.ai, and redirects (303) to that page. The landing page must be
-// a path on the configured dashboard (MESEDI_DASHBOARD_URL), so this is
-// never an open redirect.
+// on. The landing page must be a path on the configured dashboard
+// (MESEDI_DASHBOARD_URL), so this is never an open redirect.
+//
+// Which browser. The code alone does not sign a browser in. When the
+// browser is the one that began the sign-in (signin_tie.go), this
+// handler takes the code once, creates the session, sets the cookie,
+// removes any older cookie of the same name set for all of mesedi.ai,
+// and redirects (303) to the landing page. Any other browser, whether
+// it opened an emailed link on another device or was sent here by
+// another page, is not signed in: the code is taken out of use, and the
+// browser is sent to the page that names the account and asks before
+// anything is signed in (session_handoff_confirm.go).
 //
 // Local development: the dashboard on localhost:3000 and the API on
 // localhost:8080 share the cookie, because cookies ignore the port. Set
@@ -41,9 +48,11 @@ import (
 	"mesedi/backend/internal/store"
 )
 
-// SessionHandoffTTL is how long a handoff code can be redeemed. The
+// SessionHandoffTTL is how long a handoff code can be presented. The
 // browser follows the redirect at once, so a minute is ample, and a
-// code that leaks after that is useless even before it is used.
+// code that leaks after that is useless even before it is used. A
+// person reading the page that asks before a sign-in continues has
+// longer, SignInConfirmTTL, counted from the moment the code arrived.
 const SessionHandoffTTL = 60 * time.Second
 
 // sessionHandoffCodeBytes is the code's randomness: 32 bytes, 256 bits.
@@ -60,8 +69,9 @@ const defaultSessionHandoffNext = "/app"
 
 // issueSessionHandoffCode stores a new code for a session the browser
 // will start by redeeming it, and returns the raw code (shown once) and
-// when it expires.
-func (h *Handlers) issueSessionHandoffCode(r *http.Request, userID, projectID string, passedTwoFactor bool, now time.Time) (string, time.Time, error) {
+// when it expires. browserTieHash is the SHA-256 of the tie of the
+// browser that began the sign-in, "" when the sign-in carried none.
+func (h *Handlers) issueSessionHandoffCode(r *http.Request, userID, projectID string, passedTwoFactor bool, browserTieHash string, now time.Time) (string, time.Time, error) {
 	buf := make([]byte, sessionHandoffCodeBytes)
 	if _, err := rand.Read(buf); err != nil {
 		return "", time.Time{}, fmt.Errorf("random handoff code: %w", err)
@@ -73,6 +83,7 @@ func (h *Handlers) issueSessionHandoffCode(r *http.Request, userID, projectID st
 		UserID:          userID,
 		ProjectID:       projectID,
 		PassedTwoFactor: passedTwoFactor,
+		BrowserTieHash:  browserTieHash,
 		CreatedAt:       now,
 		ExpiresAt:       expiresAt,
 	}); err != nil {
@@ -94,9 +105,34 @@ func (h *Handlers) HandleSessionHandoff(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	raw := r.URL.Query().Get("code")
+	// The code is read first and used only once it is known which way
+	// this browser goes, so a browser that is shown the page has not
+	// used the sign-in up.
 	now := time.Now().UTC()
-	code, err := h.Store.UseSessionHandoffCode(r.Context(), hashSHA256Hex(raw), now)
+	codeHash := hashSHA256Hex(r.URL.Query().Get("code"))
+	code, err := h.Store.GetSessionHandoffCode(r.Context(), codeHash)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			h.Logger.Error("session handoff: read code failed", "error", err.Error())
+			h.redirectToSignInError(w, r, "backend-error")
+			return
+		}
+		h.redirectToSignInError(w, r, "session-handoff-failed")
+		return
+	}
+	// A row that awaits confirmation is no longer a code: only the
+	// page's continue can use it.
+	if code.AwaitsConfirmation || !code.UsedAt.IsZero() || !now.Before(code.ExpiresAt) {
+		h.redirectToSignInError(w, r, "session-handoff-failed")
+		return
+	}
+
+	if !beganByThisBrowser(r, code) {
+		h.askBeforeSigningIn(w, r, code, codeHash, now)
+		return
+	}
+
+	used, err := h.Store.UseSessionHandoffCode(r.Context(), codeHash, now)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			h.Logger.Error("session handoff: use code failed", "error", err.Error())
@@ -106,9 +142,35 @@ func (h *Handlers) HandleSessionHandoff(w http.ResponseWriter, r *http.Request) 
 		h.redirectToSignInError(w, r, "session-handoff-failed")
 		return
 	}
-	if !now.Before(code.ExpiresAt) {
-		h.redirectToSignInError(w, r, "session-handoff-failed")
-		return
+	h.startHandedOffSession(w, r, used, target, false, now)
+}
+
+// startHandedOffSession creates the session a used code or a confirmed
+// page stands for, sets the session cookie for the API's own address
+// and redirects to target, a page on the dashboard. confirmed says the
+// person pressed continue on the page that names the account.
+func (h *Handlers) startHandedOffSession(w http.ResponseWriter, r *http.Request, code *store.SessionHandoffCode, target string, confirmed bool, now time.Time) {
+	// A person may switch the second step on while a code, or the page
+	// that asks, is still waiting. A sign-in that passed the first step
+	// alone is then no longer enough, and they sign in again.
+	if !code.PassedTwoFactor {
+		_, err := h.Store.GetUserTOTP(r.Context(), code.UserID)
+		if err == nil {
+			h.Logger.Info("session handoff refused: the second step was switched on after this sign-in began",
+				"project_id", code.ProjectID)
+			reason := "session-handoff-failed"
+			if confirmed {
+				reason = signInConfirmFailed
+			}
+			h.redirectToSignInError(w, r, reason)
+			return
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			h.Logger.Error("session handoff: refused, the second step could not be looked up",
+				"error", err.Error(), "project_id", code.ProjectID)
+			h.redirectToSignInError(w, r, "backend-error")
+			return
+		}
 	}
 
 	rawSess, sessHash, err := MintSessionToken()
@@ -139,6 +201,7 @@ func (h *Handlers) HandleSessionHandoff(w http.ResponseWriter, r *http.Request) 
 		"project_id", code.ProjectID,
 		"email", cleanLogText(code.UserID),
 		"passed_2fa", code.PassedTwoFactor,
+		"confirmed_on_page", confirmed,
 	)
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

@@ -94,16 +94,52 @@ upstream API constraint, not a wrapper limitation.
 Every `mesedi-curl` invocation creates one execution and one `llm_call`
 event under it. The execution carries:
 
-- request URL, method, HTTP status
-- provider + model name
+- its status: `crashed` when the request failed or the HTTP status was
+  500 or above, `completed` otherwise
+- its start and end times and the request latency
 - input + output token counts
-- request latency
-- crash signature (transport-level error) or finish reason
+- for a crashed call, a short crash signature: `HTTP 500`, or the kind
+  of failure and curl's exit code when there was no answer
+- the start of the last user message and of the answer, at most 512
+  characters each (for a request that failed, the start of the error
+  text in place of the answer)
+- the name and version of the wrapper
 
-The event carries the full request body, response (or streamed text
-concatenation), and per-call payload fields. Mesedi's seven failure-class
-detectors run against the event stream the same way they would for a
-call made through the Python or TypeScript SDKs.
+The event carries the provider, the model name when the request body
+holds one, the text of the last user message and of the answer (or of
+the streamed answer put together), at most 4,000 characters each, the
+token counts, the latency and the finish reason.
+
+A text over its limit is cut at the last space before the limit, and is
+left out when it has no space there. For a URL that is none of the
+providers above, the answer is recorded as it came and no user message
+is. The method, the headers, the rest of the request body and an HTTP
+status under 500 are not sent to Mesedi. The request URL is not sent as
+a field; the error text of a request that failed can quote it, and
+Mesedi removes the secrets it recognises from that text on arrival.
+
+Mesedi's end-of-run checks run on these runs: the same detectors that
+read a run sent through the Python or TypeScript SDKs, which raise
+failure groups and alerts for Mesedi's 25 failure classes. They do not
+run at the same moment. An SDK ends its run with a request of its own,
+and the server starts the checks when it saves that request. The
+wrapper saves each run already finished and then its event, and the
+server checks a run saved that way once it has received nothing more
+for 30 seconds. So a failure group or an alert for a wrapped call comes
+no sooner than 30 seconds after the call was recorded, and later when
+the server is busy checking other runs. Until then
+`GET /executions/{id}` shows the run's checks as `waiting`.
+
+When the checks run is the server's doing, not the wrapper's, so it holds
+for every version of `mesedi-curl`. A Mesedi server from before this was
+added (one whose database is older than migration 079) records these
+runs and never runs its end-of-run checks on them.
+
+The checks that read the prompt (injected prompts, repeated prompts,
+topic drift) need version 0.2.1 or later: earlier versions sent the
+prompt under a name those checks do not read. They have nothing to read
+for a call to a URL that is none of the providers above. A system prompt
+is not sent, so no check reads it.
 
 ## Failure modes
 

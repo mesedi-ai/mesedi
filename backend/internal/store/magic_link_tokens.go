@@ -20,6 +20,10 @@ type MagicLinkToken struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	UsedAt    time.Time `json:"used_at,omitempty"`
 	RequestIP string    `json:"request_ip,omitempty"`
+	// BrowserTieHash is the SHA-256 hex of the tie of the browser that
+	// asked for the link, empty when it sent none; the sign-in the link
+	// starts takes it over (migration 081).
+	BrowserTieHash string `json:"-"`
 }
 
 // MagicLinkTTL is how long a magic-link token stays valid from mint.
@@ -53,8 +57,8 @@ func (s *SQLiteStore) CreateMagicLinkToken(ctx context.Context, t *MagicLinkToke
 		t.ExpiresAt = t.CreatedAt.Add(MagicLinkTTL)
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO magic_link_tokens (token_id, token_hash, email, created_at, expires_at, request_ip)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO magic_link_tokens (token_id, token_hash, email, created_at, expires_at, request_ip, browser_tie_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`,
 		t.TokenID,
 		t.TokenHash,
@@ -62,6 +66,7 @@ func (s *SQLiteStore) CreateMagicLinkToken(ctx context.Context, t *MagicLinkToke
 		t.CreatedAt.UTC().Format(time.RFC3339Nano),
 		t.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		t.RequestIP,
+		t.BrowserTieHash,
 	)
 	if err != nil {
 		return fmt.Errorf("insert magic_link_token: %w", err)
@@ -76,12 +81,12 @@ func (s *SQLiteStore) GetMagicLinkTokenByHash(ctx context.Context, tokenHash str
 	t := &MagicLinkToken{}
 	var createdAt, expiresAt, usedAt, requestIP string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT token_id, token_hash, email, created_at, expires_at, used_at, request_ip
+		SELECT token_id, token_hash, email, created_at, expires_at, used_at, request_ip, browser_tie_hash
 		FROM magic_link_tokens
 		WHERE token_hash = ?
 	`, tokenHash).Scan(
 		&t.TokenID, &t.TokenHash, &t.Email,
-		&createdAt, &expiresAt, &usedAt, &requestIP,
+		&createdAt, &expiresAt, &usedAt, &requestIP, &t.BrowserTieHash,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -138,8 +143,8 @@ func (s *PostgresStore) CreateMagicLinkToken(ctx context.Context, t *MagicLinkTo
 		t.ExpiresAt = t.CreatedAt.Add(MagicLinkTTL)
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO magic_link_tokens (token_id, token_hash, email, created_at, expires_at, request_ip)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO magic_link_tokens (token_id, token_hash, email, created_at, expires_at, request_ip, browser_tie_hash)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`,
 		t.TokenID,
 		t.TokenHash,
@@ -147,6 +152,7 @@ func (s *PostgresStore) CreateMagicLinkToken(ctx context.Context, t *MagicLinkTo
 		t.CreatedAt.UTC().Format(time.RFC3339Nano),
 		t.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		t.RequestIP,
+		t.BrowserTieHash,
 	)
 	if err != nil {
 		return fmt.Errorf("insert magic_link_token: %w", err)
@@ -161,12 +167,12 @@ func (s *PostgresStore) GetMagicLinkTokenByHash(ctx context.Context, tokenHash s
 	t := &MagicLinkToken{}
 	var createdAt, expiresAt, usedAt, requestIP string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT token_id, token_hash, email, created_at, expires_at, used_at, request_ip
+		SELECT token_id, token_hash, email, created_at, expires_at, used_at, request_ip, browser_tie_hash
 		FROM magic_link_tokens
 		WHERE token_hash = $1
 	`, tokenHash).Scan(
 		&t.TokenID, &t.TokenHash, &t.Email,
-		&createdAt, &expiresAt, &usedAt, &requestIP,
+		&createdAt, &expiresAt, &usedAt, &requestIP, &t.BrowserTieHash,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

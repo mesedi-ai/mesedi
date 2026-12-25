@@ -45,8 +45,9 @@ package api
 //
 // Switching the requirement on strengthens monitoring, so an admin key
 // may; switching it off weakens it, so only an admin signed in to the
-// dashboard may. With the requirement off nothing here runs: no extra
-// read is made at run end and every pin silences as before.
+// dashboard may. With the requirement off every pin silences. The
+// setting is read once at a run end, and only when a tool of the run is
+// pinned.
 
 import (
 	"context"
@@ -201,12 +202,14 @@ type keyPinLockAtRunEnd struct {
 
 // silencingPins returns the pins of the tool that stand in for the
 // first-seen check and the history checks. With the requirement off
-// that is every pin, with no further read. With it on, only the pins
-// pinSilences accepts; a failed read silences none, so the other checks
-// run.
+// that is every pin. With it on, only the pins pinSilences accepts.
+// rows are the tool's whole pin rows, read with the pins of all the
+// run's tools at once, and pins the hashes the run was just checked
+// against, taken from those same rows.
 func (h *Handlers) silencingPins(
 	ctx context.Context,
-	projectID, toolName string,
+	projectID string,
+	rows []*store.ToolContractPin,
 	pins, firstSeen map[string]string,
 	lock *keyPinLockAtRunEnd,
 ) map[string]string {
@@ -227,16 +230,8 @@ func (h *Handlers) silencingPins(
 		return pins
 	}
 	silencing := map[string]string{}
-	rows, err := h.Store.GetToolContractPinRows(ctx, projectID, toolName)
-	noteCheckError(ctx, err)
-	if err != nil {
-		h.Logger.Warn("read tool pin makers failed; no pin of this tool silences another check for this run",
-			"project_id", projectID, "tool_name", toolName, "error", err.Error())
-		return silencing
-	}
 	for _, p := range rows {
-		// The pin the run was checked against, and no other.
-		if pins[p.Kind] == p.PinnedHash && pinSilences(p, firstSeen[p.Kind]) {
+		if pinSilences(p, firstSeen[p.Kind]) {
 			silencing[p.Kind] = p.PinnedHash
 		}
 	}

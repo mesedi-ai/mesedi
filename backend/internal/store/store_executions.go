@@ -29,6 +29,15 @@ type ExecutionStore interface {
 	// sent and reports whether it was saved now; an id already saved is
 	// left as it is (migration 069).
 	CreateExecutionSent(ctx context.Context, exec *events.Execution, sent string) (bool, error)
+	// CreateEndedExecutionSent is CreateExecutionSent for a run saved
+	// already ended. In the same statement it records that the run's
+	// end-of-run checks are owed, with checksInput, what the checks read
+	// that the row does not hold, and stamps when the run's content came
+	// by the store's clock, so the background pass checks the run once
+	// it has been quiet (migration 079, run_checks_content.go). A run
+	// that has not ended, and an empty checksInput, are saved as
+	// CreateExecutionSent saves them.
+	CreateEndedExecutionSent(ctx context.Context, exec *events.Execution, sent, checksInput string) (bool, error)
 	// GetRunStart returns the start's fingerprint of projectID's run
 	// with that id, or nil when the project has no run with that id. Run
 	// ids are unique within a project, never across projects.
@@ -55,19 +64,24 @@ type ExecutionStore interface {
 	// read.
 	GetRunChecks(ctx context.Context, executionID, projectID string) (RunChecks, error)
 	// MarkRunChecksFinished records that the checks ran to the end at
-	// `at`, for the save of the run's end named save, drops the saved
-	// input and ends the lease. It applies only while the run is still
-	// awaiting the checks of this same input: a run end saved again
-	// since, by any process, is left for its own checks. It reports
-	// whether it applied.
+	// `at`, for the save of the run's end named save, moves the saved
+	// input to the place of the last finished checks' input and ends the
+	// lease. It applies only while the run is still awaiting the checks
+	// of this same input: a run end saved again since, by any process,
+	// and a run that was saved an event since, are left for their own
+	// checks. It reports whether it applied.
 	MarkRunChecksFinished(ctx context.Context, executionID, projectID, checksInput, save string, at time.Time) (bool, error)
 	// ClaimRunChecks takes the lease on one ended run for claim.Holder:
 	// it counts an attempt and stamps the checks as started now, only if
 	// the run is still awaiting its checks, has fewer than maxAttempts
 	// attempts, and either was last started claim.Length ago or longer
-	// or, when claim.Released, is held by no process. The stamp and the
-	// test use the store's clock. One statement, so of two processes
-	// claiming the same run one gets it.
+	// or, when claim.Released, is held by no process. A claim that is
+	// not Released also takes a run that received content after it
+	// ended which no claim has started the checks for and no process
+	// holds, and takes no run whose late content is newer than
+	// claim.Quiet (RunChecksClaim). The stamp and the tests use the
+	// store's clock. One statement, so of two processes claiming the
+	// same run one gets it.
 	ClaimRunChecks(ctx context.Context, ref RunChecksRef, claim RunChecksClaim, maxAttempts int) (RunChecks, bool, error)
 	// ReleaseRunChecks ends holder's lease on the run without marking
 	// the checks finished: the run stays awaiting them, and when they
@@ -76,17 +90,33 @@ type ExecutionStore interface {
 	// hold the lease.
 	ReleaseRunChecks(ctx context.Context, executionID, projectID, holder string) error
 	// ListRunsAwaitingChecks lists ended runs that ClaimRunChecks would
-	// give the background pass with a lease of that length, a project
-	// at a time: the projects after page.AfterProject in the order of
-	// their ids, at most page.Projects of them, and of each project its
-	// runs longest waiting first, at most page.PerProject of them. So
-	// no number of runs in one project keeps another project's runs
-	// off the list.
+	// give the background pass with a lease of that length and the quiet
+	// time page.Quiet, a project at a time: the projects after
+	// page.AfterProject in the order of their ids, at most page.Projects
+	// of them, and of each project its runs longest waiting first, at
+	// most page.PerProject of them. So no number of runs in one project
+	// keeps another project's runs off the list.
 	ListRunsAwaitingChecks(ctx context.Context, lease time.Duration, maxAttempts int, page RunChecksPage) ([]RunChecksRef, error)
 	// CountRunsAwaitingChecks counts the project's ended runs that await
 	// their checks: those with fewer than maxAttempts counted attempts,
 	// and those that reached it.
 	CountRunsAwaitingChecks(ctx context.Context, projectID string, maxAttempts int) (RunChecksCount, error)
+	// KeepRunStop saves a stop on a run that is still going: the reason
+	// replaces the reason of an earlier stop, and `at` is kept as when
+	// the stop was asked only if no earlier stop was (migration 080,
+	// run_stop.go). The test of "still going" is in the same statement.
+	// It reports whether the stop was saved, with the row's stop state.
+	// For a run that has ended nothing is saved and the state says
+	// Ended; for a run the project does not have the error is
+	// ErrNotFound.
+	KeepRunStop(ctx context.Context, executionID, projectID, reason string, at time.Time) (RunStop, bool, error)
+	// GetRunStop returns what the run's row says about a stop asked of
+	// it, or ErrNotFound.
+	GetRunStop(ctx context.Context, executionID, projectID string) (RunStop, error)
+	// MarkRunStopDelivered records `at` as when the run's stop was first
+	// written to a listener. It applies only to a run that has a stop
+	// with no delivery recorded, and reports whether it applied.
+	MarkRunStopDelivered(ctx context.Context, executionID, projectID string, at time.Time) (bool, error)
 	// PauseExecution transitions a started execution into the
 	// awaiting_human state. Atomically sets paused_at
 	// to the supplied timestamp, increments pause_count, and sets

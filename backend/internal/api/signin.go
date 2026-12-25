@@ -72,6 +72,17 @@ import (
 type SigninRequest struct {
 	Email  string `json:"email"`
 	Source string `json:"source"`
+	// BrowserTie is the tie of the browser that began this sign-in, as
+	// POST /auth/signin-begin gave it to the dashboard page
+	// (signin_tie.go). Only that browser is signed in at the last step
+	// without being asked. Left out, or not a tie, the sign-in is tied
+	// to no browser and every browser is asked.
+	BrowserTie string `json:"browser_tie,omitempty"`
+	// BrowserTieHash is for a sign-in by emailed link: what GET
+	// /magic-link/verify returned, the SHA-256 of the tie of the
+	// browser that asked for the link. Read only when BrowserTie is not
+	// a tie.
+	BrowserTieHash string `json:"browser_tie_hash,omitempty"`
 }
 
 // SigninResponse is the wire shape returned on a successful /signin.
@@ -177,6 +188,9 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			"source must be 'sso_login' or 'magic_link'")
 		return
 	}
+	// Which browser began this sign-in, as the SHA-256 the rows keep.
+	// Empty when the dashboard server sent no tie.
+	browserTieHash := signInTieHashFrom(req.BrowserTie, req.BrowserTieHash)
 
 	// 4. Look up the most recent project for this email. 404 is the
 	//    expected "no account" response; the dashboard server's
@@ -194,6 +208,21 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			"failed to look up account: "+err.Error())
 		return
 	}
+
+	// 4b. Find out whether this person switched the second step on,
+	//     before anything is saved. When that cannot be read, nobody
+	//     is signed in on the first step alone: the request is
+	//     refused, no key and no audit row is left behind, and the
+	//     person signs in again.
+	_, totpErr := h.Store.GetUserTOTP(r.Context(), email)
+	if totpErr != nil && !errors.Is(totpErr, store.ErrNotFound) {
+		h.Logger.Error("signin: refused, the second step could not be looked up",
+			"error", totpErr.Error(), "email", cleanLogText(email))
+		writeError(w, http.StatusInternalServerError,
+			"the second step of this sign-in could not be checked, so nobody was signed in: sign in again")
+		return
+	}
+	secondStepOn := totpErr == nil
 
 	// 5. Mint a fresh API key bound to that project. Tagged with
 	//    source = request.source and expires_at = now + 7 days so
@@ -279,7 +308,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	//     the identity is verified (SSO or magic link); we just
 	//     gate the SESSION (the long-lived browser cookie) behind
 	//     the second factor.
-	if _, totpErr := h.Store.GetUserTOTP(r.Context(), email); totpErr == nil {
+	if secondStepOn {
 		rawPending, pendingRow, mintErr := mintPending2FAToken(email, now)
 		if mintErr != nil {
 			h.Logger.Error("signin: mint pending 2fa token failed",
@@ -288,6 +317,9 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 				"failed to mint pending 2fa token: "+mintErr.Error())
 			return
 		}
+		// The code issued after the second step is tied to the same
+		// browser this sign-in was begun in.
+		pendingRow.BrowserTieHash = browserTieHash
 		if perr := h.Store.CreatePending2FAToken(r.Context(), pendingRow); perr != nil {
 			h.Logger.Error("signin: persist pending 2fa token failed",
 				"error", perr.Error(), "email", cleanLogText(email))
@@ -311,15 +343,6 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 			Warning:               "Two-factor authentication is enabled. Enter your 6-digit code to finish signing in.",
 		})
 		return
-	} else if !errors.Is(totpErr, store.ErrNotFound) {
-		// Unexpected DB error reading user_totp. Logging and falling
-		// through to the normal session mint is the safer call: a
-		// transient DB hiccup must NOT silently invalidate 2FA, but
-		// it also MUST NOT block sign-in altogether (the customer
-		// would be left unable to recover). The next successful
-		// signin lookup will gate again.
-		h.Logger.Warn("signin: GetUserTOTP failed (allowing without 2fa for this request)",
-			"error", totpErr.Error(), "email", cleanLogText(email))
 	}
 
 	// 6b. Issue the one-time handoff code the browser carries to
@@ -328,7 +351,7 @@ func (h *Handlers) HandleSignin(w http.ResponseWriter, r *http.Request) {
 	//     (session_handoff.go). Best-effort: a failure here does NOT
 	//     roll back the signin because the API-key path still works
 	//     for legacy / SDK consumers.
-	handoffCode, handoffExpiresAt, handoffErr := h.issueSessionHandoffCode(r, email, project.ProjectID, false, now)
+	handoffCode, handoffExpiresAt, handoffErr := h.issueSessionHandoffCode(r, email, project.ProjectID, false, browserTieHash, now)
 	if handoffErr != nil {
 		h.Logger.Warn("signin: issue session handoff code failed (API-key path still works)",
 			"error", handoffErr.Error(), "email", cleanLogText(email), "project_id", project.ProjectID)

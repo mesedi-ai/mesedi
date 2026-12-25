@@ -336,13 +336,17 @@ func TestPinsThatNeedNoConfirmationSilenceAtOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			rows, err := p.h.Store.GetToolContractPinRows(context.Background(), p.project, pinTool)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var lock keyPinLockAtRunEnd
-			if got := p.h.silencingPins(context.Background(), p.project, pinTool, pins, firstSeen, &lock); len(got) != 1 || !lock.on {
+			if got := p.h.silencingPins(context.Background(), p.project, rows, pins, firstSeen, &lock); len(got) != 1 || !lock.on {
 				t.Fatalf("a key's pin equal to the first-seen hash silences %v (requirement on: %v); want it to silence", got, lock.on)
 			}
 			// The same pin against a different first-seen hash does not.
 			moved := map[string]string{detectors.PinKindDescription: detectors.DescriptionHash(textMoved)} // max: one hash
-			if got := p.h.silencingPins(context.Background(), p.project, pinTool, pins, moved, &lock); len(got) != 0 {
+			if got := p.h.silencingPins(context.Background(), p.project, rows, pins, moved, &lock); len(got) != 0 {
 				t.Fatalf("a key's pin that differs from the first-seen hash silences %v", got)
 			}
 			p.run(textAtRest)
@@ -604,22 +608,28 @@ func TestTheConfirmRouteIsRegistered(t *testing.T) {
 	}
 }
 
-// pinReadCounter counts the reads the requirement adds at run end, and
-// can fail them.
+// pinReadCounter counts the reads a run end makes for pins and for the
+// requirement, and can fail them.
 type pinReadCounter struct {
 	store.Store
 	rows     atomic.Int64
+	perTool  atomic.Int64
 	settings atomic.Int64
 	failRows atomic.Bool
 	failLock atomic.Bool
 }
 
-func (s *pinReadCounter) GetToolContractPinRows(ctx context.Context, projectID, toolName string) ([]*store.ToolContractPin, error) {
+func (s *pinReadCounter) ToolContractPinsOfRun(ctx context.Context, executionID, projectID string) ([]*store.ToolContractPin, error) {
 	s.rows.Add(1)
 	if s.failRows.Load() {
 		return nil, errors.New("pin rows cannot be read")
 	}
-	return s.Store.GetToolContractPinRows(ctx, projectID, toolName)
+	return s.Store.ToolContractPinsOfRun(ctx, executionID, projectID)
+}
+
+func (s *pinReadCounter) GetToolContractPins(ctx context.Context, projectID, toolName string) (map[string]string, error) {
+	s.perTool.Add(1)
+	return s.Store.GetToolContractPins(ctx, projectID, toolName)
 }
 
 func (s *pinReadCounter) GetProjectDetectorThreshold(ctx context.Context, projectID, detector, key string) (*store.DetectorThreshold, error) {
@@ -632,10 +642,11 @@ func (s *pinReadCounter) GetProjectDetectorThreshold(ctx context.Context, projec
 	return s.Store.GetProjectDetectorThreshold(ctx, projectID, detector, key)
 }
 
-// With the requirement off a run end makes none of the reads it adds:
-// the setting is not read for a run with no pinned tool, and the pin
-// rows are never read. With it on, a read that fails holds the key's
-// pin back instead of letting it silence.
+// The requirement adds no read of the pins: a run end reads the pins of
+// all its tools once, whether the requirement is on or off, and never
+// again for one tool. The setting is not read for a run with no pinned
+// tool, and once for a run with one. With the requirement on, a read
+// that fails holds the key's pin back instead of letting it silence.
 func TestTheRequirementAddsNoReadsWhenOffAndFailsClosedWhenOn(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, c *chainHarness, project string) {
 		counter := &pinReadCounter{Store: c.h.Store}
@@ -643,17 +654,19 @@ func TestTheRequirementAddsNoReadsWhenOffAndFailsClosedWhenOn(t *testing.T) {
 		p := newPinLockHarness(t, c, project)
 		p.run(textAtRest)
 		p.run(textAtRest)
-		if counter.settings.Load() != 0 || counter.rows.Load() != 0 {
-			t.Fatalf("runs with no pinned tool read the setting %d times and the pin rows %d times; want neither",
-				counter.settings.Load(), counter.rows.Load())
+		if counter.settings.Load() != 0 || counter.rows.Load() != 2 || counter.perTool.Load() != 0 {
+			t.Fatalf("two runs with no pinned tool read the setting %d times, the pins of the run %d times and of one tool %d times; want 0, 2 and 0",
+				counter.settings.Load(), counter.rows.Load(), counter.perTool.Load())
 		}
 		if rec := p.pin(agentKey, textMoved); rec.Code != http.StatusOK {
 			t.Fatalf("pin: %d %s", rec.Code, rec.Body.String())
 		}
+		// Saving a pin reads the tool's pins; a run end does not.
+		perTool := counter.perTool.Load()
 		p.run(textMoved)
-		if counter.settings.Load() != 1 || counter.rows.Load() != 0 {
-			t.Fatalf("with the requirement off, a run with a pinned tool read the setting %d times and the pin rows %d times; want 1 and 0",
-				counter.settings.Load(), counter.rows.Load())
+		if counter.settings.Load() != 1 || counter.rows.Load() != 3 || counter.perTool.Load() != perTool {
+			t.Fatalf("with the requirement off, a run with a pinned tool read the setting %d times, the pins of the run %d times and of one tool %d times; want 1, 3 and 0",
+				counter.settings.Load(), counter.rows.Load(), counter.perTool.Load()-perTool)
 		}
 		if got := p.alerts(); len(got) != 0 {
 			t.Fatalf("with the requirement off: %v", got)
@@ -676,10 +689,16 @@ func TestTheRequirementAddsNoReadsWhenOffAndFailsClosedWhenOn(t *testing.T) {
 		if got := p.alerts(); got[firstSeenAlert(textMoved)] != 1 {
 			t.Fatalf("a confirmed pin did not silence: %v", got)
 		}
+		before := counter.rows.Load()
+		perTool = counter.perTool.Load()
 		counter.failRows.Store(true)
 		p.run(textMoved)
 		if got := p.alerts(); got[firstSeenAlert(textMoved)] != 2 {
 			t.Fatalf("with the pin rows unreadable the pin still silenced: %v", got)
+		}
+		if got := counter.rows.Load() - before; got != 1 || counter.perTool.Load() != perTool {
+			t.Fatalf("with the requirement on, a run end read the pins of the run %d times and of one tool %d times; want 1 and 0",
+				got, counter.perTool.Load()-perTool)
 		}
 	})
 }
@@ -688,8 +707,8 @@ func TestTheRequirementAddsNoReadsWhenOffAndFailsClosedWhenOn(t *testing.T) {
 // when those records could not be read or written.
 type noFirstSeen struct{ store.Store }
 
-func (noFirstSeen) GetToolFirstSeen(context.Context, string, string) (map[string]string, error) {
-	return map[string]string{}, nil // max: empty
+func (noFirstSeen) ToolFirstSeenOfRun(context.Context, string, string) (map[string]map[string]string, error) {
+	return map[string]map[string]string{}, nil // max: empty
 }
 
 // The history checks are held to the same rule as the first-seen check.

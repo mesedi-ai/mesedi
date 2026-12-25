@@ -45,13 +45,24 @@ package api
 //
 //   - It looks once a minute, gives at most runChecksPerPass turns a
 //     pass, reads the list of waiting runs at most runChecksListsPerPass
-//     times a pass, and checks one run at a time.
+//     times a pass, and checks one run at a time. It looks sooner in two
+//     cases only (sleep, nextWait): when content this process saved to
+//     an ended run comes due, and runChecksBacklogWait after a pass that
+//     gave every one of its turns, which is a pass that left runs
+//     waiting. Neither shortens the longer wait after a pass the
+//     database failed.
 //   - A run is left alone until runChecksLease after its checks were
 //     last started, so it never runs beside the request that ended the
 //     run, and one run is tried at most once every lease. That holds
 //     after checks that ended without finishing too: giving up the
 //     lease does not change when they were last started. The database
 //     judges that, by its own clock (store/run_checks.go).
+//   - A run that received content after it ended (a run saved already
+//     ended, an event saved to an ended run: run_checks_content.go) is
+//     taken once that content has been quiet for runChecksQuiet,
+//     whatever its last start, when no process holds it and no claim
+//     has started its checks since the content came. After such a start
+//     it is tried again like any run, once every lease.
 //   - Each run's memory is taken from the server's budget before the
 //     run is claimed, so a busy server spends no attempt. A run passed
 //     over this way is not tried again in the same pass; its project's
@@ -103,6 +114,13 @@ const (
 	// database keeps failing them, and the longest a project whose
 	// checks keep failing is left alone.
 	runChecksMaxWait = 15 * time.Minute
+	// runChecksBacklogWait is the wait before the next pass after a pass
+	// that gave every one of its turns. Such a pass stopped at its limit
+	// with runs still waiting, so the next one goes on where it stopped
+	// without a minute's wait. A tool that saves each call as one
+	// finished run sends every run's checks to the pass; a minute
+	// between passes would check 20 of them a minute at most.
+	runChecksBacklogWait = time.Second
 )
 
 // RunChecksScheduler runs the pass. Start it once; it stops when its
@@ -134,6 +152,8 @@ type RunChecksScheduler struct {
 	// now replaces the clock the waits are counted on when a test sets
 	// it. It measures lengths of time on this process only.
 	now func() time.Time
+	// tookAll is whether the last pass gave every one of its turns.
+	tookAll bool
 }
 
 // projectWait is how long a project whose run's checks failed is left
@@ -184,29 +204,86 @@ func (s *RunChecksScheduler) run(ctx context.Context) {
 	s.Logger.Info("run_checks_scheduler: started", "interval", s.interval().String())
 	wait := s.interval()
 	for {
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !s.sleep(ctx, wait) {
 			s.Logger.Info("run_checks_scheduler: shutting down")
 			return
-		case <-t.C:
 		}
 		wait = s.nextWait(wait, s.Pass(ctx))
 	}
 }
 
-// nextWait is the wait before the next pass: the interval after a pass
-// the database let through, and twice the last wait, up to
-// runChecksMaxWait, after one it failed.
+// sleep waits for the next pass and reports false when ctx has ended,
+// whatever else is due by then. The wait is `wait`, and less when
+// content this process saved to an ended run comes due sooner
+// (runChecksDue). A wait made longer by a pass the database failed is
+// kept whole: nothing brings that look forward.
+func (s *RunChecksScheduler) sleep(ctx context.Context, wait time.Duration) bool {
+	due := &s.Handlers.runChecks.due
+	changed := due.signal()
+	whole := time.NewTimer(wait)
+	defer whole.Stop()
+	for {
+		// sooner fires when noted content comes due; without any it
+		// does not fire before the whole wait is over.
+		sooner := time.NewTimer(wait)
+		if at, ok := due.next(); ok && wait <= s.interval() {
+			sooner.Reset(time.Until(at))
+		}
+		select {
+		case <-ctx.Done():
+			sooner.Stop()
+			return false
+		case <-whole.C:
+			sooner.Stop()
+			return ctx.Err() == nil
+		case <-sooner.C:
+			return ctx.Err() == nil
+		case <-changed:
+			// Content was noted while waiting: look when it comes due.
+			sooner.Stop()
+		}
+	}
+}
+
+// nextWait is the wait before the next pass. After a pass the database
+// let through it is the interval, or runChecksBacklogWait when that
+// pass gave every one of its turns. After a pass the database failed
+// it is twice the last wait, counted from no less than the interval,
+// up to runChecksMaxWait.
 func (s *RunChecksScheduler) nextWait(last time.Duration, passed bool) time.Duration {
 	if passed {
+		if s.gaveEveryTurn() && runChecksBacklogWait < s.interval() {
+			return runChecksBacklogWait
+		}
 		return s.interval()
+	}
+	if last < s.interval() {
+		last = s.interval()
 	}
 	if last *= 2; last > runChecksMaxWait {
 		last = runChecksMaxWait
 	}
 	return last
+}
+
+// gaveEveryTurn reports whether the last pass gave every one of its
+// turns, and noteTurns records how many a pass gave.
+func (s *RunChecksScheduler) gaveEveryTurn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tookAll
+}
+
+func (s *RunChecksScheduler) noteTurns(turns int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tookAll = turns >= runChecksPerPass
+}
+
+// quiet is how long late content must have been quiet before the pass
+// takes its run.
+func (s *RunChecksScheduler) quiet() time.Duration {
+	return s.Handlers.runChecks.quietFor()
 }
 
 // left reports whether the project is being left alone after a failed
@@ -291,14 +368,17 @@ const (
 // false: their project is left alone for a while, and the pass goes on.
 func (s *RunChecksScheduler) Pass(ctx context.Context) bool {
 	s.forget()
+	// Content noted as due by now is this pass's to find.
+	s.Handlers.runChecks.due.looked(time.Now())
 	// The runs passed over in this pass, so a project's next turn goes
 	// to its next run.
 	passed := make(map[string]bool) // max: runChecksPerPass entries, one per turn; dropped when the pass ends
 	// lapFromStart is whether the lap now under way began at the ring's
 	// start; lapTurns counts the turns given in it.
 	turns, lapTurns, lapFromStart := 0, 0, s.place() == ""
+	defer func() { s.noteTurns(turns) }()
 	for lists := 0; lists < runChecksListsPerPass && turns < runChecksPerPass && ctx.Err() == nil; lists++ {
-		page := store.RunChecksPage{AfterProject: s.place(), Projects: runChecksPerPass, PerProject: runChecksPerPass}
+		page := store.RunChecksPage{AfterProject: s.place(), Projects: runChecksPerPass, PerProject: runChecksPerPass, Quiet: s.quiet()}
 		refs, err := s.Store.ListRunsAwaitingChecks(ctx, s.lease(), runChecksMaxAttempts, page)
 		if err != nil {
 			s.Logger.Warn("run_checks_scheduler: listing runs awaiting their checks failed", "error", err.Error())
@@ -396,7 +476,7 @@ func (s *RunChecksScheduler) checkOne(ctx context.Context, ref store.RunChecksRe
 	// time limit is counted on this process's clock from before the
 	// claim, so it ends before the lease the claim stamps does.
 	deadline := time.Now().Add(h.runChecks.timeLimit())
-	claim := store.RunChecksClaim{Holder: h.runChecks.holder(), Length: s.lease()}
+	claim := store.RunChecksClaim{Holder: h.runChecks.holder(), Length: s.lease(), Quiet: s.quiet()}
 	state, claimed, err := s.Store.ClaimRunChecks(ctx, ref, claim, runChecksMaxAttempts)
 	if err != nil || !claimed {
 		unlock()
@@ -439,9 +519,18 @@ func (s *RunChecksScheduler) checkOne(ctx context.Context, ref store.RunChecksRe
 	// In this goroutine, one run at a time. It gives back the account.
 	h.runChecksWorker(ref.ProjectID, ref.ExecutionID, run)
 	if run.finished {
-		s.Logger.Info("run_checks_scheduler: finished a run's interrupted checks",
+		s.Logger.Info("run_checks_scheduler: finished a run's checks",
 			"execution_id", ref.ExecutionID, "project_id", ref.ProjectID, "attempt", state.Attempts)
 		return runChecksDone
+	}
+	if h.overtakenByContent(ref.ProjectID, ref.ExecutionID, state.Input) {
+		// Not a failed turn: the checks ran to their end, and content
+		// that reached the run meanwhile owes it another set. The run
+		// waits for its quiet time like any other, and its project is
+		// not left alone for it.
+		s.Logger.Info("run_checks_scheduler: content reached a run while its checks ran; they will run again",
+			"execution_id", ref.ExecutionID, "project_id", ref.ProjectID)
+		return runChecksSkipped
 	}
 	if state.Attempts >= runChecksMaxAttempts {
 		s.Logger.Error("run_checks_scheduler: giving up on a run's checks after the last attempt; the run stays marked as not checked",

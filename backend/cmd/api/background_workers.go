@@ -123,7 +123,9 @@ func startBackgroundWorkers(
 	// End-of-run checks pass. Once a minute it finds ended runs whose
 	// checks did not finish (the server stopped, the database failed
 	// part way, the checks reached their time limit) and runs them
-	// again, a few runs a pass and one at a time. A pass cut short
+	// again, a few runs a pass and one at a time. It also checks runs
+	// saved already ended and runs sent an event after their end, once
+	// they have been quiet for half a minute. A pass cut short
 	// costs one counted attempt on one run, and the next pass after the
 	// lease takes the run up again, so an abrupt stop is recoverable
 	// (internal/api/run_checks_scheduler.go).

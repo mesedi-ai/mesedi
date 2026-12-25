@@ -197,9 +197,15 @@ type IdentityStore interface {
 	// CreateSessionHandoffCode + UseSessionHandoffCode back the one-time
 	// code a finished sign-in is handed to the API with, so the API sets
 	// the session cookie for its own address alone. See
-	// store/session_handoff_codes.go and migration 074.
+	// store/session_handoff_codes.go and migration 074. The other three
+	// are for a browser that did not begin the sign-in (migration 081):
+	// the code is read without being used, held for the page that asks
+	// to continue, and used by that page's continue.
 	CreateSessionHandoffCode(ctx context.Context, c *SessionHandoffCode) error
 	UseSessionHandoffCode(ctx context.Context, codeHash string, usedAt time.Time) (*SessionHandoffCode, error)
+	GetSessionHandoffCode(ctx context.Context, codeHash string) (*SessionHandoffCode, error)
+	HoldSessionHandoffCodeForConfirmation(ctx context.Context, codeHash, confirmHash string, until time.Time) error
+	UseSessionHandoffConfirmation(ctx context.Context, confirmHash string, usedAt time.Time) (*SessionHandoffCode, error)
 
 	// User TOTP, backup codes, pending 2FA tokens, and session
 	// passed_2fa flag, back the customer-facing two-factor

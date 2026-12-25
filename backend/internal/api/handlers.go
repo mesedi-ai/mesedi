@@ -60,6 +60,10 @@ type Handlers struct {
 	// HaltStreamKeepalive replaces the 15 seconds between a halt
 	// stream's keepalive comments when set; tests shorten it.
 	HaltStreamKeepalive time.Duration
+	// HaltStopCheckEvery replaces the 5 seconds between a halt stream's
+	// reads of its run's kept stop when set (stop_kept.go); tests
+	// shorten it.
+	HaltStopCheckEvery time.Duration
 	// DashboardURL is the public origin of the React dashboard
 	// (e.g. https://app.mesedi.ai). Used to build deep-links in
 	// webhook payloads and Discord embeds. When empty, the dispatcher
@@ -231,6 +235,21 @@ func (h *Handlers) RegisterPublicRoutes(mux *http.ServeMux) {
 	// cannot be guessed; a wrong code costs one update by its hash,
 	// which matches nothing.
 	mux.HandleFunc("GET /auth/session-handoff", h.HandleSessionHandoff)
+	// The page a browser that did not begin the sign-in is sent to, and
+	// its two buttons (session_handoff_confirm.go). Public: the browser
+	// has no session yet, and the ticket in its cookie is what lets it
+	// see the page and press continue. RateLimit posture: none per
+	// caller, as above: a ticket is 256 random bits, single use, valid
+	// for 10 minutes. Idempotency: the page changes nothing; a button
+	// pressed twice uses the row once and the second press is refused.
+	mux.HandleFunc("GET /auth/session-handoff/confirm", h.HandleSignInConfirmPage)
+	mux.HandleFunc("POST /auth/session-handoff/confirm", h.HandleSignInConfirm)
+	// Where a dashboard page gets the tie between a sign-in and its
+	// browser before the sign-in starts (signin_tie.go). Public: nobody
+	// is signed in yet. It reads and saves nothing, answers only the
+	// dashboard's own pages, and asking again gives the same tie, so it
+	// needs no idempotency key and no per-caller limit.
+	mux.HandleFunc("POST /auth/signin-begin", h.HandleSignInBegin)
 	// Stripe webhook receiver. Public because Stripe POSTs server-
 	// to-server with no bearer; authenticity is verified inside the
 	// handler via the Stripe-Signature header against the configured

@@ -1,317 +1,152 @@
-// Tool-schema-drift detection, carved out of HandleUpdateExecution
-// on 2026-09-09 (the split's second carve) so the shape-change
-// ranking could land in a named home instead of the interior of a
-// 1,400-line function. The body moved by exact line range with three
-// disclosed substitutions: patch.Status and two reads of
-// detectorThresholds.ToolSchemaDrift became the patchStatus and
-// driftThresholds parameters.
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/mesedi-ai/mesedi/backend/attest/events"
 	"mesedi/backend/internal/detectors"
-	"mesedi/backend/internal/store"
 )
 
-// runToolSchemaDriftDetector compares each invoked tool's latest
-// return shape against the project's historical majority, checking
-// description drift first (the tool-poisoning class outranks a
-// version bump). At most one drift signal fires per execution.
+// runToolSchemaDriftDetector runs the tool checks at a run's end: for
+// each tool the run called without failing, its pins, the first-seen
+// check, the description history, the declared-schema history and the
+// return shape, in that order. The checks run after semantic_loop:
+// loop-class errors are about the agent's behavior and tool changes
+// about the world's, so resolving the loop first lets an operator see
+// the simpler root cause when both exist.
+//
+// Each kind of history is read once for the whole run, whatever the
+// number of tool names (tool_checks.go): the run's tool names, the
+// first-seen rows, the calls the checks compare, and the pins. So the
+// number of reads does not grow with the number of names.
+//
+// One check reports for a run: the first check, in the order above, of
+// the first tool, in the order the run's tool names are read, that has
+// something to report ends the tool checks. That check raises a finding
+// for every version it judged that differs: every version the run's own
+// calls carried, of return shapes the last one, then the version on the
+// project's most recent call (tool_checks.go says why). So a run that used one changed
+// version gets one finding, and a run that used two gets two, the one
+// it used last first.
 func (h *Handlers) runToolSchemaDriftDetector(r *http.Request, executionID, authProjectID string, patchStatus events.ExecutionStatus, driftThresholds detectors.ToolSchemaDriftThresholds) {
-	//, tool_schema_drift detector. For each tool the
-	// execution invoked successfully, compare the LAST successful
-	// return_value's shape on this execution against the project's
-	// historical roll-up for the same tool. Fires when a previously-
-	// stable tool returns a new shape, catching silent third-party
-	// API version bumps.
-	//
-	// Runs AFTER semantic_loop because:
-	//   - loop-class errors are about the AGENT's behavior; schema
-	//     drift is about the WORLD's behavior; resolving the loop
-	//     first lets SREs see the simpler root cause if both exist.
-	//   - if multiple drift signals fire across multiple tools, only
-	//     the first-found one claims the execution (deterministic
-	//     iteration order via ListToolNamesInExecution's distinct
-	//     scan).
-	if isTerminalStatus(patchStatus) {
-		toolNames, err := h.Store.ListToolNamesInExecution(r.Context(), executionID, authProjectID)
-		noteCheckError(r.Context(), err)
-		if err != nil {
-			h.Logger.Warn("list tool names for schema-drift failed",
-				"execution_id", executionID,
-				"error", err.Error(),
-			)
-		} else {
-			// : per-project cap on return_value bytes used
-			// for fingerprinting. Returns above this threshold are
-			// excluded from the comparison (treated as inconclusive,
-			// mirroring the SDK's "<truncated>" sentinel). Default
-			// 8192 on store error so a transient DB blip can't
-			// silence the detector entirely.
-			// : cascading resolver walks project → org default →
-			// hardcoded constant, emitting a config_fallback
-			// system_event internally on store-layer errors.
-			maxBytes, _ := h.ResolveToolReturnValueMaxBytes(r.Context(), authProjectID)
-			// Every tool in the run gets its first-seen rows, and a
-			// brand-new tool its notice, before the loop below can stop
-			// at the first finding.
-			firstSeen := h.recordToolsFirstSeen(r, executionID, authProjectID, toolNames)
-			var keyPinLock keyPinLockAtRunEnd
-			for _, toolName := range toolNames {
-				// Approval-time pins, checked FIRST. A pin is the
-				// operator's statement of the approved contract, so a
-				// violation outranks every history-derived signal: it
-				// needs no call floor, cannot be poisoned by recent
-				// traffic (the call-three flip the 2026-09-15 radar
-				// named), and when a pin exists it REPLACES the
-				// history-based check for that kind below, so one
-				// contract change never fires two groups.
-				pins, pinErr := h.Store.GetToolContractPins(r.Context(), authProjectID, toolName)
-				noteCheckError(r.Context(), pinErr)
-				if pinErr != nil {
-					h.Logger.Warn("get tool contract pins failed (continuing without pins)",
-						"execution_id", executionID,
-						"tool_name", toolName,
-						"error", pinErr.Error(),
-					)
-					pins = map[string]string{}
-				}
-				if pinFired := h.checkToolContractPins(
-					r, executionID, authProjectID, toolName, pins,
-				); pinFired {
-					break
-				}
-				// The pins that stand in for the checks below: all of
-				// them, unless the project requires a pin made with a
-				// key to be confirmed first (tool_pin_lock.go).
-				silencing := h.silencingPins(r.Context(), authProjectID, toolName, pins, firstSeen[toolName], &keyPinLock)
+	if !isTerminalStatus(patchStatus) {
+		return
+	}
+	ctx := r.Context()
+	toolNames, err := h.Store.ListToolNamesInExecution(ctx, executionID, authProjectID)
+	noteCheckError(ctx, err)
+	if err != nil {
+		h.Logger.Warn("list tool names for schema-drift failed",
+			"execution_id", executionID,
+			"error", err.Error(),
+		)
+		return
+	}
+	// The per-project cap on the size of a return value whose shape is
+	// read. A return above it is not compared, in the run or in the
+	// history, so a project that raises or lowers the cap sees
+	// consistent comparisons. The resolver walks project, then
+	// organization default, then the built-in value, and records a
+	// config_fallback system event itself on a store error, so a
+	// database blip cannot silence the check.
+	maxBytes, _ := h.ResolveToolReturnValueMaxBytes(ctx, authProjectID)
+	if len(toolNames) == 0 {
+		return
+	}
+	facts, factsRead := h.readToolFacts(ctx, executionID, authProjectID, maxBytes, driftThresholds)
+	// Every tool in the run gets its first-seen rows, and a brand-new
+	// tool its notice, before the loop below can stop at the first
+	// finding.
+	firstSeen := h.recordToolsFirstSeen(r, executionID, authProjectID, toolNames, facts, factsRead)
+	pinRows := h.toolPinsOfRun(ctx, executionID, authProjectID)
+	var keyPinLock keyPinLockAtRunEnd
+	for _, toolName := range toolNames {
+		f := facts[toolName]
+		if f == nil {
+			f = &toolFacts{}
+		}
+		// Approval-time pins, checked first. A pin is the operator's
+		// statement of the approved contract, so a violation outranks
+		// every history-derived signal: it needs no call floor and
+		// cannot be outvoted by recent traffic.
+		pins := pinnedHashes(pinRows[toolName])
+		if h.checkToolContractPins(r, executionID, authProjectID, toolName, pins, f) {
+			break
+		}
+		// The pins that stand in for the checks below: all of them,
+		// unless the project requires a pin made with a key to be
+		// confirmed first (tool_pin_lock.go). A pinned half is skipped
+		// by those checks: the pin already compared it with a baseline
+		// the operator chose, and a second finding for the same change
+		// would alert twice.
+		silencing := h.silencingPins(ctx, authProjectID, pinRows[toolName], pins, firstSeen[toolName], &keyPinLock)
 
-				// First-seen contract, checked right after pins: the
-				// first description and declared schema Mesedi recorded
-				// for this tool, fixed for good, so a change on the
-				// second call fires and later traffic cannot outvote
-				// it. A pinned half is skipped inside. See
-				// tool_first_seen.go.
-				if sig, fired := h.detectFirstSeenContractDrift(
-					r.Context(), executionID, authProjectID, toolName, firstSeen[toolName], silencing,
-				); fired {
-					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, sig)
-					if gErr != nil {
-						h.Logger.Warn("tool-first-seen-drift grouping failed (continuing)",
-							"execution_id", executionID,
-							"signature", sig,
-							"error", gErr.Error(),
-						)
-					}
-					h.maybeFireWebhook(r, authProjectID, store.FailureClassToolSchemaDrift, sig, isNew, gErr)
-					break
-				}
+		// First-seen contract: the first description and declared
+		// schema Mesedi recorded for this tool, fixed for good, so a
+		// change on the second call is reported and later traffic
+		// cannot outvote it. See tool_first_seen.go.
+		if sig, fired := detectFirstSeenContractDrift(toolName, f, firstSeen[toolName], silencing); fired {
+			h.raiseToolFinding(r, executionID, authProjectID, sig, "tool-first-seen-drift")
+			break
+		}
 
-				// Description drift, checked BEFORE return-shape
-				// drift. A rewritten description is the signal that a
-				// tool the model trusts was tampered with (the MCP
-				// tool-poisoning class, CVE-2026-75130), whereas a
-				// changed return shape is usually its author shipping
-				// a release. When both moved, the security reading is
-				// the one worth surfacing, and the `break` below means
-				// only one drift signal fires per execution. Skipped
-				// when a description pin exists: the pin already
-				// checked this half against a baseline the operator
-				// chose, and firing history drift on top would alert
-				// twice for one change.
-				if descFired := func() bool {
-					if _, pinned := silencing[detectors.PinKindDescription]; pinned {
-						return false
-					}
-					descSig, fired := h.detectToolDescriptionDrift(
-						r.Context(), authProjectID, executionID, toolName,
-						driftThresholds,
-					)
-					if !fired {
-						return false
-					}
-					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, descSig)
-					if gErr != nil {
-						h.Logger.Warn("tool-description-drift grouping failed (continuing)",
-							"execution_id", executionID,
-							"signature", descSig,
-							"error", gErr.Error(),
-						)
-					}
-					h.maybeFireWebhook(r, authProjectID, store.FailureClassToolSchemaDrift, descSig, isNew, gErr)
-					return true
-				}(); descFired {
-					break
-				}
-
-				// Definition drift, checked BETWEEN description and
-				// return-shape: a changed declared schema is a
-				// contract change (the mcp-pin class), more specific
-				// than a changed return shape and less alarming than
-				// a rewritten description. Same one-signal-per-
-				// execution rule via the break, and the same
-				// pin-supersedes rule as description drift.
-				if defFired := func() bool {
-					if _, pinned := silencing[detectors.PinKindDefinition]; pinned {
-						return false
-					}
-					defSig, fired := h.detectToolDefinitionDrift(
-						r.Context(), authProjectID, executionID, toolName,
-						driftThresholds,
-					)
-					if !fired {
-						return false
-					}
-					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, defSig)
-					if gErr != nil {
-						h.Logger.Warn("tool-definition-drift grouping failed (continuing)",
-							"execution_id", executionID,
-							"signature", defSig,
-							"error", gErr.Error(),
-						)
-					}
-					h.maybeFireWebhook(r, authProjectID, store.FailureClassToolSchemaDrift, defSig, isNew, gErr)
-					return true
-				}(); defFired {
-					break
-				}
-
-				// Return-shape drift, last. Its inputs are gathered here,
-				// after the contract checks, so a tool with no usable
-				// successful return still has its description and
-				// definition checked; the continues below skip only
-				// this step.
-				//
-				// Current-execution shape: query the most recent
-				// successful tool_call for this tool on THIS
-				// execution. The detector compares it against the
-				// project's historical roll-up.
-				currentReturns, err := h.Store.ListSuccessfulToolReturns(r.Context(), authProjectID, toolName, "", 1)
-				noteCheckError(r.Context(), err)
-				if err != nil || len(currentReturns) == 0 {
-					// "" excludes nothing, gets the most recent
-					// project-wide which includes the current
-					// execution. If it returns nothing, skip.
-					continue
-				}
-				if len(currentReturns[0]) > maxBytes {
-					// Exceeds the per-project cap; treat as
-					// non-comparable rather than hashing a partial
-					// or oversized structure.
-					continue
-				}
-				currentShape := detectors.ReturnShapeHash(json.RawMessage(currentReturns[0]))
-				if currentShape == "" {
-					continue
-				}
-				history, err := h.Store.ListSuccessfulToolReturns(r.Context(), authProjectID, toolName, executionID, 100)
-				noteCheckError(r.Context(), err)
-				if err != nil {
-					h.Logger.Warn("list tool-return history failed",
-						"execution_id", executionID,
-						"tool_name", toolName,
-						"error", err.Error(),
-					)
-					continue
-				}
-				shapeCounts := map[string]int{}
-				for _, raw := range history {
-					if len(raw) > maxBytes {
-						// Same cap for history rows, keeps
-						// fingerprint computation symmetric so a
-						// customer raising/lowering the cap sees
-						// consistent comparisons.
-						continue
-					}
-					shape := detectors.ReturnShapeHash(json.RawMessage(raw))
-					if shape == "" {
-						continue
-					}
-					shapeCounts[shape]++
-				}
-				if sig, fired := detectors.DetectSchemaDriftWithThresholds(toolName, currentShape, shapeCounts, driftThresholds); fired {
-					// Rank the drift before emitting anything. A
-					// removed or retyped field is not the same event
-					// as an added one; the kind rides the signature so
-					// breaking and compatible drift form separate
-					// groups an operator can route differently, and
-					// the field-level reasons go to a system event so
-					// nobody has to diff two JSON blobs by hand.
-					sig = sig + ":" + string(h.rankShapeChange(
-						r.Context(), authProjectID, executionID, toolName,
-						currentReturns[0], history, shapeCounts, maxBytes,
-					))
-					isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, authProjectID, sig)
-					if gErr != nil {
-						h.Logger.Warn("tool-schema-drift grouping failed (continuing)",
-							"execution_id", executionID,
-							"signature", sig,
-							"error", gErr.Error(),
-						)
-					}
-					h.maybeFireWebhook(r, authProjectID, store.FailureClassToolSchemaDrift, sig, isNew, gErr)
-					break // one drift signal per execution is enough
-				}
+		// Description history, before the declared schema and the
+		// return shape. A rewritten description is the sign that a tool
+		// the model trusts was tampered with (the MCP tool-poisoning
+		// class, CVE-2026-75130), whereas a changed return shape is
+		// usually its author shipping a release. When both moved, the
+		// security reading is the one worth surfacing.
+		if _, pinned := silencing[detectors.PinKindDescription]; !pinned && len(f.descriptionDrift) > 0 {
+			for _, sig := range f.descriptionDrift {
+				h.raiseToolFinding(r, executionID, authProjectID, sig, "tool-description-drift")
 			}
+			break
+		}
+
+		// Declared-schema history: a contract change (the mcp-pin
+		// class), more specific than a changed return shape and less
+		// alarming than a rewritten description.
+		if _, pinned := silencing[detectors.PinKindDefinition]; !pinned && len(f.schemaDrift) > 0 {
+			for _, sig := range f.schemaDrift {
+				h.raiseToolFinding(r, executionID, authProjectID, sig, "tool-definition-drift")
+			}
+			break
+		}
+
+		// Return shape, last, so a tool with no usable return still has
+		// its description and declared schema checked.
+		if len(f.shapeDrift) > 0 {
+			for _, drift := range f.shapeDrift {
+				h.noteShapeChange(r, authProjectID, executionID, toolName, drift)
+				h.raiseToolFinding(r, executionID, authProjectID, drift.signature, "tool-schema-drift")
+			}
+			break
 		}
 	}
 }
 
-// rankShapeChange classifies the fired drift against the same
-// majority baseline the detector used, returning the kind that is
-// appended to the group signature. The baseline's structural shape is
-// recovered by rehashing history rows until one matches the dominant
-// hash; the classifier needs the shape string itself, which the hash
-// deliberately discards.
-//
-// Reasons (dotted-path diffs like "result.price: number -> string")
-// are recorded as a system event, capped at ten, and logged. Failure
-// to classify is not failure to detect: an unrecoverable baseline
-// ranks as indeterminate rather than silencing the signal.
-func (h *Handlers) rankShapeChange(
-	ctx context.Context,
-	authProjectID, executionID, toolName string,
-	currentRaw []byte,
-	history [][]byte,
-	shapeCounts map[string]int,
-	maxBytes int,
-) detectors.ShapeChangeKind {
-	dominantHash, _, _ := detectors.DominantShape(shapeCounts)
-	baselineShape := ""
-	for _, raw := range history {
-		if len(raw) > maxBytes {
-			continue
-		}
-		if detectors.ReturnShapeHash(json.RawMessage(raw)) == dominantHash {
-			baselineShape = detectors.ReturnShape(json.RawMessage(raw))
-			break
-		}
-	}
-	change := detectors.ClassifyShapeChange(baselineShape, detectors.ReturnShape(json.RawMessage(currentRaw)))
-
-	reasons := change.Reasons
-	if len(reasons) > 10 {
-		reasons = reasons[:10]
-	}
+// noteShapeChange logs how a return-shape finding was ranked and records
+// it as a system event, with the field-level reasons (dotted-path diffs
+// like "result.price: number -> string"), so nobody has to diff two
+// JSON blobs by hand. The finding was ranked against the same majority
+// shape the check compared with (toolFactsReader.finish); a baseline
+// that cannot be read back ranks as indeterminate and the finding is
+// still raised.
+func (h *Handlers) noteShapeChange(r *http.Request, authProjectID, executionID, toolName string, drift shapeDrift) {
 	h.Logger.Info("tool-schema-drift ranked",
 		"execution_id", executionID,
 		"tool_name", toolName,
-		"kind", string(change.Kind),
-		"reasons", reasons,
+		"kind", string(drift.kind),
+		"reasons", drift.reasons,
 	)
 	h.recordSystemEventForProject(
-		ctx,
+		r.Context(),
 		authProjectID, "tool_schema_drift",
 		"shape_change_ranked", "tool", toolName,
 		map[string]any{
 			"execution_id": executionID,
-			"kind":         string(change.Kind),
-			"reasons":      reasons,
+			"kind":         string(drift.kind),
+			"reasons":      drift.reasons,
 		},
 	)
-	return change.Kind
 }

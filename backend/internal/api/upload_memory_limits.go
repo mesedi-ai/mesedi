@@ -321,9 +321,12 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// writeUploadMemoryBusy is the busy answer of the memory budget. It
+// states its length, so a request that was cut off can put it on the
+// wire whole before its connection is closed (cut_off_connection.go).
 func writeUploadMemoryBusy(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", strconv.Itoa(uploadRetryAfterSec))
-	writeError(w, http.StatusTooManyRequests, fmt.Sprintf(
+	writeErrorWhole(w, http.StatusTooManyRequests, fmt.Sprintf(
 		"the server is holding as much in memory for requests as its budget allows (%s); try again in %d seconds",
 		uploadMemoryEnv, uploadRetryAfterSec))
 }

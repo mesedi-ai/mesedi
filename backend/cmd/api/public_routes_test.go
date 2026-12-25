@@ -88,11 +88,25 @@ var publicRoutes = map[string]string{
 	"POST /auth/logout": "Clears the session. Must work even when the session is already " +
 		"invalid, which is precisely when auth would reject it.",
 
-	"GET /auth/session-handoff": "Redeems the one-time code that /signin or /auth/2fa-verify " +
-		"issued after a finished sign-in, sets the session cookie for the API's own address and " +
-		"redirects to the dashboard. The person is by definition not yet signed in; the single-use, " +
-		"60-second code in the URL IS the credential, and the redirect target is checked against " +
-		"the configured dashboard address.",
+	"GET /auth/session-handoff": "Takes the one-time code that /signin or /auth/2fa-verify " +
+		"issued after a finished sign-in. The browser that began the sign-in gets the session " +
+		"cookie for the API's own address and is redirected to the dashboard; any other browser " +
+		"is sent to the page that asks first. The person is by definition not yet signed in; the " +
+		"single-use, 60-second code in the URL IS the credential, and the redirect target is " +
+		"checked against the configured dashboard address.",
+
+	"GET /auth/session-handoff/confirm": "The page that names the account and asks before a " +
+		"sign-in continues in a browser that did not begin it. The person is not yet signed in; " +
+		"the single-use ticket in the browser's HttpOnly cookie, good for 10 minutes, IS the " +
+		"credential, and without it the page shows nothing.",
+
+	"POST /auth/session-handoff/confirm": "The two buttons of that page. Not yet signed in, for " +
+		"the same reason. Accepted only from the API's own page (the browser's Sec-Fetch-Site " +
+		"or Origin mark), with the ticket cookie and the value only that page holds.",
+
+	"POST /auth/signin-begin": "Gives a dashboard page the tie between a sign-in and its " +
+		"browser before the sign-in starts, so nobody is signed in yet. It reads and saves " +
+		"nothing, and answers only the dashboard's own pages.",
 
 	"POST /auth/2fa-verify": "Second factor, submitted mid-login. The user is by definition " +
 		"not yet fully authenticated at this point.",

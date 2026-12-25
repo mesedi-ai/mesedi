@@ -118,25 +118,26 @@
       return r.json();
     }
 
-    // Operator-triggered halt, POST /executions/{id}/halt to the
-    // backend, which fans the halt event out over SSE to whatever
-    // SDK process is subscribed for this execution. The agent stops
-    // at the next safe boundary; the dashboard reloads the execution
-    // detail shortly after so the operator sees the new status=halted
-    // state.
+    // Operator-triggered halt, POST /executions/{id}/halt. The server
+    // keeps the stop on the run until the run ends, hands it at once to
+    // the listeners connected to it, and to one that connects later. The
+    // agent stops at the next safe boundary.
     //
-    // Three response paths to handle:
-    //   200 + {notified: N}, N>=1 SDK subscriber received the halt.
-    //                           Tell the operator, reload the detail.
-    //   404 + {error: "no active halt-stream subscribers..."}
-    //                         execution has no live SDK listener
-    //                           (probably already terminal, or the
-    //                           agent wasn't budgeted so it never
-    //                           subscribed). Tell the operator,
-    //                           still a useful failure mode to know
-    //                           about, not a bug.
-    //   other, surface raw HTTP status + body for
-    //                           debugging.
+    // What the person is told for each status the server answers with.
+    // Any other status is shown as it came, for debugging.
+    const HALT_ANSWERS = {
+      200: "The stop was sent to the agent's listener.\n\n" +
+        "The agent stops at its next safe boundary once it has read it. " +
+        "Reloading the detail page shortly to show the new status.",
+      202: "The stop is kept on the execution.\n\n" +
+        "No listener was connected to this server at that moment. The agent " +
+        "is sent the stop when its listener is connected, for as long as the " +
+        "execution is going.",
+      404: "The stop was not saved: this project has no such execution.",
+      409: "The execution has already ended.\n\n" +
+        "The stop was not kept and was not sent.",
+    };
+
     async function haltExecution(executionID, btn) {
       if (!confirm(
         "Halt this execution?\n\n" +
@@ -161,24 +162,10 @@
         let body = null;
         try { body = JSON.parse(text); } catch { /* not JSON */ }
 
-        if (r.ok && body && body.notified) {
-          alert(
-            "Halt delivered to " + body.notified + " SDK subscriber(s).\n\n" +
-            "The execution will stop at its next safe boundary. " +
-            "Reloading the detail page shortly to show the new status."
-          );
+        const said = body && HALT_ANSWERS[r.status];
+        alert(said || "Halt failed: HTTP " + r.status + "\n" + text);
+        if (said && r.status !== 404) {
           setTimeout(() => showExecutionDetail(executionID), 1500);
-          return;
-        }
-        if (r.status === 404 && body && body.error) {
-          alert(
-            "Halt could not be delivered:\n\n" + body.error + "\n\n" +
-            "This usually means the execution has no live SDK listener " +
-            "(either it's already terminal, or the wrapped agent didn't " +
-            "set a Budget so no halt-stream subscription was opened)."
-          );
-        } else {
-          alert("Halt failed: HTTP " + r.status + "\n" + text);
         }
       } catch (err) {
         alert("Halt request failed: " + (err.message || String(err)));

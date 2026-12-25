@@ -5,7 +5,9 @@ package api
 // decision, 21 December 2026: API address only). These tests hold the
 // code to one use within its minute, the redirect to the dashboard, the
 // cookie to no Domain, and sign-out to clearing both the API's cookie
-// and the older one set for all of mesedi.ai.
+// and the older one set for all of mesedi.ai. The browser in them is
+// the one that began the sign-in, which is signed in at once; any other
+// browser is in signin_other_browser_test.go.
 
 import (
 	"context"
@@ -38,8 +40,9 @@ func handoffFixture(t *testing.T) (*Handlers, *store.SQLiteStore, string, string
 	return h, st, projectID, email
 }
 
-// redeem sends the browser's hop to the API, on the given host.
-func redeem(h *Handlers, host, code, next string) *httptest.ResponseRecorder {
+// redeem sends the browser's hop to the API, on the given host, with
+// the cookies the browser holds for it.
+func redeem(h *Handlers, host, code, next string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	q := url.Values{}
 	q.Set("code", code)
 	if next != "" {
@@ -48,9 +51,36 @@ func redeem(h *Handlers, host, code, next string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, "/auth/session-handoff?"+q.Encode(), nil)
 	r.Host = host
 	r.Header.Set("User-Agent", "test-browser")
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
 	h.HandleSessionHandoff(rec, r)
 	return rec
+}
+
+// beginIn begins a sign-in in a browser talking to the API on host, the
+// way a dashboard page does, and returns the tie the page is given and
+// the cookie the browser keeps.
+func beginIn(t *testing.T, h *Handlers, host string) (string, *http.Cookie) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/auth/signin-begin", nil)
+	r.Host = host
+	rec := httptest.NewRecorder()
+	h.HandleSignInBegin(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("begin: %d %s", rec.Code, rec.Body.String())
+	}
+	var body SignInBeginResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || !body.OK || body.BrowserTie == "" {
+		t.Fatalf("begin: %+v with cookies %+v", body, cookies)
+	}
+	// What the browser sends back is the name and the value alone.
+	return body.BrowserTie, &http.Cookie{Name: cookies[0].Name, Value: cookies[0].Value}
 }
 
 // sessionCookies splits a response's session cookies into the one set
@@ -69,10 +99,19 @@ func sessionCookies(rec *httptest.ResponseRecorder) (own []*http.Cookie, withDom
 	return own, withDomain
 }
 
-func signinFor(t *testing.T, h *Handlers, email string) map[string]any {
+// signinFor is the dashboard server's call after Google or GitHub, with
+// the tie of the browser that began the sign-in when one is given.
+func signinFor(t *testing.T, h *Handlers, email string, tie ...string) map[string]any {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/signin",
-		strings.NewReader(`{"email":"`+email+`","source":"sso_login"}`))
+	sent := map[string]string{"email": email, "source": "sso_login"}
+	if len(tie) == 1 {
+		sent["browser_tie"] = tie[0]
+	}
+	payload, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/signin", strings.NewReader(string(payload)))
 	r.Header.Set(signinHeaderSecret, "test-secret")
 	rec := httptest.NewRecorder()
 	h.HandleSignin(rec, r)
@@ -92,7 +131,8 @@ func signinFor(t *testing.T, h *Handlers, email string) map[string]any {
 // The same code a second time is refused.
 func TestASignInHandoffCodeWorksOnce(t *testing.T) {
 	h, st, projectID, email := handoffFixture(t)
-	body := signinFor(t, h, email)
+	tie, browser := beginIn(t, h, "api.mesedi.ai")
+	body := signinFor(t, h, email, tie)
 	if _, ok := body["session_token"]; ok {
 		t.Fatalf("signin still hands the dashboard server a session token: %v", body)
 	}
@@ -102,7 +142,7 @@ func TestASignInHandoffCodeWorksOnce(t *testing.T) {
 	}
 
 	next := "/login?status=sso-success&provider=google"
-	rec := redeem(h, "api.mesedi.ai", code, next)
+	rec := redeem(h, "api.mesedi.ai", code, next, browser)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != handoffTestDashboard+next {
 		t.Fatalf("redeem: %d to %q, want 303 to %q", rec.Code, rec.Header().Get("Location"), handoffTestDashboard+next)
 	}
@@ -123,7 +163,7 @@ func TestASignInHandoffCodeWorksOnce(t *testing.T) {
 		t.Fatalf("the cookie's session: %+v %v", sess, err)
 	}
 
-	again := redeem(h, "api.mesedi.ai", code, next)
+	again := redeem(h, "api.mesedi.ai", code, next, browser)
 	if again.Code != http.StatusSeeOther ||
 		again.Header().Get("Location") != handoffTestDashboard+"/login?status=sso-error&reason=session-handoff-failed" {
 		t.Fatalf("second redeem: %d to %q", again.Code, again.Header().Get("Location"))
@@ -133,15 +173,17 @@ func TestASignInHandoffCodeWorksOnce(t *testing.T) {
 	}
 }
 
-// A code past its minute is refused and starts no session.
+// A code past its minute is refused and starts no session, in the
+// browser that began the sign-in too.
 func TestAnExpiredHandoffCodeIsRefused(t *testing.T) {
 	h, st, projectID, email := handoffFixture(t)
+	tie, browser := beginIn(t, h, "api.mesedi.ai")
 	r := httptest.NewRequest(http.MethodPost, "/signin", nil)
-	code, _, err := h.issueSessionHandoffCode(r, email, projectID, false, time.Now().UTC().Add(-SessionHandoffTTL-time.Second))
+	code, _, err := h.issueSessionHandoffCode(r, email, projectID, false, hashSignInTie(tie), time.Now().UTC().Add(-SessionHandoffTTL-time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := redeem(h, "api.mesedi.ai", code, "")
+	rec := redeem(h, "api.mesedi.ai", code, "", browser)
 	if rec.Code != http.StatusSeeOther ||
 		rec.Header().Get("Location") != handoffTestDashboard+"/login?status=sso-error&reason=session-handoff-failed" {
 		t.Fatalf("expired code: %d to %q", rec.Code, rec.Header().Get("Location"))
@@ -157,9 +199,10 @@ func TestAnExpiredHandoffCodeIsRefused(t *testing.T) {
 // A code the API never issued, or none, is refused.
 func TestAWrongHandoffCodeIsRefused(t *testing.T) {
 	h, st, _, email := handoffFixture(t)
-	issued, _ := signinFor(t, h, email)["handoff_code"].(string)
+	tie, browser := beginIn(t, h, "api.mesedi.ai")
+	issued, _ := signinFor(t, h, email, tie)["handoff_code"].(string)
 	for _, code := range []string{"", "handoff_wrong", issued + "x", strings.TrimSuffix(issued, issued[len(issued)-1:])} {
-		rec := redeem(h, "api.mesedi.ai", code, "")
+		rec := redeem(h, "api.mesedi.ai", code, "", browser)
 		if rec.Code != http.StatusSeeOther ||
 			rec.Header().Get("Location") != handoffTestDashboard+"/login?status=sso-error&reason=session-handoff-failed" {
 			t.Fatalf("code %q: %d to %q", code, rec.Code, rec.Header().Get("Location"))
@@ -178,7 +221,8 @@ func TestAWrongHandoffCodeIsRefused(t *testing.T) {
 // is touched, so the code still works for the real redirect.
 func TestTheHandoffRedirectsOnlyToTheDashboard(t *testing.T) {
 	h, _, _, email := handoffFixture(t)
-	code, _ := signinFor(t, h, email)["handoff_code"].(string)
+	tie, browser := beginIn(t, h, "api.mesedi.ai")
+	code, _ := signinFor(t, h, email, tie)["handoff_code"].(string)
 	for _, next := range []string{
 		"https://evil.example/app",
 		"//evil.example/app",
@@ -191,7 +235,7 @@ func TestTheHandoffRedirectsOnlyToTheDashboard(t *testing.T) {
 		"/app\x00",
 		"/" + strings.Repeat("a", 1100),
 	} {
-		rec := redeem(h, "api.mesedi.ai", code, next)
+		rec := redeem(h, "api.mesedi.ai", code, next, browser)
 		if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
 			t.Fatalf("next %q: %d to %q, want 400 and no redirect", next, rec.Code, rec.Header().Get("Location"))
 		}
@@ -199,7 +243,7 @@ func TestTheHandoffRedirectsOnlyToTheDashboard(t *testing.T) {
 			t.Fatalf("next %q set a cookie: %+v", next, own)
 		}
 	}
-	rec := redeem(h, "api.mesedi.ai", code, "")
+	rec := redeem(h, "api.mesedi.ai", code, "", browser)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != handoffTestDashboard+"/app" {
 		t.Fatalf("the code after the refusals: %d to %q, want 303 to the dashboard", rec.Code, rec.Header().Get("Location"))
 	}
@@ -207,16 +251,21 @@ func TestTheHandoffRedirectsOnlyToTheDashboard(t *testing.T) {
 
 // In local development the dashboard and the API share localhost; the
 // cookie there has no Domain, is not Secure (the local API is plain
-// http), and no mesedi.ai-wide cookie is cleared.
+// http), and no mesedi.ai-wide cookie is cleared. The cookie that ties
+// the browser to its sign-in works there too, under its plain name.
 func TestTheHandoffWorksForLocalDevelopment(t *testing.T) {
 	h, _, projectID, email := handoffFixture(t)
 	h.DashboardURL = "http://localhost:3000"
+	tie, browser := beginIn(t, h, "localhost:8080")
+	if browser.Name != signInTieCookieName {
+		t.Fatalf("the local tie cookie is named %q, want %q", browser.Name, signInTieCookieName)
+	}
 	r := httptest.NewRequest(http.MethodPost, "/signin", nil)
-	code, _, err := h.issueSessionHandoffCode(r, email, projectID, true, time.Now().UTC())
+	code, _, err := h.issueSessionHandoffCode(r, email, projectID, true, hashSignInTie(tie), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := redeem(h, "localhost:8080", code, "/login?status=sso-success&provider=2fa")
+	rec := redeem(h, "localhost:8080", code, "/login?status=sso-success&provider=2fa", browser)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "http://localhost:3000/login?status=sso-success&provider=2fa" {
 		t.Fatalf("local redeem: %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -230,12 +279,13 @@ func TestTheHandoffWorksForLocalDevelopment(t *testing.T) {
 // passed it.
 func TestATwoStepHandoffStartsAPassedSession(t *testing.T) {
 	h, st, projectID, email := handoffFixture(t)
+	tie, browser := beginIn(t, h, "api.mesedi.ai")
 	r := httptest.NewRequest(http.MethodPost, "/auth/2fa-verify", nil)
-	code, _, err := h.issueSessionHandoffCode(r, email, projectID, true, time.Now().UTC())
+	code, _, err := h.issueSessionHandoffCode(r, email, projectID, true, hashSignInTie(tie), time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	own, _ := sessionCookies(redeem(h, "api.mesedi.ai", code, ""))
+	own, _ := sessionCookies(redeem(h, "api.mesedi.ai", code, "", browser))
 	if len(own) != 1 {
 		t.Fatalf("no session cookie: %+v", own)
 	}

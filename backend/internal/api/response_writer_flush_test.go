@@ -31,6 +31,9 @@ var flushWrappers = map[string]func(http.ResponseWriter) http.ResponseWriter{ //
 	"cutAnswer": func(w http.ResponseWriter) http.ResponseWriter {
 		return &cutAnswer{ResponseWriter: w, acct: newMemAccount("proj_flush")}
 	},
+	"decodedBodyAnswer": func(w http.ResponseWriter) http.ResponseWriter {
+		return &decodedBodyAnswer{ResponseWriter: w, ended: new(bool)}
+	},
 }
 
 // wrapperMethods reads every non-test source file of the backend and

@@ -218,7 +218,9 @@ def _build_event_body(call: CapturedCall) -> dict[str, Any]:
     payload = {
         "provider": call.provider,
         "model": call.model,
-        "user_prompt": call.user_prompt_preview,
+        # The name Mesedi's prompt checks and its run page read, the same
+        # one the SDKs send.
+        "user_message": call.user_prompt_preview,
         "response": call.response_preview,
         "input_tokens": call.input_tokens,
         "output_tokens": call.output_tokens,

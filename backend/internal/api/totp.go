@@ -566,8 +566,9 @@ func (h *Handlers) HandleTwoFactorVerify(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Issue the handoff code. Mirrors HandleSignin, but the session
-	// it starts has passed the second step from the start.
-	handoffCode, handoffExpiresAt, herr := h.issueSessionHandoffCode(r, pending.UserID, project.ProjectID, true, now)
+	// it starts has passed the second step from the start. The code is
+	// tied to the browser the paused sign-in was begun in.
+	handoffCode, handoffExpiresAt, herr := h.issueSessionHandoffCode(r, pending.UserID, project.ProjectID, true, pending.BrowserTieHash, now)
 	if herr != nil {
 		writeError(w, http.StatusInternalServerError, "issue session handoff code: "+herr.Error())
 		return

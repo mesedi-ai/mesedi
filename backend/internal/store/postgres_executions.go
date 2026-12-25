@@ -16,7 +16,7 @@ import (
 )
 
 func (s *PostgresStore) CreateExecution(ctx context.Context, e *events.Execution) error {
-	_, err := s.insertExecution(ctx, e, "", false)
+	_, err := s.insertExecution(ctx, e, "", false, "")
 	return err
 }
 
@@ -24,10 +24,14 @@ func (s *PostgresStore) CreateExecution(ctx context.Context, e *events.Execution
 // and reports whether it was saved now; a run id already saved is left
 // as it is and reported as not created (migration 069).
 func (s *PostgresStore) CreateExecutionSent(ctx context.Context, e *events.Execution, sent string) (bool, error) {
-	return s.insertExecution(ctx, e, sent, true)
+	return s.insertExecution(ctx, e, sent, true, "")
 }
 
-func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool) (bool, error) {
+// insertExecution saves a run's record. A run saved already ended with
+// a checksInput awaits its end-of-run checks from this statement on:
+// the input is part of the row it inserts, with the time its content
+// came, read from the database's clock (run_checks_content.go).
+func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool, checksInput string) (bool, error) {
 	if unstorableRun(e) {
 		return false, ErrUnstorable
 	}
@@ -36,14 +40,17 @@ func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution
 	if skipSaved {
 		conflict = "ON CONFLICT (project_id, execution_id) DO NOTHING"
 	}
+	input, _ := endedChecks(true, e, checksInput)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
 			execution_id, project_id, parent_execution_id, status,
 			started_at, ended_at, duration_ms,
 			total_tokens_in, total_tokens_out, estimated_cost_usd,
 			input_summary, output_summary, crash_signature,
-			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256,
+			checks_input, checks_content_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+			$19, CASE WHEN $19::text IS NULL THEN NULL ELSE now() END)
 	`+conflict,
 		e.ExecutionID, e.ProjectID, nullStringPtr(e.ParentExecutionID), e.Status,
 		e.StartedAt, nullTime(e.EndedAt), nullInt64(e.DurationMs),
@@ -51,6 +58,7 @@ func (s *PostgresStore) insertExecution(ctx context.Context, e *events.Execution
 		nullString(e.InputSummary), nullString(e.OutputSummary), nullString(e.CrashSignature),
 		nullString(e.SDKVersion), nullString(e.SDKLanguage), nullStringPtr(e.TenantID),
 		nullStringPtr(e.APIKeyID), sent,
+		input,
 	)
 	if tooLongToIndex(err) {
 		return false, ErrUnstorable
@@ -196,6 +204,7 @@ func (s *PostgresStore) updateExecution(ctx context.Context, e *events.Execution
 			checks_finished_at  = NULL,
 			checks_finished_save = NULL,
 			checks_attempts     = 0,
+			checks_content_at   = NULL,
 			checks_input        = $11,
 			checks_attempted_at = CASE WHEN `+leaseOpenPostgres+` THEN now() ELSE checks_attempted_at END,
 			checks_holder       = CASE WHEN `+leaseOpenPostgres+` THEN NULLIF($12, '') ELSE checks_holder END
@@ -385,6 +394,13 @@ func (s *PostgresStore) saveEventsSentOnce(ctx context.Context, projectID string
 		} else {
 			inserted[evt.EventID] = true
 		}
+	}
+	// An ended run that was saved an event awaits its checks again. Its
+	// row is locked here, until the commit, so the run cannot end and be
+	// checked between this look at it and the commit
+	// (run_checks_content.go).
+	if err := markLateContent(ctx, tx, true, projectID, batch, inserted, info.Late); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit events: %w", err)

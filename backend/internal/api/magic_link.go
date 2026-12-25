@@ -49,6 +49,12 @@ import (
 // MagicLinkStartRequest is the body of POST /magic-link/start.
 type MagicLinkStartRequest struct {
 	Email string `json:"email"`
+	// BrowserTie is the tie of the browser asking for the link, as POST
+	// /auth/signin-begin gave it to the dashboard page (signin_tie.go).
+	// A link opened in that browser signs in at once; opened anywhere
+	// else, the browser is asked first. Left out, or not a tie, every
+	// browser is asked.
+	BrowserTie string `json:"browser_tie,omitempty"`
 }
 
 // MagicLinkStartResponse is what /magic-link/start returns. We
@@ -173,6 +179,8 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 		CreatedAt: now,
 		ExpiresAt: now.Add(store.MagicLinkTTL),
 		RequestIP: ip,
+		// Only the tie's SHA-256 is kept.
+		BrowserTieHash: hashSignInTie(req.BrowserTie),
 	}
 	if err := h.Store.CreateMagicLinkToken(r.Context(), tokenRecord); err != nil {
 		h.Logger.Error("magic-link: persist token failed",
@@ -234,6 +242,11 @@ func (h *Handlers) HandleMagicLinkStart(w http.ResponseWriter, r *http.Request) 
 type MagicLinkVerifyResponse struct {
 	OK    bool   `json:"ok"`
 	Email string `json:"email"`
+	// BrowserTieHash is the SHA-256 of the tie of the browser that
+	// asked for the link, for the dashboard server to send on to POST
+	// /signin as browser_tie_hash. Left out when the link carried no
+	// tie.
+	BrowserTieHash string `json:"browser_tie_hash,omitempty"`
 }
 
 // HandleMagicLinkVerify accepts GET /magic-link/verify?token=<raw>.
@@ -303,7 +316,8 @@ func (h *Handlers) HandleMagicLinkVerify(w http.ResponseWriter, r *http.Request)
 		"email", cleanLogText(record.Email),
 	)
 	writeJSON(w, http.StatusOK, MagicLinkVerifyResponse{
-		OK:    true,
-		Email: record.Email,
+		OK:             true,
+		Email:          record.Email,
+		BrowserTieHash: record.BrowserTieHash,
 	})
 }

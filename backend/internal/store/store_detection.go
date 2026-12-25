@@ -211,9 +211,29 @@ type DetectionStore interface {
 		limit int,
 	) ([]string, error)
 	// ListToolNamesInExecution returns the distinct tool_names
-	// invoked successfully in the execution. The schema-drift
-	// detector walks this list and queries history per tool.
+	// invoked successfully in the execution. The tool checks at a
+	// run's end walk this list, in this order.
 	ListToolNamesInExecution(ctx context.Context, executionID, projectID string) ([]string, error)
+	// ToolFirstSeenOfRun returns, for every tool the run called
+	// without failing, kind -> hash of its first-seen rows, as
+	// GetToolFirstSeen does for one tool. A tool with no row is left
+	// out. One read for the whole run (tool_checks_read.go).
+	ToolFirstSeenOfRun(ctx context.Context, executionID, projectID string) (map[string]map[string]string, error)
+	// ToolContractPinsOfRun returns the whole pin rows of every tool
+	// the run called without failing, ordered by tool then kind. One
+	// read for the whole run.
+	ToolContractPinsOfRun(ctx context.Context, executionID, projectID string) ([]*ToolContractPin, error)
+	// EachToolCallOfRunTools hands each, one call at a time, the
+	// calls the tool checks compare for every tool the run called
+	// without failing: every call of the run itself; among other
+	// runs' calls of the tool in the project the `recent` most recent,
+	// and the `recent` most recent that did not fail; and the tool's
+	// first call, first call with a description and first call with a
+	// declared schema. A call stamped with the same time as one of
+	// those may come with them. Calls come tool by tool, and within a
+	// tool most recent first by the time they carry, then by
+	// sequence, then by run id. One read for the whole run.
+	EachToolCallOfRunTools(ctx context.Context, executionID, projectID string, recent int, each ToolCheckCallFunc) error
 	// GroupToolSchemaDrift upserts a failure_group with
 	// failure_class=tool_schema_drift and the detector-supplied
 	// signature.

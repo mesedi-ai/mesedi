@@ -51,77 +51,87 @@ import (
 	"mesedi/backend/internal/store"
 )
 
-// checkToolContractPins runs the pinned-contract comparison for one
-// tool at execution close. Returns true when a violation fired (and
-// has been grouped + webhooked), so the caller can stop with the
-// one-drift-signal-per-execution rule. Description before
-// definition, mirroring the history checks' precedence: rewritten
-// help text is the tool-poisoning read and outranks a schema move.
+// checkToolContractPins compares one tool's pins with the run at its
+// end. Each pin is compared with every version of its half the run's
+// own calls carried, the description versions before the declared
+// schemas and within a half the one used last first; each version that
+// differs raises the pin's alert. The run's own calls are what is
+// judged, so the comparison does not depend on the time a call is
+// stamped with nor on what another run did to the tool meanwhile.
+//
+// Then comes the second look, at the project's most recent call of the
+// tool whichever run made it: description before declared schema, and
+// at most one alert, raised unless the same alert was just raised for
+// one of the run's own versions.
+//
+// Returns true when any alert was raised (each grouped and notified),
+// so the caller ends the run's tool checks there: no other check then
+// reports the same change a second time.
 func (h *Handlers) checkToolContractPins(
 	r *http.Request,
 	executionID, authProjectID, toolName string,
 	pins map[string]string,
+	f *toolFacts,
 ) bool {
-	type pinCheck struct {
-		kind        string
-		currentHash func() string
+	if len(pins) == 0 {
+		return false
 	}
-	checks := []pinCheck{
-		{
-			kind: detectors.PinKindDescription,
-			currentHash: func() string {
-				current, err := h.Store.ListToolDescriptions(
-					r.Context(), authProjectID, toolName, "", 1,
-				)
-				noteCheckError(r.Context(), err)
-				if err != nil || len(current) == 0 {
-					return ""
-				}
-				return detectors.DescriptionHash(current[0])
-			},
-		},
-		{
-			kind: detectors.PinKindDefinition,
-			currentHash: func() string {
-				current, err := h.Store.ListToolInputSchemaHashes(
-					r.Context(), authProjectID, toolName, "", 1,
-				)
-				noteCheckError(r.Context(), err)
-				if err != nil || len(current) == 0 {
-					return ""
-				}
-				return current[0]
-			},
-		},
+	halves := []struct {
+		kind   string
+		own    []string
+		latest string
+	}{
+		{detectors.PinKindDescription, f.ownDescriptions, f.latestDescription},
+		{detectors.PinKindDefinition, f.ownSchemas, f.latestSchema},
 	}
-	for _, c := range checks {
-		pinnedHash, ok := pins[c.kind]
+	raised := map[string]bool{} // max: one entry per version the run used, and one
+	for _, half := range halves {
+		pinnedHash, ok := pins[half.kind]
 		if !ok {
 			continue
 		}
-		// An empty current hash (pre-upgrade SDK, no declared
-		// schema, store error) is inconclusive, not a violation;
+		for _, version := range half.own {
+			sig, fired := detectors.DetectPinnedContractDrift(toolName, half.kind, version, pinnedHash)
+			if !fired || raised[sig] {
+				continue
+			}
+			raised[sig] = true
+			h.raiseToolFinding(r, executionID, authProjectID, sig, "tool-contract-pin")
+		}
+	}
+	for _, half := range halves {
+		pinnedHash, ok := pins[half.kind]
+		if !ok {
+			continue
+		}
+		// An empty hash (a call from an SDK that sends none, a tool
+		// with no declared schema) is inconclusive, not a violation;
 		// DetectPinnedContractDrift declines on it.
-		sig, fired := detectors.DetectPinnedContractDrift(
-			toolName, c.kind, c.currentHash(), pinnedHash,
-		)
+		sig, fired := detectors.DetectPinnedContractDrift(toolName, half.kind, half.latest, pinnedHash)
 		if !fired {
 			continue
 		}
-		isNew, gErr := h.Store.GroupToolSchemaDrift(
-			r.Context(), executionID, authProjectID, sig,
-		)
-		if gErr != nil {
-			h.Logger.Warn("tool-contract-pin grouping failed (continuing)",
-				"execution_id", executionID,
-				"signature", sig,
-				"error", gErr.Error(),
-			)
+		if !raised[sig] {
+			raised[sig] = true
+			h.raiseToolFinding(r, executionID, authProjectID, sig, "tool-contract-pin")
 		}
-		h.maybeFireWebhook(r, authProjectID, store.FailureClassToolSchemaDrift, sig, isNew, gErr)
-		return true
+		break
 	}
-	return false
+	return len(raised) > 0
+}
+
+// raiseToolFinding saves one finding of the tool checks for the run and
+// asks for its notification. what names the check in the log.
+func (h *Handlers) raiseToolFinding(r *http.Request, executionID, projectID, signature, what string) {
+	isNew, gErr := h.Store.GroupToolSchemaDrift(r.Context(), executionID, projectID, signature)
+	if gErr != nil {
+		h.Logger.Warn(what+" grouping failed (continuing)",
+			"execution_id", executionID,
+			"signature", signature,
+			"error", gErr.Error(),
+		)
+	}
+	h.maybeFireWebhook(r, projectID, store.FailureClassToolSchemaDrift, signature, isNew, gErr)
 }
 
 // validPinKind reports whether kind is one of the two contract

@@ -62,8 +62,10 @@ Design points:
     can make the reader connect in a tight loop.
 
   - **One warning per run.** The first time the connection is lost or
-    refused, one warning says that a stop sent while the listener is not
-    connected does not reach this run. Later changes
+    refused, one warning says what becomes of a stop sent while the
+    listener is not connected: a server that keeps stops sends it when
+    the listener connects again, and a server that does not keep them
+    never sends it. Later changes
     (connected again, lost again) are logged at info level, every
     failed attempt at debug level. After the warning, a stream that
     was connected for at least 5 seconds and is connected again at
@@ -530,8 +532,10 @@ class HaltStreamReader:
             self._warned = True
             logger.warning(
                 "mesedi: the stop listener for run %s is not connected to %s (%s). "
-                "A stop sent while the listener is not connected does not reach this "
-                "run. The SDK keeps trying to reconnect while the run is going.",
+                "A stop sent while the listener is not connected reaches this run only "
+                "once the listener is connected again, and only from a server that keeps "
+                "stops; a server that does not keep them never sends it. "
+                "The SDK keeps trying to reconnect while the run is going.",
                 self._execution_id,
                 self._base_url,
                 why,

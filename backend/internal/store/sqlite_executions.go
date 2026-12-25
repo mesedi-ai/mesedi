@@ -14,7 +14,7 @@ import (
 )
 
 func (s *SQLiteStore) CreateExecution(ctx context.Context, e *events.Execution) error {
-	_, err := s.insertExecution(ctx, e, "", false)
+	_, err := s.insertExecution(ctx, e, "", false, "")
 	return err
 }
 
@@ -22,22 +22,28 @@ func (s *SQLiteStore) CreateExecution(ctx context.Context, e *events.Execution) 
 // and reports whether it was saved now; a run id already saved is left
 // as it is and reported as not created (migration 069).
 func (s *SQLiteStore) CreateExecutionSent(ctx context.Context, e *events.Execution, sent string) (bool, error) {
-	return s.insertExecution(ctx, e, sent, true)
+	return s.insertExecution(ctx, e, sent, true, "")
 }
 
-func (s *SQLiteStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool) (bool, error) {
+// insertExecution saves a run's record. A run saved already ended with
+// a checksInput awaits its end-of-run checks from this statement on:
+// the input and the time its content came are part of the row it
+// inserts (run_checks_content.go).
+func (s *SQLiteStore) insertExecution(ctx context.Context, e *events.Execution, sent string, skipSaved bool, checksInput string) (bool, error) {
 	conflict := ""
 	if skipSaved {
 		conflict = "ON CONFLICT (project_id, execution_id) DO NOTHING"
 	}
+	input, contentAt := endedChecks(false, e, checksInput)
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO executions (
 			execution_id, project_id, parent_execution_id, status,
 			started_at, ended_at, duration_ms,
 			total_tokens_in, total_tokens_out, estimated_cost_usd,
 			input_summary, output_summary, crash_signature,
-			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			sdk_version, sdk_language, tenant_id, api_key_id, sent_sha256,
+			checks_input, checks_content_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`+conflict,
 		e.ExecutionID, e.ProjectID, nullStringPtr(e.ParentExecutionID), e.Status,
 		e.StartedAt, nullTime(e.EndedAt), nullInt64(e.DurationMs),
@@ -45,6 +51,7 @@ func (s *SQLiteStore) insertExecution(ctx context.Context, e *events.Execution, 
 		nullString(e.InputSummary), nullString(e.OutputSummary), nullString(e.CrashSignature),
 		nullString(e.SDKVersion), nullString(e.SDKLanguage), nullStringPtr(e.TenantID),
 		nullStringPtr(e.APIKeyID), sent,
+		input, contentAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert execution: %w", err)
@@ -217,6 +224,7 @@ func (s *SQLiteStore) updateExecution(ctx context.Context, e *events.Execution, 
 			checks_finished_at  = NULL,
 			checks_finished_save = NULL,
 			checks_attempts     = 0,
+			checks_content_at   = NULL,
 			checks_input        = ?,
 			checks_attempted_at = CASE WHEN `+leaseOpenSQLite+` THEN ? ELSE checks_attempted_at END,
 			checks_holder       = CASE WHEN `+leaseOpenSQLite+` THEN NULLIF(?, '') ELSE checks_holder END
@@ -384,6 +392,11 @@ func (s *SQLiteStore) SaveEventsSent(ctx context.Context, projectID string, batc
 		} else {
 			inserted[evt.EventID] = true
 		}
+	}
+	// An ended run that was saved an event awaits its checks again
+	// (run_checks_content.go).
+	if err := markLateContent(ctx, tx, false, projectID, batch, inserted, info.Late); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit events: %w", err)

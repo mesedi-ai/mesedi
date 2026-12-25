@@ -97,7 +97,22 @@ import (
 // 344 the same day: ReleaseRunChecks, so the server process running a
 // run's checks gives up its lease when they end without finishing
 // (migration 077), deliberate.
-const StoreMethodCount = 344
+// 345 since 2026-12-23: CreateEndedExecutionSent, so a run record saved
+// already ended is saved together with the checks it is owed (migration
+// 079), deliberate.
+// 348 since 2026-12-23: KeepRunStop, GetRunStop and
+// MarkRunStopDelivered, so a stop is kept on the run until the run
+// ends and reaches a listener on any server process (migration 080),
+// deliberate.
+// 351 since 2026-12-23: GetSessionHandoffCode,
+// HoldSessionHandoffCodeForConfirmation and UseSessionHandoffConfirmation
+// (migration 081), so the last step of a sign-in can read a code
+// before using it and put a browser that did not begin the sign-in on
+// a page that asks first, deliberate.
+// 354 the same day: ToolFirstSeenOfRun, ToolContractPinsOfRun and
+// EachToolCallOfRunTools, so a run end reads each kind of its tools'
+// history once however many tools it called, deliberate.
+const StoreMethodCount = 354
 
 func TestStoreInterfaceIsComplete(t *testing.T) {
 	got := reflect.TypeOf((*Store)(nil)).Elem().NumMethod()

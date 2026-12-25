@@ -28,11 +28,12 @@ package api
 // the rest of the month.
 //
 // Halt fan-out semantics: for each tenant project we list all
-// executions with status="started" and call HaltSubs.TriggerHalt on
-// each. The SSE channel delivers the halt to any agent that's still
-// alive and connected; agents that already finished or never opened
-// the channel are no-ops. We do NOT block on delivery confirmation;
-// the halt is fire-and-forget at the SSE layer.
+// executions with status="started" and, for each, save the stop on the
+// run and hand it to the run's streams open on this process
+// (keepAndSendStop, stop_kept.go). A run whose listener is open on
+// another server process, or is between connections, or has not
+// connected yet, has the stop kept on it until the run ends, and its
+// listener is sent it there. We do NOT block on delivery confirmation.
 
 import (
 	"bytes"
@@ -282,13 +283,20 @@ func (s *BudgetCeilingScheduler) fireBreachNotifications(
 }
 
 // haltAllTenantExecutions enumerates every active execution across
-// every tenant project and broadcasts SSE halt signals. Fire-and-forget:
-// we don't block on agent acknowledgment.
+// every tenant project, saves a stop on each and hands it to the run's
+// streams open on this process. We don't block on agent acknowledgment.
 //
 // This is the load-bearing piece of the "automatic hard-halt on
 // breach" Enterprise tier promise. The SSE channel was built for the
 // existing per-execution halt button; we reuse it here at the
 // tenant scope.
+//
+// The closing log line says what became of the stops and no more: how
+// many runs had a listener open on this process that was handed the
+// stop now, how many had none here and have the stop kept for a
+// listener on another process or one that connects later, how many
+// ended before their stop was saved, and how many stops could not be
+// saved.
 func (s *BudgetCeilingScheduler) haltAllTenantExecutions(
 	ctx context.Context,
 	c *store.TenantBudgetCeiling,
@@ -300,7 +308,7 @@ func (s *BudgetCeilingScheduler) haltAllTenantExecutions(
 		return
 	}
 
-	haltedTotal := 0
+	var sentNow, keptOnly, endedFirst, notSaved int
 	for _, p := range projects {
 		// Ids alone: a run's other text has no length limit, and the
 		// halt needs only the id.
@@ -311,13 +319,33 @@ func (s *BudgetCeilingScheduler) haltAllTenantExecutions(
 			continue
 		}
 		for _, id := range ids {
-			s.HaltSubs.TriggerHalt(p.ProjectID, id, "tenant_budget_ceiling_breached")
-			haltedTotal++
+			out, err := keepAndSendStop(ctx, s.Store, s.HaltSubs, p.ProjectID, id, ceilingStopReason)
+			switch {
+			case err != nil:
+				// The first failure is logged with its error; the
+				// closing line counts them all.
+				if notSaved++; notSaved == 1 {
+					s.Logger.Warn("budget_ceiling_scheduler: a run's stop could not be saved, so it was not sent",
+						"project_id", p.ProjectID, "execution_id", cleanLogText(id), "error", err.Error())
+				}
+			case !out.Kept:
+				endedFirst++
+			case out.Notified > 0:
+				sentNow++
+			default:
+				keptOnly++
+			}
 		}
 	}
 
 	s.Logger.Info("budget_ceiling_scheduler: halt fan-out complete",
 		"owner_user_id", c.OwnerUserID,
-		"halted_executions", haltedTotal,
+		"runs_stop_sent_now", sentNow,
+		"runs_stop_kept_for_a_listener", keptOnly,
+		"runs_ended_before_the_stop", endedFirst,
+		"runs_stop_not_saved", notSaved,
 		"projects_scanned", len(projects))
 }
+
+// ceilingStopReason is the reason a spending ceiling's stop carries.
+const ceilingStopReason = "tenant_budget_ceiling_breached"

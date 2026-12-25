@@ -33,20 +33,52 @@ import (
 // call in the project is in this run. It runs over every tool before
 // any drift check, because the drift loop stops at the first finding
 // and a tool it never reached would otherwise miss its notice.
+//
+// The rows of all the run's tools are read once, and once more when
+// any row was missing: what was written is read back and not trusted,
+// because when another run wrote a row first, its value is the
+// baseline, not ours. facts holds each tool's oldest calls;
+// factsRead is false when they could not be read, and then no row is
+// written at this run end.
+//
+// Errors cost the signal, never the request: a failed read returns what
+// is known, and the drift check then has nothing to compare.
 func (h *Handlers) recordToolsFirstSeen(
 	r *http.Request,
 	executionID, projectID string,
 	toolNames []string,
+	facts map[string]*toolFacts,
+	factsRead bool,
 ) map[string]map[string]string {
-	// Lives for one run's completion: max one entry per tool in the run.
-	out := make(map[string]map[string]string, len(toolNames))
+	ctx := r.Context()
+	firstSeen, err := h.Store.ToolFirstSeenOfRun(ctx, executionID, projectID)
+	noteCheckError(ctx, err)
+	if err != nil {
+		h.Logger.Warn("read tool first-seen failed",
+			"project_id", projectID, "execution_id", executionID, "error", err.Error())
+		return map[string]map[string]string{}
+	}
+	if !factsRead {
+		return firstSeen
+	}
+	var newTools []string
+	missing := false
 	for _, toolName := range toolNames {
-		firstSeen, isNew := h.ensureToolFirstSeen(r.Context(), projectID, executionID, toolName)
-		out[toolName] = firstSeen
-		if !isNew {
-			continue
+		complete, isNew := h.recordToolFirstSeen(ctx, projectID, executionID, toolName, firstSeen[toolName], facts[toolName])
+		missing = missing || !complete
+		if isNew {
+			newTools = append(newTools, toolName)
 		}
-		created, gErr := h.Store.GroupNewTool(r.Context(), executionID, projectID, toolName)
+	}
+	if missing {
+		again, err := h.Store.ToolFirstSeenOfRun(ctx, executionID, projectID)
+		noteCheckError(ctx, err)
+		if err == nil {
+			firstSeen = again
+		}
+	}
+	for _, toolName := range newTools {
+		created, gErr := h.Store.GroupNewTool(ctx, executionID, projectID, toolName)
 		if gErr != nil {
 			h.Logger.Warn("new-tool notice grouping failed (continuing)",
 				"execution_id", executionID,
@@ -55,40 +87,28 @@ func (h *Handlers) recordToolsFirstSeen(
 		}
 		h.maybeFireWebhook(r, projectID, store.FailureClassNewTool, toolName, created, gErr)
 	}
-	return out
+	return firstSeen
 }
 
-// ensureToolFirstSeen returns kind -> hash for the tool, filling any
-// missing row from the oldest stored calls. isNew is true only for the
-// run that wrote the tool's "tool" row and holds its first call, so
-// two runs finishing together raise one notice between them.
-//
-// Errors cost the signal, never the request: a failed read returns
-// what is known, and the drift check then has nothing to compare.
-func (h *Handlers) ensureToolFirstSeen(
+// recordToolFirstSeen fills the tool's missing first-seen rows from its
+// oldest stored calls. complete is true when no row was missing. isNew
+// is true only for the run that wrote the tool's "tool" row and holds
+// its first call, so two runs finishing together raise one notice
+// between them.
+func (h *Handlers) recordToolFirstSeen(
 	ctx context.Context,
 	projectID, executionID, toolName string,
-) (firstSeen map[string]string, isNew bool) {
-	firstSeen, err := h.Store.GetToolFirstSeen(ctx, projectID, toolName)
-	noteCheckError(ctx, err)
-	if err != nil {
-		h.Logger.Warn("read tool first-seen failed",
-			"project_id", projectID, "tool_name", toolName, "error", err.Error())
-		return map[string]string{}, false
-	}
+	firstSeen map[string]string,
+	f *toolFacts,
+) (complete, isNew bool) {
 	_, haveTool := firstSeen[store.ToolFirstSeenKindTool]
 	_, haveDesc := firstSeen[store.ToolFirstSeenKindDescription]
 	_, haveDef := firstSeen[store.ToolFirstSeenKindDefinition]
 	if haveTool && haveDesc && haveDef {
-		return firstSeen, false
+		return true, false
 	}
-
-	earliest, err := h.Store.EarliestToolContract(ctx, projectID, toolName)
-	noteCheckError(ctx, err)
-	if err != nil {
-		h.Logger.Warn("read earliest tool contract failed",
-			"project_id", projectID, "tool_name", toolName, "error", err.Error())
-		return firstSeen, false
+	if f == nil {
+		f = &toolFacts{}
 	}
 
 	record := func(kind, hash, fromExecution string) bool {
@@ -103,55 +123,46 @@ func (h *Handlers) ensureToolFirstSeen(
 	}
 
 	if !haveTool {
-		origin := earliest.ExecutionID
+		origin := f.firstRun
 		if origin == "" {
 			origin = executionID
 		}
 		isNew = record(store.ToolFirstSeenKindTool, "", origin) && origin == executionID
 	}
-	if !haveDesc {
-		if hash := detectors.DescriptionHash(earliest.Description); hash != "" {
-			record(store.ToolFirstSeenKindDescription, hash, earliest.DescriptionExecutionID)
-		}
+	if !haveDesc && f.firstDescription != "" {
+		record(store.ToolFirstSeenKindDescription, f.firstDescription, f.firstDescriptionRun)
 	}
-	if !haveDef && earliest.SchemaHash != "" {
-		record(store.ToolFirstSeenKindDefinition, earliest.SchemaHash, earliest.SchemaExecutionID)
+	if !haveDef && f.firstSchema != "" {
+		record(store.ToolFirstSeenKindDefinition, f.firstSchema, f.firstSchemaRun)
 	}
-
-	// Read back rather than trust what was written: when another run
-	// wrote a row first, its value is the baseline, not ours.
-	again, err := h.Store.GetToolFirstSeen(ctx, projectID, toolName)
-	noteCheckError(ctx, err)
-	if err == nil {
-		firstSeen = again
-	}
-	return firstSeen, isNew
+	return false, isNew
 }
 
 // detectFirstSeenContractDrift compares this run's description and
 // declared schema for the tool against its first-seen values,
 // description first (the tool-poisoning reading outranks a schema
-// change). A pinned half is skipped: the pin is the operator's chosen
-// baseline and already checked it.
-func (h *Handlers) detectFirstSeenContractDrift(
-	ctx context.Context,
-	executionID, projectID, toolName string,
+// change). The run's last call that carried a description is the one
+// judged, and its last call that carried a schema. A pinned half is
+// skipped: the pin is the operator's chosen baseline and already
+// checked it.
+func detectFirstSeenContractDrift(
+	toolName string,
+	f *toolFacts,
 	firstSeen, pins map[string]string,
 ) (signature string, detected bool) {
 	if len(firstSeen) == 0 {
 		return "", false
 	}
-	current, err := h.Store.LatestToolContractInExecution(ctx, executionID, projectID, toolName)
-	noteCheckError(ctx, err)
-	if err != nil {
-		return "", false
+	lastSchema := ""
+	if len(f.ownSchemas) > 0 {
+		lastSchema = f.ownSchemas[0]
 	}
 	checks := []struct {
 		kind    string
 		current string
 	}{
-		{detectors.PinKindDescription, detectors.DescriptionHash(current.Description)},
-		{detectors.PinKindDefinition, current.SchemaHash},
+		{detectors.PinKindDescription, f.ownLastDescription},
+		{detectors.PinKindDefinition, lastSchema},
 	}
 	for _, c := range checks {
 		if _, pinned := pins[c.kind]; pinned {

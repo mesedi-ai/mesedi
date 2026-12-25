@@ -127,6 +127,10 @@ type SentInfo struct {
 	// TimeFilled names events sent without a time, which the server
 	// filled in; a saved copy cannot be compared on its time.
 	TimeFilled map[string]bool
+	// Late, when set, makes the save record that every ended run it
+	// saves an event to awaits its end-of-run checks again
+	// (run_checks_content.go). The upload handler sets it.
+	Late *LateContent
 }
 
 // checkRepeatedEvent is called when an event's insert saved nothing

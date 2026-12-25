@@ -1,50 +1,28 @@
 package api
 
-// Definition drift, the mcp-pin gap closed: a tool whose DECLARED
-// input schema changes while its description stays byte-identical.
-// Sibling of tool_description_drift.go with the same baseline
-// discipline (history excludes the calling execution; rows without
-// the field are skipped, never counted, so pre-upgrade traffic
-// cannot form a baseline that indicts every upgraded client).
+// The declared-schema half of the tool_schema_drift detector's history
+// check: a tool whose declared input schema changes while its
+// description stays the same. The counterpart of
+// tool_description_drift.go, under the same rules: the run being judged
+// takes no part in the counts, and a call without a declared schema is
+// skipped, so calls from before an SDK sent one form no baseline.
 //
-// Coverage is honest and stated: the SDKs compute input_schema_hash
-// only where a declared schema exists, MCP tools and framework
-// adapters. A plain decorated function declares no schema, sends
-// nothing, and this detector correctly has no opinion about it.
+// The SDKs send a schema's hash only where a declared schema exists:
+// MCP tools and framework adapters. A plain decorated function declares
+// none and sends nothing, and this check then has nothing to compare.
 
-import (
-	"context"
+import "mesedi/backend/internal/detectors"
 
-	"mesedi/backend/internal/detectors"
-)
-
-const toolDefinitionHistoryLimit = 100
-
-func (h *Handlers) detectToolDefinitionDrift(
-	ctx context.Context,
-	projectID, executionID, toolName string,
-	thresholds detectors.ToolSchemaDriftThresholds,
-) (signature string, detected bool) {
-	current, err := h.Store.ListToolInputSchemaHashes(ctx, projectID, toolName, "", 1)
-	noteCheckError(ctx, err)
-	if err != nil || len(current) == 0 {
-		// No declared schema on this call: pre-upgrade SDK, or a
-		// tool with nothing to declare. Nothing to compare, not a
-		// fault.
-		return "", false
+// judgeSchemas compares each declared schema the run's own calls
+// carried, the last used first, and then the one the project's most
+// recent call carried, with the tool's history. judged holds the
+// signatures already reported for this tool.
+func (rd *toolFactsReader) judgeSchemas(f *toolFacts, judged map[string]bool) {
+	for _, hash := range append(append([]string{}, f.ownSchemas...), f.latestSchema) {
+		sig, fired := detectors.DetectToolDefinitionDrift(rd.tool, hash, rd.schemas, rd.thresholds)
+		if fired && !judged[sig] {
+			judged[sig] = true
+			f.schemaDrift = append(f.schemaDrift, sig)
+		}
 	}
-
-	history, err := h.Store.ListToolInputSchemaHashes(
-		ctx, projectID, toolName, executionID, toolDefinitionHistoryLimit,
-	)
-	noteCheckError(ctx, err)
-	if err != nil {
-		return "", false
-	}
-	counts := map[string]int{}
-	for _, hash := range history {
-		counts[hash]++
-	}
-
-	return detectors.DetectToolDefinitionDrift(toolName, current[0], counts, thresholds)
 }

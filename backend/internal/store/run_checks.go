@@ -40,6 +40,12 @@ package store
 // checks ran for (checks_finished_save, migration 078), so a caller
 // that waited on those checks from another process can tell them from
 // the checks of a run end saved after its own.
+//
+// Checks are also owed for content that reaches a run after it ended: a
+// run saved already ended, and an event saved to an ended run
+// (migration 079, run_checks_content.go). Such a run holds an input
+// like any other run awaiting its checks, and the time its content
+// came.
 
 import (
 	"context"
@@ -53,9 +59,11 @@ import (
 
 // awaitingChecks selects ended runs whose checks are still to finish.
 // SaveRunEnd sets checks_input with a final status and clears
-// checks_finished_at; MarkRunChecksFinished sets one and clears the
-// other; nothing else writes either. So a run awaits its checks exactly
-// while it holds an input. It is the predicate of
+// checks_finished_at, and so do the insert of a run saved already ended
+// and the save of an event to an ended run (run_checks_content.go);
+// MarkRunChecksFinished sets one and clears the other; nothing else
+// writes either. So a run awaits its checks exactly while it holds an
+// input. It is the predicate of
 // idx_executions_checks_unfinished, word for word, so every query that
 // uses it reads that small index and not the table.
 const awaitingChecks = `checks_input IS NOT NULL`
@@ -87,10 +95,18 @@ type RunChecks struct {
 	// when none is.
 	Holder string
 	// Input is what the run's end sent that the checks read, as saved by
-	// SaveRunEnd. A run awaits its checks exactly while it holds one: it
-	// is empty once they finished, and for a run whose end nobody
-	// recorded this way (not ended, or ended before migration 075).
+	// SaveRunEnd, by the insert of a run saved already ended, or by the
+	// save of an event to an ended run. A run awaits its checks exactly
+	// while it holds one: it is empty once they finished, and for a run
+	// whose end nobody recorded this way (not ended, ended before
+	// migration 075, or saved already ended before migration 079).
 	Input string
+	// ContentAt is when content last reached the run after it ended (a
+	// run record saved already ended, or an event saved to the ended
+	// run), by the clock the store stamps leases with; zero when none
+	// has since the run's end was last saved or its checks last
+	// finished.
+	ContentAt time.Time
 }
 
 // RunEndLease is how a run's end asks for the lease on the run's
@@ -120,6 +136,14 @@ type RunChecksClaim struct {
 	// way. The background pass does not, so it starts one run's checks
 	// at most once every lease.
 	Released bool
+	// Quiet is how long a run must have received no content since it
+	// ended before a claim that is not Released takes it. Such a claim
+	// also takes, whatever the run's last start, a run that received
+	// content after it ended, that no process holds, and that no claim
+	// has started since that content came. So the background pass
+	// checks late content once it has been quiet this long, and tries
+	// again after a failure only once every lease, as for any run.
+	Quiet time.Duration
 }
 
 // ErrRunChecksHeld is SaveRunEnd's answer when the lease had to be
@@ -144,6 +168,9 @@ type RunChecksPage struct {
 	Projects int
 	// PerProject is the most runs listed of any one project.
 	PerProject int
+	// Quiet is the quiet time of the claims the listing is for
+	// (RunChecksClaim.Quiet).
+	Quiet time.Duration
 }
 
 // RunChecksCount is how many of a project's ended runs await their
@@ -184,15 +211,37 @@ const (
 		OR checks_attempted_at IS NULL OR checks_attempted_at <= now() - $13::bigint * interval '1 microsecond')`
 )
 
-// claimOpen is true of a row a claim may take: its last start is as old
-// as the lease is long, or, for a claim that also takes released runs,
-// no process holds it.
+// claimOpen is true of a row a claim may take.
+//
+// A claim that also takes released runs (a waiting request's): the
+// run's last start is as old as the lease is long, or no process holds
+// it.
+//
+// Any other claim (the background pass's): the run's last start is as
+// old as the lease is long, or the run received content after it ended
+// that no claim has started the checks for and no process holds it
+// (claimLate); and, either way, that content has been quiet for the
+// claim's quiet time. On SQLite the two values are the store's clock
+// less the lease's length and less the quiet time; on Postgres they are
+// those lengths in microseconds, taken from the database's clock in the
+// statement: claimStalePostgres numbers them as the claim's statement
+// does, listOpenPostgres as the listing's does.
 const (
-	claimStaleSQLite      = `(checks_attempted_at IS NULL OR checks_attempted_at <= ?)`
+	claimLate             = `(checks_content_at IS NOT NULL AND checks_holder IS NULL AND checks_attempts = 0)`
+	claimStaleSQLite      = `((checks_attempted_at IS NULL OR checks_attempted_at <= ? OR ` + claimLate + `) AND (checks_content_at IS NULL OR checks_content_at <= ?))`
 	claimReleasedSQLite   = `(checks_attempted_at IS NULL OR checks_attempted_at <= ? OR checks_holder IS NULL)`
-	claimStalePostgres    = `(checks_attempted_at IS NULL OR checks_attempted_at <= now() - $4::bigint * interval '1 microsecond')`
+	claimStalePostgres    = `((checks_attempted_at IS NULL OR checks_attempted_at <= now() - $4::bigint * interval '1 microsecond' OR ` + claimLate + `) AND (checks_content_at IS NULL OR checks_content_at <= now() - $6::bigint * interval '1 microsecond'))`
 	claimReleasedPostgres = `(checks_attempted_at IS NULL OR checks_attempted_at <= now() - $4::bigint * interval '1 microsecond' OR checks_holder IS NULL)`
+	listOpenPostgres      = `((checks_attempted_at IS NULL OR checks_attempted_at <= now() - $2::bigint * interval '1 microsecond' OR ` + claimLate + `) AND (checks_content_at IS NULL OR checks_content_at <= now() - $6::bigint * interval '1 microsecond'))`
 )
+
+// waitingSince orders one project's runs awaiting their checks, longest
+// waiting first: by the later of when content last reached the run after
+// it ended and when its checks were last started. So a run whose checks
+// were tried and did not finish goes behind the runs that waited all
+// that time, and does not keep the front of its project's line.
+const waitingSince = `CASE WHEN checks_content_at IS NULL OR checks_attempted_at > checks_content_at
+				THEN checks_attempted_at ELSE checks_content_at END`
 
 // runEndHeld reads SaveRunEnd's one returned row: whether the lease is
 // now the asking process's. No row means the run is missing or, when
@@ -225,10 +274,10 @@ func runEndHeld(row *sql.Row, lease RunEndLease, exists func() (bool, error)) (b
 // database measured it; otherwise the caller measures it.
 func scanRunChecks(row *sql.Row, ageMicros *sql.NullInt64) (RunChecks, error) {
 	var status string
-	var finished, attempted sql.NullTime
+	var finished, attempted, content sql.NullTime
 	var input, holder, finishedSave sql.NullString
 	var c RunChecks
-	dest := []any{&status, &finished, &attempted, &c.Attempts, &input, &holder, &finishedSave} // any: the row's columns, of the types above
+	dest := []any{&status, &finished, &attempted, &c.Attempts, &input, &holder, &finishedSave, &content} // any: the row's columns, of the types above
 	if ageMicros != nil {
 		dest = append(dest, ageMicros)
 	}
@@ -244,6 +293,9 @@ func scanRunChecks(row *sql.Row, ageMicros *sql.NullInt64) (RunChecks, error) {
 	}
 	if attempted.Valid {
 		c.AttemptedAt = attempted.Time.UTC()
+	}
+	if content.Valid {
+		c.ContentAt = content.Time.UTC()
 	}
 	c.Input, c.Holder, c.FinishedSave = input.String, holder.String, finishedSave.String
 	return c, nil
@@ -262,7 +314,7 @@ func (s *SQLiteStore) SaveRunEnd(ctx context.Context, e *events.Execution, check
 func (s *SQLiteStore) GetRunChecks(ctx context.Context, executionID, projectID string) (RunChecks, error) {
 	c, err := scanRunChecks(s.db.QueryRowContext(ctx, `
 		SELECT status, checks_finished_at, checks_attempted_at, checks_attempts, checks_input, checks_holder,
-		       checks_finished_save
+		       checks_finished_save, checks_content_at
 		FROM executions WHERE execution_id = ? AND project_id = ?
 	`, executionID, projectID), nil)
 	if err != nil {
@@ -278,6 +330,7 @@ func (s *SQLiteStore) GetRunChecks(ctx context.Context, executionID, projectID s
 func (s *SQLiteStore) MarkRunChecksFinished(ctx context.Context, executionID, projectID, checksInput, save string, at time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE executions SET checks_finished_at = ?, checks_finished_save = NULLIF(?, ''),
+			checks_last_input = checks_input, checks_content_at = NULL,
 			checks_input = NULL, checks_holder = NULL
 		WHERE execution_id = ? AND project_id = ? AND checks_input = ?`,
 		at.UTC(), save, executionID, projectID, checksInput)
@@ -292,11 +345,13 @@ func (s *SQLiteStore) MarkRunChecksFinished(ctx context.Context, executionID, pr
 func (s *SQLiteStore) ClaimRunChecks(ctx context.Context, ref RunChecksRef, claim RunChecksClaim, maxAttempts int) (RunChecks, bool, error) {
 	var c RunChecks
 	var input sql.NullString
-	open := claimStaleSQLite
-	if claim.Released {
-		open = claimReleasedSQLite
-	}
 	now := checksClock()
+	args := []any{now, claim.Holder, ref.ExecutionID, ref.ProjectID, maxAttempts, now.Add(-claim.Length)} // any: the statement's values, of the column types
+	open := claimReleasedSQLite
+	if !claim.Released {
+		open = claimStaleSQLite
+		args = append(args, now.Add(-claim.Quiet))
+	}
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE executions SET checks_attempts = checks_attempts + 1, checks_attempted_at = ?,
 			checks_holder = NULLIF(?, '')
@@ -304,7 +359,7 @@ func (s *SQLiteStore) ClaimRunChecks(ctx context.Context, ref RunChecksRef, clai
 		  AND checks_attempts < ?
 		  AND `+open+`
 		RETURNING checks_input, checks_attempts
-	`, now, claim.Holder, ref.ExecutionID, ref.ProjectID, maxAttempts, now.Add(-claim.Length)).Scan(&input, &c.Attempts)
+	`, args...).Scan(&input, &c.Attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunChecks{}, false, nil
 	}
@@ -328,19 +383,20 @@ func (s *SQLiteStore) ReleaseRunChecks(ctx context.Context, executionID, project
 
 // ListRunsAwaitingChecks: see ExecutionStore.
 func (s *SQLiteStore) ListRunsAwaitingChecks(ctx context.Context, lease time.Duration, maxAttempts int, page RunChecksPage) ([]RunChecksRef, error) {
+	now := checksClock()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT project_id, execution_id FROM (
 			SELECT project_id, execution_id,
-			       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY checks_attempted_at ASC, execution_id ASC) AS turn,
+			       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY `+waitingSince+` ASC, execution_id ASC) AS turn,
 			       DENSE_RANK() OVER (ORDER BY project_id ASC) AS place
 			FROM executions
 			WHERE `+awaitingChecks+` AND checks_attempts < ?
-			  AND (checks_attempted_at IS NULL OR checks_attempted_at <= ?)
+			  AND `+claimStaleSQLite+`
 			  AND project_id > ?
 		) AS waiting
 		WHERE turn <= ? AND place <= ?
 		ORDER BY project_id ASC, turn ASC
-	`, maxAttempts, checksClock().Add(-lease), page.AfterProject, page.PerProject, page.Projects)
+	`, maxAttempts, now.Add(-lease), now.Add(-page.Quiet), page.AfterProject, page.PerProject, page.Projects)
 	if err != nil {
 		return nil, fmt.Errorf("list runs awaiting checks: %w", err)
 	}
@@ -393,7 +449,7 @@ func (s *PostgresStore) GetRunChecks(ctx context.Context, executionID, projectID
 	var age sql.NullInt64
 	c, err := scanRunChecks(s.db.QueryRowContext(ctx, `
 		SELECT status, checks_finished_at, checks_attempted_at, checks_attempts, checks_input, checks_holder,
-		       checks_finished_save,
+		       checks_finished_save, checks_content_at,
 		       (EXTRACT(EPOCH FROM (now() - checks_attempted_at)) * 1000000)::bigint
 		FROM executions WHERE execution_id = $1 AND project_id = $2
 	`, executionID, projectID), &age)
@@ -410,6 +466,7 @@ func (s *PostgresStore) GetRunChecks(ctx context.Context, executionID, projectID
 func (s *PostgresStore) MarkRunChecksFinished(ctx context.Context, executionID, projectID, checksInput, save string, at time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE executions SET checks_finished_at = $1, checks_finished_save = NULLIF($5, ''),
+			checks_last_input = checks_input, checks_content_at = NULL,
 			checks_input = NULL, checks_holder = NULL
 		WHERE execution_id = $2 AND project_id = $3 AND checks_input = $4`,
 		at.UTC(), executionID, projectID, checksInput, save)
@@ -426,9 +483,11 @@ func (s *PostgresStore) ClaimRunChecks(ctx context.Context, ref RunChecksRef, cl
 	var c RunChecks
 	var input sql.NullString
 	var stamped time.Time
-	open := claimStalePostgres
-	if claim.Released {
-		open = claimReleasedPostgres
+	args := []any{ref.ExecutionID, ref.ProjectID, maxAttempts, leaseMicros(claim.Length), claim.Holder} // any: the statement's values, of the column types
+	open := claimReleasedPostgres
+	if !claim.Released {
+		open = claimStalePostgres
+		args = append(args, quietMicros(claim.Quiet))
 	}
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE executions SET checks_attempts = checks_attempts + 1, checks_attempted_at = now(),
@@ -437,7 +496,7 @@ func (s *PostgresStore) ClaimRunChecks(ctx context.Context, ref RunChecksRef, cl
 		  AND checks_attempts < $3
 		  AND `+open+`
 		RETURNING checks_input, checks_attempts, checks_attempted_at
-	`, ref.ExecutionID, ref.ProjectID, maxAttempts, leaseMicros(claim.Length), claim.Holder).Scan(&input, &c.Attempts, &stamped)
+	`, args...).Scan(&input, &c.Attempts, &stamped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunChecks{}, false, nil
 	}
@@ -464,16 +523,16 @@ func (s *PostgresStore) ListRunsAwaitingChecks(ctx context.Context, lease time.D
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT project_id, execution_id FROM (
 			SELECT project_id, execution_id,
-			       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY checks_attempted_at ASC NULLS FIRST, execution_id ASC) AS turn,
+			       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY `+waitingSince+` ASC NULLS FIRST, execution_id ASC) AS turn,
 			       DENSE_RANK() OVER (ORDER BY project_id ASC) AS place
 			FROM executions
 			WHERE `+awaitingChecks+` AND checks_attempts < $1
-			  AND (checks_attempted_at IS NULL OR checks_attempted_at <= now() - $2::bigint * interval '1 microsecond')
+			  AND `+listOpenPostgres+`
 			  AND project_id > $3
 		) AS waiting
 		WHERE turn <= $4 AND place <= $5
 		ORDER BY project_id ASC, turn ASC
-	`, maxAttempts, leaseMicros(lease), page.AfterProject, page.PerProject, page.Projects)
+	`, maxAttempts, leaseMicros(lease), page.AfterProject, page.PerProject, page.Projects, quietMicros(page.Quiet))
 	if err != nil {
 		return nil, fmt.Errorf("list runs awaiting checks (postgres): %w", err)
 	}

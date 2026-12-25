@@ -1,0 +1,37 @@
+-- Migration 079: record content that reaches a run after it ended.
+--
+-- End-of-run checks are owed whenever an ended run holds content newer
+-- than its last finished checks. The request that ends a run is one
+-- source of such content; a run record saved already ended, and an
+-- event saved to a run after it ended, are the two others, and no
+-- request of theirs runs the checks. These columns record that content
+-- so the background pass runs the checks once the run has received
+-- nothing more for a short while.
+--
+--   * checks_content_at  when a run record saved already ended, or an
+--                        event saved to the run after it ended, last
+--                        reached the run, by the clock that stamps
+--                        leases. Set in the statement or transaction
+--                        that saves that content, together with a
+--                        checks_input, so the run awaits its checks
+--                        from that moment. Cleared when the run's end
+--                        is saved again and when the checks finish.
+--                        NULL for a run with no such content since.
+--   * checks_last_input  the checks_input of the checks that last
+--                        finished, kept by the finished mark when it
+--                        clears checks_input. Content that reaches the
+--                        run later is checked with it, so a second set
+--                        of checks reads what the run's end sent (the
+--                        crash type, the declared end of its report
+--                        chain) as the first did.
+--
+-- A run awaits its checks exactly while it holds a checks_input, so
+-- idx_executions_checks_unfinished holds exactly those runs.
+--
+-- No existing row is given a value. A run saved already ended before
+-- this migration keeps no record of any checks: nobody ran them, and
+-- running them now would raise alerts for runs long past. It is checked
+-- if an event is saved to it from now on, or if its run end is sent.
+
+ALTER TABLE executions ADD COLUMN checks_content_at TIMESTAMP;
+ALTER TABLE executions ADD COLUMN checks_last_input TEXT;

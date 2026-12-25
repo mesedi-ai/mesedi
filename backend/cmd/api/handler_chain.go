@@ -10,6 +10,7 @@ package main
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"mesedi/backend/internal/api"
 	"mesedi/backend/internal/store"
@@ -41,4 +42,23 @@ func privateHandlerFor(st store.Store, logger *slog.Logger, handlers *api.Handle
 // logging.
 func rootHandlerFor(logger *slog.Logger, mux http.Handler) http.Handler {
 	return api.SecurityHeaders(api.NewTopChain(logger)(mux))
+}
+
+// newAPIServer is the HTTP server this binary listens with. It speaks
+// HTTP/1.0 and HTTP/1.1 and nothing else, and says so itself, so that
+// serving it another way later (with TLS, for one) does not turn
+// HTTP/2 on unnoticed: a request the memory budget stops has its
+// connection ended with its answer (internal/api/cut_off_connection.go),
+// and on HTTP/1 a connection carries one request at a time, so ending
+// it takes no other request with it. In front of it, a proxy may speak
+// HTTP/2 to its own clients; it speaks HTTP/1.1 to this server.
+func newAPIServer(addr string, handler http.Handler) *http.Server {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		Protocols:         protocols,
+	}
 }

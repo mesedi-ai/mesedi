@@ -49,7 +49,7 @@ func startRealServer(t *testing.T, st store.Store, configure func(*api.Handlers)
 	for _, route := range forward {
 		mux.Handle(route, privateHandler)
 	}
-	srv := &http.Server{Handler: rootHandlerFor(logger, mux), ReadHeaderTimeout: 5 * time.Second}
+	srv := newAPIServer("", rootHandlerFor(logger, mux))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

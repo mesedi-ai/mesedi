@@ -139,8 +139,21 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	// are removed before it is stored (outside review round 6, N24).
 	secretFields, secretHits := h.cleanExecutionText(r.Context(), &exec)
 
+	// A run saved already ended may never be sent a run end, so its
+	// end-of-run checks are owed from this save on: the same statement
+	// records what they need, and the background pass runs them
+	// (run_checks_content.go).
+	endedInput := ""
+	if exec.Status.IsTerminal() {
+		endedInput = h.endedRunInput(r, &exec)
+	}
 	saveStart := time.Now()
-	created, err := h.Store.CreateExecutionSent(r.Context(), &exec, sent)
+	var created bool
+	if endedInput != "" {
+		created, err = h.Store.CreateEndedExecutionSent(r.Context(), &exec, sent, endedInput)
+	} else {
+		created, err = h.Store.CreateExecutionSent(r.Context(), &exec, sent)
+	}
 	if errors.Is(err, store.ErrUnstorable) {
 		writeError(w, http.StatusBadRequest, runStartUnstorable)
 		return
@@ -177,6 +190,10 @@ func (h *Handlers) HandleCreateExecution(w http.ResponseWriter, r *http.Request)
 	done, cancelDone := context.WithTimeout(context.WithoutCancel(r.Context()), afterSaveLimit)
 	defer cancelDone()
 	h.alertOnExecutionText(done, &exec, secretFields, secretHits)
+	if endedInput != "" {
+		// This process's pass looks for the run once it has been quiet.
+		h.runChecks.contentSaved()
+	}
 
 	// , increment the per-period execution counter. Best-effort:
 	// a failure here logs a warning but does not propagate to the
@@ -444,6 +461,10 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// copies of one upload arriving at once, or a resent event saved
 	// before fingerprints were kept, never add a second finding.
 	linkFindings(accepted, up.info)
+	// A run that has ended and is saved an event here awaits its
+	// end-of-run checks again, recorded in the same transaction
+	// (run_checks_content.go).
+	up.info.Late = h.lateContent()
 	inserted, err := h.Store.SaveEventsSent(r.Context(), authProjectID, accepted, up.info)
 	// An event the store refuses alone (a run removed since the check
 	// above, or an id the database cannot store) is refused and logged;
@@ -491,6 +512,7 @@ func (h *Handlers) HandleIngestEvents(w http.ResponseWriter, r *http.Request) {
 	// left, as a resend is answered without repeating them.
 	afterSave, cancelAfterSave := context.WithTimeout(context.WithoutCancel(r.Context()), afterSaveLimit)
 	defer cancelAfterSave()
+	h.lateContentSaved(authProjectID, up.info.Late)
 	for _, pid := range patternsOfSaved(customMatched, inserted) {
 		h.incrementCustomPatternMatch(afterSave, authProjectID, pid)
 	}

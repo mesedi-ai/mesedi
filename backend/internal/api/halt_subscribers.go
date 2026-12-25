@@ -13,12 +13,14 @@
 //	  end, after which it connects again, from a lost connection.
 //
 //	POST /executions/{id}/halt: admin/dashboard-triggered.
-//	  Body: {"reason": "..."}. Looks up all active subscribers for
-//	  this execution_id in the in-memory registry and pushes a single
-//	  `event: halt\ndata: {"reason":"..."}\n\n` to each. Returns 200
-//	  with the count of subscribers notified, 404 if there are no
-//	  active subscribers (execution probably already completed, or
-//	  the SDK never subscribed).
+//	  Body: {"reason": "..."}. Saves the stop on the run, which keeps
+//	  it until the run ends (stop_kept.go), and then pushes a single
+//	  `event: halt\ndata: {"reason":"..."}\n\n` to every subscriber
+//	  for this execution_id in this process's registry. Returns 200
+//	  with the count of subscribers notified, 202 when there is none
+//	  here and the stop is kept for a listener on another process or
+//	  one that connects later, 409 when the run has already ended and
+//	  nothing was kept, 404 when the project has no such run.
 //
 // Cross-tenant isolation:
 //
@@ -40,8 +42,9 @@
 //	for that subscriber, the alternative is blocking the POST
 //	handler, which is worse).
 //
-//	Registry is per-process. Multi-instance backends would need
-//	Redis-pubsub or similar; that's a future-slice problem.
+//	Registry is per-process. A stop taken by another process is
+//	saved on the run's row, and each open stream reads its own run's
+//	row for it (stop_kept.go), so no message bus joins the processes.
 //
 //	When an SSE connection closes (client disconnect, halt sent,
 //	execution terminates), the handler MUST deregister itself from
@@ -53,8 +56,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mesedi/backend/internal/store"
@@ -66,6 +71,10 @@ import (
 // single-shot signal, no point queueing.
 type haltSubscriber struct {
 	ch chan string
+	// recorded is set by the stream's own reads of its run when the
+	// stop they hand over already has its first delivery recorded on
+	// the run, so the stream does not save it again.
+	recorded atomic.Bool
 }
 
 // HaltSubscribers is the in-memory subscriber registry. One per
@@ -78,6 +87,10 @@ type HaltSubscribers struct {
 	// at most when set; tests shorten it. Set it before the server
 	// takes a request.
 	StreamMaxLifetime time.Duration
+
+	// checkSlots holds one value for each read of a run's kept stop
+	// being made now by this process's open streams (stop_kept.go).
+	checkSlots chan struct{}
 }
 
 // haltKey names one run: run ids are unique within a project only.
@@ -89,7 +102,8 @@ type haltKey struct {
 // NewHaltSubscribers returns an initialized registry.
 func NewHaltSubscribers() *HaltSubscribers {
 	return &HaltSubscribers{
-		subs: make(map[haltKey][]*haltSubscriber), // max: one entry per open halt stream, each closed within its one-hour lifetime
+		subs:       make(map[haltKey][]*haltSubscriber),     // max: one entry per open halt stream, each closed within its one-hour lifetime
+		checkSlots: make(chan struct{}, haltStopCheckSlots), // max: haltStopCheckSlots reads at once
 	}
 }
 
@@ -119,10 +133,9 @@ func (h *HaltSubscribers) register(projectID, executionID string, sub *haltSubsc
 	}
 }
 
-// TriggerHalt is the exported convenience wrapper for publish. Used
-// by the budget-ceiling scheduler when a tenant breach fires
-// halt-fan-out across many executions. Returns the number of
-// subscribers notified (same as publish).
+// TriggerHalt is the exported convenience wrapper for publish: it
+// hands a stop to the streams open on this process and keeps nothing.
+// Returns the number of subscribers notified (same as publish).
 func (h *HaltSubscribers) TriggerHalt(projectID, executionID, reason string) int {
 	return h.publish(projectID, executionID, reason)
 }
@@ -176,9 +189,12 @@ func haltFrame(reason string) string {
 
 // lifetimeEndFrame is the last thing a stream at its lifetime cap
 // sends. The stream leaves the registry first (leave is its cleanup),
-// so no halt can be handed to it after the look below: a halt
-// published in the same moment as the cap is sent as the halt it is,
-// and only a stream with no halt waiting announces a planned end.
+// so no halt can be handed to it by this process after the look below:
+// a halt published in the same moment as the cap is sent as the halt it
+// is, and only a stream with no halt waiting announces a planned end. A
+// stop the stream's own reads of its run find after the look is not
+// sent here; it is kept on the run, and the client's next connection is
+// sent it.
 func lifetimeEndFrame(sub *haltSubscriber, leave func()) string {
 	leave()
 	select {
@@ -253,6 +269,13 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A stop kept on the run before this stream opened is read now and
+	// sent right after the line above; one saved later by another
+	// server process is found by the reads that follow (stop_kept.go).
+	// A stop either way arrives on sub.ch, like one from this process.
+	endStopWatch := h.startStopWatch(r.Context(), authProjectID, executionID, sub)
+	defer endStopWatch()
+
 	keepaliveInterval := haltStreamKeepalive
 	if h.HaltStreamKeepalive > 0 {
 		keepaliveInterval = h.HaltStreamKeepalive
@@ -280,21 +303,13 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 			// The lifetime cap: a planned end. The stream says so
 			// before it closes, so the client does not take it for a
 			// lost connection.
-			if _, err := fmt.Fprint(w, lifetimeEndFrame(sub, cleanup)); err != nil {
-				return
-			}
-			_ = flusher.Flush()
+			h.sendLastFrame(w, r, lifetimeEndFrame(sub, cleanup), sub)
 			return
 		case reason := <-sub.ch:
 			// Halt was published for this execution. Send the SSE
 			// frame and return, this is a one-shot signal; we don't
 			// keep the connection open for further events.
-			if _, err := fmt.Fprint(w, haltFrame(reason)); err != nil {
-				return
-			}
-			if flusher.Flush() != nil {
-				return
-			}
+			h.sendLastFrame(w, r, haltFrame(reason), sub)
 			return
 		case <-ticker.C:
 			// Keepalive, comment frame, ignored by client.
@@ -308,17 +323,40 @@ func (h *Handlers) HandleHaltStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// sendLastFrame writes the frame a stream ends with, a stop or the
+// notice of its lifetime cap, and, when it is a stop that reached the
+// connection, records on the run that the stop was delivered
+// (noteStopDelivered).
+func (h *Handlers) sendLastFrame(w http.ResponseWriter, r *http.Request, frame string, sub *haltSubscriber) {
+	if _, err := fmt.Fprint(w, frame); err != nil {
+		return
+	}
+	if http.NewResponseController(w).Flush() != nil || frame == haltStreamEndFrame {
+		return
+	}
+	projectID, _ := ProjectIDFromContext(r.Context())
+	h.noteStopDelivered(r.Context(), projectID, r.PathValue("id"), sub)
+}
+
 // HandleTriggerHalt is the admin/dashboard-triggered endpoint that
-// pushes a halt to all subscribers for an execution. Body:
+// stops a run. Body:
 //
 //	{"reason": "optional human-readable string"}
 //
-// Returns:
+// The stop is saved on the run and kept until the run ends, then pushed
+// to the run's streams open on this process (stop_kept.go). Returns:
 //
-//	200 OK { "ok": true, "notified": N }: N >= 1 subscribers
-//	404 Not Found: no active subscribers
-//	                                         (execution probably done,
-//	                                         or SDK never subscribed)
+//	200 OK       {"ok": true, "delivered": true, "notified": N, "kept": true, ...}:
+//	             N >= 1 streams open on this process were handed the stop
+//	202 Accepted {"ok": true, "delivered": false, "notified": 0, "kept": true, ...}:
+//	             no stream is open on this process; the stop is kept for
+//	             a listener on another process or one that connects later
+//	409 Conflict {"ok": false, "kept": false, "delivered": false, ...}:
+//	             the run has already ended; nothing was kept or sent
+//	404 Not Found: the project has no such run
+//
+// A 200 or 202 also carries "requested_at", when a stop was first asked
+// of this run, and "reason", the reason as it is kept and sent.
 func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 	if !h.requireRole(w, r, "write") {
 		return
@@ -349,10 +387,12 @@ func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if r.ContentLength > 0 {
+	// A body sent in chunks states no length, so only one that states it
+	// is empty is not read; a body that turns out empty gives no reason.
+	if r.ContentLength != 0 {
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil {
+		if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 			return
 		}
@@ -360,23 +400,49 @@ func (h *Handlers) HandleTriggerHalt(w http.ResponseWriter, r *http.Request) {
 	if body.Reason == "" {
 		body.Reason = "halt requested via API"
 	}
-	// The reason is text a person typed; it reaches the agent and a log
-	// line, so it is cleaned of secrets first.
+	// The reason is text a person typed; it is saved on the run, reaches
+	// the agent and a log line, so it is cleaned of secrets first, and
+	// then cut to its length limit.
 	body.Reason, _ = h.cleanRecordText(r.Context(), authProjectID, body.Reason)
+	body.Reason = cutStopReason(body.Reason)
 
-	notified := h.HaltSubs.publish(authProjectID, executionID, body.Reason)
-	if notified == 0 {
-		writeError(w, http.StatusNotFound, "no active halt-stream subscribers for this execution")
+	out, err := keepAndSendStop(r.Context(), h.Store, h.HaltSubs, authProjectID, executionID, body.Reason)
+	if err != nil {
+		// A run deleted since the lookup above is answered as the
+		// lookup would have answered it.
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "execution not found")
+			return
+		}
+		h.Logger.Error("stop could not be saved on the run", "execution_id", executionID, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "the stop could not be saved, so it was not sent")
+		return
+	}
+	if !out.Kept {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"ok":        false,
+			"error":     "the run has already ended: the stop was not kept and was not sent",
+			"kept":      false,
+			"delivered": false,
+		})
 		return
 	}
 
-	h.Logger.Info("halt published",
+	h.Logger.Info("stop kept on the run",
 		"execution_id", executionID,
 		"reason", body.Reason,
-		"subscribers_notified", notified,
+		"subscribers_notified", out.Notified,
 	)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"notified": notified,
+	status := http.StatusOK
+	if out.Notified == 0 {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, map[string]any{
+		"ok":           true,
+		"delivered":    out.Notified > 0,
+		"notified":     out.Notified,
+		"kept":         true,
+		"requested_at": out.Stop.RequestedAt,
+		"reason":       body.Reason,
 	})
 }

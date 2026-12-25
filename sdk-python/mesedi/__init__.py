@@ -95,7 +95,7 @@ from mesedi.observe import (
 from mesedi.tool import tool
 from mesedi.wrap import wrap
 
-__version__ = "0.15.0"
+__version__ = "0.15.1"
 
 __all__ = [
     "Budget",
