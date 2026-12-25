@@ -101,15 +101,23 @@ func (s *waitingReads) GetEmailVerificationToken(ctx context.Context, token stri
 	return s.Store.GetEmailVerificationToken(ctx, token)
 }
 
+// smallBuffer is the buffer each side of a test's connection asks for.
+// It is far smaller than the bodies that are sent in part, so a body
+// the server does not read stays with the client and is not swallowed
+// by the machine's own buffers. It is not smaller than a packet of the
+// local network, which is 64 KB on Linux: at 16 KB Linux sends about
+// 300 KB a second, and a client that only sends the rest of its body
+// is then cut off for taking longer than cutCloseWait.
+const smallBuffer = 64 << 10
+
 // smallBuffers gives every connection the server accepts a small
-// receive buffer, so that a body the server does not read stays with
-// the client and is not swallowed by the machine's own buffers.
+// receive buffer.
 type smallBuffers struct{ net.Listener }
 
 func (l smallBuffers) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
 	if tc, ok := c.(*net.TCPConn); ok {
-		_ = tc.SetReadBuffer(16 << 10)
+		_ = tc.SetReadBuffer(smallBuffer)
 	}
 	return c, err
 }
@@ -211,7 +219,7 @@ func (e *cutEnv) dial(t *testing.T) *keptLine {
 		t.Fatal(err)
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.SetWriteBuffer(16 << 10)
+		_ = tc.SetWriteBuffer(smallBuffer)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return &keptLine{conn: conn, br: bufio.NewReader(conn)}
@@ -408,7 +416,7 @@ var stoppedShapes = []stoppedShape{
 		return e.sized("POST", "/api/email-verify/confirm", false, []byte(`{"token":"`+strings.Repeat("t", 100<<10)+`"}`))
 	}},
 	{name: "a request before a key, body read in part, client sends the rest", first: 40 << 10, rest: true, request: func(t *testing.T, e *cutEnv) []byte {
-		return e.sized("POST", "/api/email-verify/confirm", false, []byte(`{"token":"`+strings.Repeat("t", 100<<10)+`"}`))
+		return e.sized("POST", "/api/email-verify/confirm", false, []byte(`{"token":"`+strings.Repeat("t", 330<<10)+`"}`))
 	}},
 }
 
